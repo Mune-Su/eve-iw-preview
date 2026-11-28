@@ -250,7 +250,7 @@ public partial class SettingsWindow : Window
         _pages.Add(new PageDef("Alerts", PageAlerts, new Control[] { CardNotifyMain, CardLogEvents, CardLogMain }));
         _pages.Add(new PageDef("Map", NewPage("PageMap"), new Control[] { NewControl("CardMapSetup") }));
         _pages.Add(new PageDef("Intel", NewPage("PageIntel"), new Control[] { NewControl("CardIntelSetup") }));
-        _pages.Add(new PageDef("Jabber", NewPage("PagePings"), new Control[] { NewControl("CardPingsSetup") }));
+        _pages.Add(new PageDef("Jabber", NewPage("PagePings"), Array.Empty<Control>()));
         _pages.Add(new PageDef("Performance", PageMemory, new Control[] { CardMemoryNow, CardPerformance, CardMemoryTop, CardMemoryKeep }));
         _pages.Add(new PageDef("Diagnostics", PageDiagnostics, new Control[] { CardFiles, CardDiagnostics }));
         if (AdminAccess.IsOwner) _pages.Add(new PageDef("Admin", PageAdmin, new Control[] { NewControl("CardOwnerTrace") }));
