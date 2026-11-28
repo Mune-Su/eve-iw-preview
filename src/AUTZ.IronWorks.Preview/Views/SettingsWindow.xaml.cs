@@ -1,3 +1,4 @@
+
 // EVE-IW-Preview
 // Copyright (C) 2026 Mune-Su
 // SPDX-License-Identifier: GPL-3.0-only
@@ -195,14 +196,9 @@ public partial class SettingsWindow : Window
         CaptureBaseline(_shownProfile);
         _stateBaseline = StateSnapshot();
         var jabber = JabberHub.Instance;
-        JabberProtocol.SelectedIndex = 0;
         var jidParts = jabber.Config.Login.Split('@', 2);
         JabberUsername.Text = jidParts[0];
         JabberDomain.Text = jidParts.Length == 2 ? jidParts[1] : "";
-        JabberResource.Text = jabber.Config.Resource;
-        JabberRemember.IsChecked = jabber.Config.RememberPassword;
-                                JabberAuto.IsChecked = jabber.Config.AutoConnect;
-        JabberNotify.IsChecked = jabber.Config.Notify;
         JabberStatus.Text = jabber.Status;
         jabber.Changed += JabberChanged;
         SelectPage(0);
@@ -1694,16 +1690,30 @@ public partial class SettingsWindow : Window
     {
         try
         {
-            JabberHub.Instance.Save(new JabberConfig { Login = JabberUsername.Text.Trim() + "@" + JabberDomain.Text.Trim(), Resource = JabberResource.Text.Trim(),
-                  RememberPassword = JabberRemember.IsChecked == true,
-                AutoConnect = JabberAuto.IsChecked == true, Notify = JabberNotify.IsChecked == true }, JabberPassword.Password);
-            if (JabberRemember.IsChecked == true) JabberPassword.Clear();
+            var existing = JabberHub.Instance.Config;
+            var username = JabberUsername.Text.Trim();
+            var domain = JabberDomain.Text.Trim();
+            if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(domain) || username.Contains('@') || domain.Contains('@'))
+            {
+                Dialogs.Info(this, "Enter a username and domain separately.");
+                return;
+            }
+            JabberHub.Instance.Save(new JabberConfig { Login = username + "@" + domain,
+                Resource = existing.Resource, RememberPassword = true,
+                AutoConnect = existing.AutoConnect, Notify = existing.Notify }, JabberPassword.Password);
+            JabberPassword.Clear();
             JabberStatus.Text = "Saved";
         }
         catch (Exception ex) { Dialogs.Info(this, "Jabber settings could not be saved: " + ex.Message); }
     }
     private void JabberConnect_Click(object sender, RoutedEventArgs e)
       {
+          if (string.IsNullOrWhiteSpace(JabberUsername.Text) || string.IsNullOrWhiteSpace(JabberDomain.Text) ||
+              JabberUsername.Text.Contains('@') || JabberDomain.Text.Contains('@'))
+          {
+              Dialogs.Info(this, "Enter a username and domain separately.");
+              return;
+          }
           JabberSave_Click(sender, e);
           JabberHub.Instance.Connect();
       }
@@ -3087,3 +3097,4 @@ public partial class SettingsWindow : Window
         return true;
     }
 }
+
