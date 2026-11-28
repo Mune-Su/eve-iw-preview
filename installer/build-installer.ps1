@@ -69,12 +69,6 @@ try {
         Write-Host 'Install it with:  winget install --id JRSoftware.InnoSetup -e   then run this again.' -ForegroundColor Yellow
         exit 3
     }
-
-      # Dark WizardStyle requires Inno Setup 6.6 or newer. Never silently build a white installer.
-      $isccVersion = [version](Get-Item $iscc).VersionInfo.ProductVersion.Split(' ')[0]
-      if ($isccVersion -lt [version]'6.6.0') {
-          throw "Inno Setup 6.6 or newer is required for the dark installer (found $isccVersion). Update Inno Setup and rebuild."
-      }
       if (Test-Path $outputDir) { Remove-Item $outputDir -Recurse -Force }
     New-Item -ItemType Directory -Path $outputDir | Out-Null
     & $iscc '/Q' "/DAppVersion=$Version" "/DNumericVersion=$numericVersion" "/DSourceExe=$exe" "/DOutputDir=$outputDir" $issFile

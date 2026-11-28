@@ -11,7 +11,8 @@ internal static class Changelog
 {
     public static readonly ChangelogEntry[] Entries =  
       {
-        new("0.19.75", "Dark installer", new[] { "Use the dark Inno Setup wizard for installation and uninstallation.", "Require Inno Setup 6.6 or newer when packaging." }),
+        new("0.19.76", "Dark installer build correction", new[] { "Removed unreliable Inno Setup executable version detection; compiler now validates dark wizard support." }),
+          new("0.19.75", "Dark installer", new[] { "Use the dark Inno Setup wizard for installation and uninstallation.", "Require Inno Setup 6.6 or newer when packaging." }),
           new("0.19.69", "Jabber room topics and roster", new[] { "Enter adds a chat room or contact.", "Show and save XMPP room topics; handle roster IQ and presence updates." }),
           new("0.19.68", "Server Jabber buddy list", new[] { "Load XMPP roster groups and display names from the server.", "Show presence and grouped contacts in the Jabber window." }),
           new("0.19.67", "Jabber contacts and rooms", new[] { "Contacts and Chat Rooms tabs with direct and group messaging.", "Use XmppDotNet MessageType.GroupChat and keep directorbot separate." }),
