@@ -59,7 +59,6 @@ internal sealed class PingsWindow : Window
         _service.Changed += RefreshSafe;
                   _clock.Tick += (_,_) => Refresh();
           IronWindowChrome.Attach(this, "Pings");
-            Loaded += (_,_) => AutoHideScrollbars.Attach(_scroll);
           PopoutLayout.Track("Pings", this);
 Loaded += (_,_) => _clock.Start();
         Closed += (_,_) => { _clock.Stop(); _service.Changed -= RefreshSafe; };
