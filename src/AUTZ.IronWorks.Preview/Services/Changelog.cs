@@ -11,7 +11,9 @@ internal static class Changelog
 {
     public static readonly ChangelogEntry[] Entries =  
       {
-        new("0.19.76", "Dark installer build correction", new[] { "Removed unreliable Inno Setup executable version detection; compiler now validates dark wizard support." }),
+        new("0.19.78", "Jabber divider build fix", new[] { "Restore the missing divider persistence method and initialize scrollbars after the window loads." }),
+          new("0.19.77", "Jabber layout and ping notifications", new[] { "Combined contacts and rooms with a saved draggable divider.", "Disable Windows ping notifications by default, including existing installations." }),
+          new("0.19.76", "Dark installer build correction", new[] { "Removed unreliable Inno Setup executable version detection; compiler now validates dark wizard support." }),
           new("0.19.75", "Dark installer", new[] { "Use the dark Inno Setup wizard for installation and uninstallation.", "Require Inno Setup 6.6 or newer when packaging." }),
           new("0.19.69", "Jabber room topics and roster", new[] { "Enter adds a chat room or contact.", "Show and save XMPP room topics; handle roster IQ and presence updates." }),
           new("0.19.68", "Server Jabber buddy list", new[] { "Load XMPP roster groups and display names from the server.", "Show presence and grouped contacts in the Jabber window." }),
@@ -561,5 +563,6 @@ internal static class Changelog
         })
     };
 }
+
 
 

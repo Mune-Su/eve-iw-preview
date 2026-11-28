@@ -1,4 +1,5 @@
-
+using System.IO;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -15,9 +16,9 @@ internal sealed class JabberChatWindow : Window
     private readonly TextBox _message = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 30, MaxHeight = 85, Margin = new Thickness(0,0,6,0) };
     private readonly TextBlock _status = new() { Foreground = Brushes.LightGray, FontSize = 11 };
     private readonly TextBlock _heading = new() { Foreground = Brushes.White, FontWeight = FontWeights.SemiBold };
-    private readonly Button _contacts = new() { Content = "Contacts" };
-    private readonly Button _rooms = new() { Content = "Chat rooms" };
-    private bool _showRooms;
+    private static readonly string DividerFile = Path.Combine(AUTZ.IronWorks.Preview.Core.AppInfo.DataFolder, "jabber", "divider.json");
+    private readonly ColumnDefinition _leftColumn = new() { Width = new GridLength(170) };
+    private readonly HashSet<string> _roomJids = new(StringComparer.OrdinalIgnoreCase);
     private string _selected = "";
     public JabberChatWindow(JabberService service)
     {
@@ -25,22 +26,25 @@ internal sealed class JabberChatWindow : Window
         Background = (Brush)FindResource("BrushBg"); Foreground = Brushes.White;
         var root = new DockPanel { Margin = new Thickness(7,3,7,7) };
         DockPanel.SetDock(_status, Dock.Top); root.Children.Add(_status);
-        var grid = new Grid(); grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
+        var grid = new Grid(); grid.ColumnDefinitions.Add(_leftColumn);
+    grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var left = new DockPanel { Margin = new Thickness(0,0,7,0) };
-        var tabs = new StackPanel { Orientation = Orientation.Horizontal };
-        _contacts.Padding = _rooms.Padding = new Thickness(7,4,7,4);
-        _contacts.Click += (_,_) => { _showRooms = false; Refresh(); };
-        _rooms.Click += (_,_) => { _showRooms = true; Refresh(); };
-        tabs.Children.Add(_contacts); tabs.Children.Add(_rooms);
-        DockPanel.SetDock(tabs, Dock.Top); left.Children.Add(tabs);
+        var splitter = new GridSplitter { Width = 5, HorizontalAlignment = HorizontalAlignment.Stretch,
+        VerticalAlignment = VerticalAlignment.Stretch, Background = AUTZ.IronWorks.Preview.Core.Theme.Line,
+        ResizeBehavior = GridResizeBehavior.PreviousAndNext, ResizeDirection = GridResizeDirection.Columns };
+    Grid.SetColumn(splitter, 1); grid.Children.Add(splitter);
+    try { if (File.Exists(DividerFile) && double.TryParse(File.ReadAllText(DividerFile),
+        System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double saved))
+        _leftColumn.Width = new GridLength(Math.Clamp(saved, 110, 420)); } catch { }
+    splitter.DragCompleted += (_,_) => SaveDivider();
+    var left = new DockPanel { Margin = new Thickness(0,0,4,0) };
         var addRow = new DockPanel { Margin = new Thickness(0,5,0,0) };
         var newAddress = new TextBox { MinWidth = 90 };
         var add = new Button { Content = "+", ToolTip = "Add full Jabber address" };
         async Task AddAddress()
         {
             string jid = newAddress.Text.Trim(); if (jid.Length == 0) return;
-            try { if (_showRooms) await _service.JoinRoom(jid); else _service.AddContact(jid); _selected = jid; newAddress.Clear(); Refresh(); newAddress.Focus(); }
+            try { if (jid.Contains("@conference.", StringComparison.OrdinalIgnoreCase) || jid.Contains("@muc.", StringComparison.OrdinalIgnoreCase)) await _service.JoinRoom(jid); else _service.AddContact(jid); _selected = jid; newAddress.Clear(); Refresh(); newAddress.Focus(); }
             catch (Exception ex) { _status.Text = ex.Message; }
         }
         newAddress.PreviewKeyDown += async (_,e) =>
@@ -65,7 +69,7 @@ internal sealed class JabberChatWindow : Window
             if (_selected.Length == 0) { _status.Text = "Select a contact or room."; return; }
             try
             {
-                if (_showRooms) await _service.SendRoom(_selected, _message.Text);
+                if (_roomJids.Contains(_selected)) await _service.SendRoom(_selected, _message.Text);
                 else await _service.SendChat(_selected, _message.Text);
                 _message.Clear(); ShowConversation();
             }
@@ -79,52 +83,52 @@ internal sealed class JabberChatWindow : Window
         };
         DockPanel.SetDock(send, Dock.Right); composer.Children.Add(send); composer.Children.Add(_message);
         DockPanel.SetDock(composer, Dock.Bottom); right.Children.Add(composer);
-        right.Children.Add(_history); Grid.SetColumn(right,1); grid.Children.Add(right);
+        right.Children.Add(_history); Grid.SetColumn(right,2); grid.Children.Add(right);
         root.Children.Add(grid); Content = root;
         IronWindowChrome.Attach(this, "Jabber"); PopoutLayout.Track("Chat",this);
         _service.ChatChanged += RefreshSafe; _service.Changed += RefreshSafe;
         Closed += (_,_) => { _service.ChatChanged -= RefreshSafe; _service.Changed -= RefreshSafe; };
         Refresh();
     }
+    private void SaveDivider()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(DividerFile)!);
+            File.WriteAllText(DividerFile, _leftColumn.ActualWidth.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        catch (Exception ex) { AUTZ.IronWorks.Preview.Services.Log.Debug("JABBER", "divider save failed: " + ex.GetType().Name); }
+    }
     private void RefreshSafe() => Dispatcher.BeginInvoke(new Action(Refresh));
     private void Refresh()
     {
         _status.Text = _service.Status;
-        _contacts.Foreground = _showRooms ? Brushes.Gray : Brushes.White;
-        _rooms.Foreground = _showRooms ? Brushes.White : Brushes.Gray;
         _list.Items.Clear();
-        if (_showRooms)
-        {
-            foreach (string room in _service.Rooms.OrderBy(x => x))
-            {
-                var item = new TreeViewItem { Header = room.Split('@')[0], Tag = room,
-                    Foreground = Brushes.White, IsSelected = room.Equals(_selected, StringComparison.OrdinalIgnoreCase) };
-                _list.Items.Add(item);
-            }
-        }
-        else
-        {
-            foreach (var group in _service.Contacts.GroupBy(x => x.Group).OrderBy(x => x.Key))
-            {
-                var parent = new TreeViewItem { Header = group.Key + " (" + group.Count(x => x.Online) + "/" + group.Count() + ")",
-                    Foreground = Brushes.White, IsExpanded = true };
-                foreach (var contact in group.OrderByDescending(x => x.Online).ThenBy(x => x.Name))
-                {
-                    var item = new TreeViewItem { Header = (contact.Online ? "● " : "○ ") + contact.Name,
-                        Tag = contact.Jid, ToolTip = contact.Jid,
-                        Foreground = contact.Online ? Brushes.LightGreen : Brushes.LightGray,
-                        IsSelected = contact.Jid.Equals(_selected, StringComparison.OrdinalIgnoreCase) };
-                    parent.Items.Add(item);
-                }
-                _list.Items.Add(parent);
-            }
-        }
-        ShowConversation();
+    _roomJids.Clear();
+    foreach (var group in _service.Contacts.GroupBy(x => x.Group).OrderBy(x => x.Key))
+    {
+      var parent = new TreeViewItem { Header = group.Key, Foreground = Brushes.LightGray, IsExpanded = true };
+      foreach (var contact in group.OrderByDescending(x => x.Online).ThenBy(x => x.Name))
+      {
+        var item = new TreeViewItem { Header = (contact.Online ? "● " : "○ ") + contact.Name,
+          Tag = contact.Jid, ToolTip = contact.Jid, Foreground = contact.Online ? Brushes.LightGreen : Brushes.LightGray,
+          IsSelected = contact.Jid.Equals(_selected, StringComparison.OrdinalIgnoreCase) };
+        parent.Items.Add(item);
+      }
+      _list.Items.Add(parent);
+    }
+    foreach (string room in _service.Rooms.OrderBy(x => x))
+    {
+      _roomJids.Add(room);
+      _list.Items.Add(new TreeViewItem { Header = "# " + room.Split('@')[0], Tag = room,
+        Foreground = Brushes.White, IsSelected = room.Equals(_selected, StringComparison.OrdinalIgnoreCase) });
+    }
+    ShowConversation();
     }
     private void ShowConversation()
     {
         _heading.Text = _selected;
-        string topic = _showRooms ? _service.RoomTopic(_selected) : "";
+        string topic = _roomJids.Contains(_selected) ? _service.RoomTopic(_selected) : "";
         _topic.Text = topic;
         _topic.Visibility = topic.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         _history.Text = string.Join("\n", _service.Chats.Where(x => x.Peer.Equals(_selected,StringComparison.OrdinalIgnoreCase))
@@ -132,4 +136,5 @@ internal sealed class JabberChatWindow : Window
         _history.ScrollToEnd();
     }
 }
+
 
