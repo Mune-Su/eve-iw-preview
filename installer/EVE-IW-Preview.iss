@@ -1,4 +1,4 @@
-; EVE-IW-Preview installer (Inno Setup 6.3 or newer).
+; EVE-IW-Preview installer (Inno Setup 6.6 or newer).
 ; Built by installer\build-installer.ps1, which passes AppVersion, NumericVersion, SourceExe and OutputDir.
 
 #ifndef AppVersion
@@ -43,7 +43,7 @@ OutputDir={#OutputDir}
 OutputBaseFilename=EVE-IW-Preview-Setup
 Compression=lzma2
 SolidCompression=yes
-WizardStyle=modern
+WizardStyle=modern dark includetitlebar
 LicenseFile=..\LICENSE
 
 [Files]
@@ -91,3 +91,4 @@ begin
   if CurUninstallStep = usPostUninstall then
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'EVE-IronWorks-Preview');
 end;
+
