@@ -1,4 +1,5 @@
 
+using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
@@ -20,6 +21,9 @@ internal sealed class PingsWindow : Window
     private DateTime _lastNewestPing = DateTime.MinValue;
     private bool _firstDisplay = true;
     private readonly TextBlock[] _papValues = new TextBlock[3];
+    private readonly TextBlock _papMonth = new() { FontSize = 10, Margin = new Thickness(8,0,0,1) };
+    private readonly DispatcherTimer _copyFeedback = new() { Interval = TimeSpan.FromSeconds(1.5) };
+    private TextBlock? _copiedIcon;
     private Button? _refreshButton;
     private readonly TextBlock _link = new() { FontFamily = new FontFamily("Segoe UI Symbol"), FontSize = 14,
         Margin = new Thickness(0,0,8,0), VerticalAlignment = VerticalAlignment.Center };
@@ -35,14 +39,18 @@ internal sealed class PingsWindow : Window
     private readonly Brush _refreshReadyBrush;
     private readonly Brush _refreshCoolingBrush;
     private string? _refreshResultTip;
-    private static readonly Regex Urls = new(@"https?://[^\s<>]+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Regex Field = new(@"^\s*(?<name>FC Name|Formup Location|Current System|Doctrine|PAP Type|PAP|Comms)\s*:\s*(?<value>.*)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex Field = new(@"^\s*(?<name>FC(?:\s*Name)?|Formup Location|Current System|Doctrine|PAP Type|PAP|Comms)\s*:\s*(?<value>.*)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex Footer = new(@"(?i)^\s*[~=-]*\s*this was an? .*broadcast from\b", RegexOptions.Compiled);
+    private static readonly Regex EveStamp = new(@"(?i)\bat\s+(?<stamp>\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}(?:\.\d+)?)\s+EVE\b", RegexOptions.Compiled);
+    private static readonly Regex BroadcastTail = new(@"(?im)^\s*[~=-]*\s*this was an?\s+(?<kind>[\w-]+)\s+broadcast\s+from\s+(?<from>\S+)\s+to\s+(?<to>[\w-]+)\b", RegexOptions.Compiled);
+    private static readonly Regex JumpsLine = new(@"(?i)^\s*(?<n>\d+)\s+jumps\b", RegexOptions.Compiled);
     public PingsWindow(JabberService service)
     {
         _service = service; Title = "Pings - " + AppInfo.Name;
         Width = 520; Height = 650; MinWidth = 370; MinHeight = 300;
         Background = (Brush)FindResource("BrushBg"); Foreground = (Brush)FindResource("BrushText");
+        _papMonth.Foreground = (Brush)FindResource("BrushMuted");
+        _copyFeedback.Tick += (_,_) => { ResetCopiedIcon(); _copyFeedback.Stop(); };
         var root = new DockPanel { Margin = new Thickness(8,3,8,8) };
         var participation = new Grid { Margin = new Thickness(0,0,0,8) };
         for (int i = 0; i < 3; i++) participation.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -98,7 +106,10 @@ internal sealed class PingsWindow : Window
         _refreshCooldown.Tick += (_,_) => UpdateRefreshVisual();
         DockPanel.SetDock(refresh, Dock.Right); papRow.Children.Add(refresh);
         DockPanel.SetDock(_link, Dock.Right); papRow.Children.Add(_link);
-        papRow.Children.Add(participation);
+        var papBlock = new StackPanel();
+        papBlock.Children.Add(_papMonth);
+        papBlock.Children.Add(participation);
+        papRow.Children.Add(papBlock);
         DockPanel.SetDock(papRow, Dock.Top); root.Children.Add(papRow);
         _scroll.Content = _feed;
         root.Children.Add(_scroll);
@@ -108,7 +119,7 @@ internal sealed class PingsWindow : Window
           IronWindowChrome.Attach(this, "Pings");
           PopoutLayout.Track("Pings", this);
 Loaded += (_,_) => _clock.Start();
-        Closed += (_,_) => { _clock.Stop(); _refreshCooldown.Stop(); _service.Changed -= RefreshSafe; };
+        Closed += (_,_) => { _clock.Stop(); _refreshCooldown.Stop(); _copyFeedback.Stop(); _service.Changed -= RefreshSafe; };
         Refresh();
     }
     private void RefreshSafe() => Dispatcher.BeginInvoke(new Action(Refresh));
@@ -175,6 +186,7 @@ Loaded += (_,_) => _clock.Start();
         _papValues[0].Text = pap?.Strat.ToString() ?? "--";
         _papValues[1].Text = pap?.Pct.ToString() ?? "--";
         _papValues[2].Text = pap?.LastPap ?? "--";
+        UpdatePapMonth(pap);
         var history = _service.History;
         double oldOffset = _scroll.VerticalOffset;
         bool nearBottom = _scroll.ScrollableHeight - oldOffset <= 36;
@@ -197,137 +209,229 @@ Loaded += (_,_) => _clock.Start();
             else _scroll.ScrollToVerticalOffset(oldOffset);
         }), System.Windows.Threading.DispatcherPriority.Loaded);
     }
-    private static string Kind(string body, Dictionary<string,string> fields)
+    private void UpdatePapMonth(ParticipationStats? pap)
     {
-        if (Regex.IsMatch(body, @"(?i)\b(strategic|strat)\b") ||
-            fields.TryGetValue("PAP Type", out var pap) && pap.Contains("Strategic", StringComparison.OrdinalIgnoreCase)) return "STRAT";
-        if (Regex.IsMatch(body, @"(?i)\b(peacetime|pct)\b")) return "PCT";
-        var match = Regex.Match(body, @"(?i)\bthis was an?\s+([\w-]+)\s+broadcast from\b");
-        if (match.Success) return match.Groups[1].Value.ToUpperInvariant();
-        return "BROADCAST";
+        string stored = pap?.Month ?? "";
+        if (stored.Length == 0 && _service.ParticipationAt != DateTime.MinValue)
+            stored = _service.ParticipationAt.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+        if (!DateTime.TryParseExact(stored, "yyyy-MM", CultureInfo.InvariantCulture, DateTimeStyles.None, out var month))
+        {
+            _papMonth.Text = "??";
+            _papMonth.Foreground = (Brush)FindResource("BrushMuted");
+            _papMonth.ToolTip = "Report date unknown - press refresh to ask directorbot.";
+            return;
+        }
+        _papMonth.Text = month.ToString("MMM yy", CultureInfo.InvariantCulture);
+        bool stale = month < new DateTime(DateTime.Now.Year, DateTime.Now.Month, 1);
+        _papMonth.Foreground = (Brush)FindResource(stale ? "BrushWarn" : "BrushMuted");
+        _papMonth.ToolTip = stale
+            ? "Saved from " + month.ToString("MMMM yyyy", CultureInfo.InvariantCulture) +
+              ". STRAT and PCT reset monthly - press refresh for this month."
+            : "STRAT and PCT are " + month.ToString("MMMM yyyy", CultureInfo.InvariantCulture) + "'s figures.";
     }
-    private static string When(DateTime time)
+    private void ResetCopiedIcon()
     {
-        var age = DateTime.Now - time;
+        if (_copiedIcon is null) return;
+        _copiedIcon.Text = "\uE8C8";
+        _copiedIcon.Foreground = (Brush)FindResource("BrushMuted");
+        _copiedIcon = null;
+    }
+    private static string When(DateTime fallback, string body)
+    {
+        DateTime local = fallback;
+        var stamp = EveStamp.Match(body);
+        if (stamp.Success && DateTimeOffset.TryParse(stamp.Groups["stamp"].Value, CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var eve))
+            local = eve.ToLocalTime().LocalDateTime;
+        var age = DateTime.Now - local;
         if (age >= TimeSpan.Zero && age < TimeSpan.FromMinutes(30))
         {
             int mins = Math.Max(1, (int)age.TotalMinutes);
             return mins + (mins == 1 ? " min ago" : " mins ago");
         }
-        return time.Date == DateTime.Today ? time.ToString("HH:mm") : time.ToString("dd MMM, HH:mm");
+        return local.ToString("HH:mm") + " " + TimeZoneLabel.Abbreviation(local);
     }
+    // Broadcast text is padded with zero-width joiners, which are invisible but break field and doctrine matching.
+    private static string Clean(string value) => value.Replace("\u200D", "").Replace("\uFEFF", "").Trim();
+    private static string TitleCase(string value) => value.Length == 0 ? value : char.ToUpperInvariant(value[0]) + value[1..];
+    private static string CopyText(string body) => string.Join("\n", body.Replace("\r", "").Split('\n')
+        .Select(Clean).Where(entry => entry.Length > 0 && !Footer.IsMatch(entry) && !entry.StartsWith("~~~", StringComparison.Ordinal)));
     private UIElement Card(JabberPing ping)
     {
         var fields = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         var prose = new List<string>();
         foreach (string raw in ping.Body.Replace("\r", "").Split('\n'))
         {
-            string line = raw.Trim();
+            string line = Clean(raw);
             if (line.Length == 0 || Footer.IsMatch(line) || line.StartsWith("~~~")) continue;
             var match = Field.Match(line);
-            if (match.Success) fields[match.Groups["name"].Value] = match.Groups["value"].Value;
+            if (match.Success)
+            {
+                string name = match.Groups["name"].Value;
+                if (name.Equals("FC", StringComparison.OrdinalIgnoreCase)) name = "FC Name";
+                fields[name] = Clean(match.Groups["value"].Value);
+            }
             else prose.Add(line);
         }
-        string kind = Kind(ping.Body, fields);
-        Color accent = kind switch
-        {
-            "STRAT" => Color.FromRgb(249,115,22), "PCT" => Color.FromRgb(184,113,65),
-            "GICE" => Color.FromRgb(80,161,173), "BROADCAST" => Color.FromRgb(106,121,137),
-            _ => Color.FromRgb(183,129,78)
-        };
+        var tail = BroadcastTail.Match(ping.Body);
+        string sender = tail.Success ? Clean(tail.Groups["from"].Value.TrimEnd('.', '~')) : "";
+        string room = tail.Success ? Clean(tail.Groups["to"].Value) : "";
+        bool named = room.Length > 0 && !room.Equals("all", StringComparison.OrdinalIgnoreCase) &&
+            !room.Equals("opt-all", StringComparison.OrdinalIgnoreCase);
+        string fc = fields.TryGetValue("FC Name", out var fromField) ? fromField : "";
+        // PAP type is only relayed from an explicit "PAP Type:" field, never from words in the message.
+        string papType = fields.TryGetValue("PAP Type", out var typeField) && typeField.Length > 0 ? typeField
+            : fields.TryGetValue("PAP", out var papField) && papField.Length > 0 ? papField : "";
+        bool announcement = fc.Length == 0 && papType.Length == 0;
+        Color accent = papType.Contains("strategic", StringComparison.OrdinalIgnoreCase) ? Color.FromRgb(249,115,22)
+            : papType.Contains("peacetime", StringComparison.OrdinalIgnoreCase) ? Color.FromRgb(184,113,65)
+            : Color.FromRgb(106,121,137);
         var frame = new Border { Margin = new Thickness(0,0,0,6), BorderThickness = new Thickness(ping.Read ? 2 : 3,0,0,0),
-            BorderBrush = new SolidColorBrush(accent), Background = new SolidColorBrush(Color.FromRgb(17,23,29)) };
+            BorderBrush = new SolidColorBrush(accent), Background = new SolidColorBrush(Color.FromRgb(17,23,29)),
+            CornerRadius = new CornerRadius(4) };
         var backdrop = new Grid();
-        // Existing AUTZ lava-furnace emblem, deliberately faint; variations follow broadcast category.
+        // Existing AUTZ lava-furnace emblem, deliberately faint; variations follow PAP type only.
+        // It sits in a Canvas, which measures nothing, so the card is exactly as tall as its own lines.
         try
         {
             var logo = new Image { Source = new BitmapImage(new Uri("pack://application:,,,/Assets/logo.png")),
-                Width = 155, Height = 155, Stretch = Stretch.Uniform, Opacity = kind switch
-                { "STRAT" => .085, "PCT" => .065, "GICE" => .075, _ => .055 },
-                HorizontalAlignment = kind == "PCT" ? HorizontalAlignment.Left : HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
-            backdrop.Children.Add(logo);
+                Width = 155, Height = 155, Stretch = Stretch.Uniform, Opacity = papType.Length == 0 ? .055
+                    : papType.Contains("strategic", StringComparison.OrdinalIgnoreCase) ? .085 : .065,
+                IsHitTestVisible = false };
+            var stage = new Canvas { IsHitTestVisible = false };
+            if (papType.Contains("peacetime", StringComparison.OrdinalIgnoreCase)) Canvas.SetLeft(logo, 0);
+            else Canvas.SetRight(logo, 0);
+            stage.Children.Add(logo);
+            stage.SizeChanged += (_,_) => Canvas.SetTop(logo, Math.Max(0, (stage.ActualHeight - 155) / 2));
+            backdrop.Children.Add(stage);
         }
         catch { }
-        var content = new StackPanel { Margin = new Thickness(10,7,10,7) };
-        if (!fields.ContainsKey("FC Name"))
+        var content = new StackPanel { Margin = new Thickness(11,8,11,9) };
+        Brush muted = (Brush)FindResource("BrushMuted");
+        Brush panel = (Brush)FindResource("BrushPanel");
+        Brush lineBrush = (Brush)FindResource("BrushLine");
+        var chips = new WrapPanel { Margin = new Thickness(0,5,0,0) };
+        void AddChip(string text, Brush foreground, Brush background, Brush border) => chips.Children.Add(new Border
         {
-            var announcement = Regex.Match(ping.Body, @"(?im)^\s*this was an?\s+.+?broadcast from\s+(?<sender>[^\r\n]+)");
-            if (announcement.Success)
+            Margin = new Thickness(0,0,5,4), Padding = new Thickness(6,2,6,2), CornerRadius = new CornerRadius(3),
+            Background = background, BorderBrush = border, BorderThickness = new Thickness(1),
+            Child = new TextBlock { Text = text, FontSize = 10.5, Foreground = foreground }
+        });
+        Border Avatar() => new() { Width = 28, Height = 28, Margin = new Thickness(8,0,0,0),
+            VerticalAlignment = VerticalAlignment.Top, CornerRadius = new CornerRadius(14), Background = panel,
+            BorderBrush = lineBrush, BorderThickness = new Thickness(1),
+            Child = new TextBlock { Text = "\uE77B", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 15,
+                Foreground = (Brush)FindResource("BrushDim"), HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center } };
+        var jump = prose.Select(entry => JumpsLine.Match(entry)).FirstOrDefault(m => m.Success);
+        if (jump is not null) AddChip(jump.Groups["n"].Value + " jumps", muted, panel, lineBrush);
+
+        if (announcement)
+        {
+            var head = new Grid();
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var header = new TextBlock { FontSize = 12.5, TextWrapping = TextWrapping.Wrap,
+                VerticalAlignment = VerticalAlignment.Center };
+            header.Inlines.Add(new Run("Announcement from ") { Foreground = muted });
+            header.Inlines.Add(new Run(sender.Length > 0 ? sender : "directorbot") { Foreground = Brushes.White,
+                FontWeight = FontWeights.SemiBold });
+            Grid.SetColumn(header, 0); head.Children.Add(header);
+            var avatar = Avatar();
+            Grid.SetColumn(avatar, 1); head.Children.Add(avatar);
+            content.Children.Add(head);
+            if (chips.Children.Count > 0) content.Children.Add(chips);
+            int shown = 0;
+            foreach (string entry in prose.Where(item => !JumpsLine.IsMatch(item)))
             {
-                var row = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap };
-                row.Inlines.Add(new Run("Announcement from: ") { Foreground = (Brush)FindResource("BrushMuted") });
-                row.Inlines.Add(new Run(announcement.Groups["sender"].Value.Trim().TrimEnd('.', '~')) { Foreground = Brushes.White, FontWeight = FontWeights.SemiBold });
+                var row = new TextBlock { FontSize = 14, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap,
+                    Foreground = Brushes.White, Margin = new Thickness(0, shown++ == 0 ? 7 : 4, 0, 0) };
+                LinkUi.AddLinkedText(row, entry); content.Children.Add(row);
+            }
+        }
+        else
+        {
+            string headline = named && fc.Length > 0 ? TitleCase(room) + " fleet under " + fc
+                : prose.Count > 0 ? prose[0] : fc;
+            var head = new Grid();
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var titles = new StackPanel();
+            titles.Children.Add(new TextBlock { Text = headline, FontSize = 14, FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap });
+            Grid.SetColumn(titles, 0); head.Children.Add(titles);
+            var avatar = Avatar();
+            Grid.SetColumn(avatar, 1); head.Children.Add(avatar);
+            content.Children.Add(head);
+            if (fc.Length > 0 && !headline.Contains(fc, StringComparison.OrdinalIgnoreCase))
+                AddChip("FC: " + fc, (Brush)FindResource("BrushText"), panel, lineBrush);
+            if (papType.Length > 0)
+                AddChip(papType, new SolidColorBrush(accent), new SolidColorBrush(Color.FromArgb(42, accent.R, accent.G, accent.B)),
+                    new SolidColorBrush(accent));
+            if (fields.TryGetValue("Formup Location", out var system) || fields.TryGetValue("Current System", out system))
+                if (system.Length > 0) AddChip(system, (Brush)FindResource("BrushText"), panel, lineBrush);
+            if (chips.Children.Count > 0) content.Children.Add(chips);
+
+            var bodyLines = prose.Where(entry => !JumpsLine.IsMatch(entry)).ToList();
+            int start = named && fc.Length > 0 ? 0 : 1;
+            for (int i = start; i < bodyLines.Count; i++)
+            {
+                var row = new TextBlock { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.White,
+                    Margin = new Thickness(0, i == start ? 6 : 2, 0, 0) };
+                LinkUi.AddLabeledUrl(row, bodyLines[i]); content.Children.Add(row);
+            }
+            if (fields.TryGetValue("Comms", out var comms) && comms.Length > 0)
+            {
+                var row = new TextBlock { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,4,0,0) };
+                row.Inlines.Add(new Run("Comms: ") { Foreground = muted });
+                LinkUi.AddLabeledUrl(row, comms);
+                content.Children.Add(row);
+            }
+            if (fields.TryGetValue("Doctrine", out var doctrine) && doctrine.Length > 0)
+            {
+                var row = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.White,
+                    Margin = new Thickness(0,2,0,0) };
+                row.Inlines.Add(new Run("Doctrine: ") { Foreground = muted });
+                LinkUi.AddDoctrine(row, doctrine);
                 content.Children.Add(row);
             }
         }
-        if (fields.TryGetValue("FC Name", out var fc) && fc.Length > 0)
-            {
-            var row = new TextBlock { FontSize = 12.5, TextWrapping = TextWrapping.Wrap };
-            row.Inlines.Add(new Run("Fleet Under: ") { Foreground = (Brush)FindResource("BrushMuted") });
-            row.Inlines.Add(new Run(fc) { Foreground = Brushes.White, FontWeight = FontWeights.SemiBold });
-            content.Children.Add(row);
-        }
-        if (fields.TryGetValue("Formup Location", out var system) || fields.TryGetValue("Current System", out system))
-            {
-            var row = new TextBlock { FontSize = 11.5, TextWrapping = TextWrapping.Wrap };
-            row.Inlines.Add(new Run("System: ") { Foreground = (Brush)FindResource("BrushMuted") });
-            row.Inlines.Add(new Run(system) { Foreground = new SolidColorBrush(Color.FromRgb(250,183,137)), FontWeight = FontWeights.SemiBold });
-            content.Children.Add(row);
-        }
-        if (prose.Count > 0)
-        {
-            var title = new TextBlock { Text = prose[0], FontSize = 13, FontWeight = FontWeights.SemiBold,
-                Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,5,0,2) };
-            content.Children.Add(title);
-            foreach (string line in prose.Skip(1).Take(8))
-            {
-                var row = new TextBlock { FontSize = 11.5, TextWrapping = TextWrapping.Wrap };
-                AddLinkedText(row, line); content.Children.Add(row);
-            }
-        }
-        if (fields.TryGetValue("Comms", out var comms) && comms.Length > 0)
-        {
-            var row = new TextBlock { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,3,0,0) };
-            row.Inlines.Add(new Run("Comms: ") { Foreground = (Brush)FindResource("BrushMuted") });
-            AddLinkedText(row, comms);
-            content.Children.Add(row);
-        }
-        if (fields.TryGetValue("Doctrine", out var doctrine) && doctrine.Length > 0)
-        {
-            content.Children.Add(Line("Doctrine:", 10, (Brush)FindResource("BrushMuted")));
-            content.Children.Add(Line(doctrine, 11, Brushes.White));
-        }
-        var footer = new Border { Margin = new Thickness(-10,6,-10,-7), Padding = new Thickness(10,5,10,5),
+
+        var footer = new Border { Margin = new Thickness(-11,7,-11,-9), Padding = new Thickness(10,5,10,5),
             Background = new SolidColorBrush(Color.FromArgb(145,31,37,43)) };
-        footer.Child = Line(kind + "  ·  " + When(ping.Time), 10.5, (Brush)FindResource("BrushMuted"));
+        var footerRow = new DockPanel();
+        var icon = new TextBlock { Text = "\uE8C8", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 12,
+            Foreground = muted, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var copy = new Button { Content = icon, Width = 24, Height = 24, Padding = new Thickness(0),
+            Background = Brushes.Transparent, BorderThickness = new Thickness(0), ToolTip = "Copy ping text" };
+        copy.Click += (_,_) =>
+        {
+            try
+            {
+                System.Windows.Clipboard.SetText(CopyText(ping.Body));
+                ResetCopiedIcon();
+                icon.Text = "\uE8A5";
+                icon.Foreground = (Brush)FindResource("BrushSuccess");
+                copy.ToolTip = "Copied";
+                _copiedIcon = icon;
+                _copyFeedback.Stop();
+                _copyFeedback.Start();
+            }
+            catch (Exception ex) { Log.Debug("PINGS", "copy failed: " + ex.GetType().Name); }
+        };
+        DockPanel.SetDock(copy, Dock.Right); footerRow.Children.Add(copy);
+        var time = Line(When(ping.Time, ping.Body), 10.5, muted);
+        time.Margin = new Thickness(0,0,6,0);
+        time.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(time, Dock.Right); footerRow.Children.Add(time);
+        var status = Line(papType.Length > 0 ? "PAP: " + papType : "No PAP", 10.5, muted);
+        status.VerticalAlignment = VerticalAlignment.Center;
+        footerRow.Children.Add(status);
+        footer.Child = footerRow;
         content.Children.Add(footer);
         backdrop.Children.Add(content); frame.Child = backdrop;
         return frame;
     }
     private static TextBlock Line(string text, double size, Brush color) => new()
     { Text = text, FontSize = size, Foreground = color, TextWrapping = TextWrapping.Wrap };
-    private static void AddLinkedText(TextBlock target, string text)
-    {
-        int cursor = 0;
-        foreach (Match match in Urls.Matches(text))
-        {
-            if (match.Index > cursor) target.Inlines.Add(new Run(text[cursor..match.Index]));
-            string url = match.Value.TrimEnd('.', ',', ')');
-            if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && (uri.Scheme == "https" || uri.Scheme == "http"))
-            {
-                var link = new Hyperlink(new Run(url)) { NavigateUri = uri, Foreground = Brushes.DeepSkyBlue };
-                link.RequestNavigate += (_, e) =>
-                {
-                    try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true }); }
-                    catch { }
-                    e.Handled = true;
-                };
-                target.Inlines.Add(link);
-            }
-            else target.Inlines.Add(new Run(match.Value));
-            cursor = match.Index + match.Length;
-        }
-        if (cursor < text.Length) target.Inlines.Add(new Run(text[cursor..]));
-    }
 }

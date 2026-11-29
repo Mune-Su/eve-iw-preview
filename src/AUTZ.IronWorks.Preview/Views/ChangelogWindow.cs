@@ -163,6 +163,7 @@ public sealed class ChangelogWindow : Window
         grid.Children.Add(footer);
 
         Content = grid;
+        AutoHideScrollbars.Attach(this);
     }
 }
 

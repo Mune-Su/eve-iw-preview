@@ -69,5 +69,6 @@ internal static class IronWindowChrome
         window.Activated += (_,_) => Update();
         window.Deactivated += (_,_) => Update();
         Update();
+        AutoHideScrollbars.Attach(window);
     }
 }

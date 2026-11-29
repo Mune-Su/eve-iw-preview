@@ -1,7 +1,9 @@
 using System.IO;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using AUTZ.IronWorks.Preview.Services;
@@ -11,14 +13,17 @@ internal sealed class JabberChatWindow : Window
     private readonly JabberService _service;
     private readonly TreeView _list = new() { Background = Brushes.Transparent, Foreground = Brushes.White, BorderThickness = new Thickness(0) };
     private readonly TextBox _history = new() { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-    private readonly TextBox _topic = new() { IsReadOnly = true, TextWrapping = TextWrapping.Wrap,
-        MaxHeight = 90, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new Thickness(0,0,0,5) };
+    private readonly TextBlock _topic = new() { TextWrapping = TextWrapping.Wrap,
+        MaxHeight = 90, Margin = new Thickness(0,0,0,5), Foreground = Brushes.LightGray, FontSize = 11.5 };
     private readonly TextBox _message = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 30, MaxHeight = 85, Margin = new Thickness(0,0,6,0) };
     private readonly TextBlock _status = new() { Foreground = Brushes.LightGray, FontSize = 11 };
     private readonly TextBlock _heading = new() { Foreground = Brushes.White, FontWeight = FontWeights.SemiBold };
     private static readonly string DividerFile = Path.Combine(AUTZ.IronWorks.Preview.Core.AppInfo.DataFolder, "jabber", "divider.json");
     private readonly ColumnDefinition _leftColumn = new() { Width = new GridLength(170) };
     private readonly HashSet<string> _roomJids = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Regex TopicFields = new(
+        @"(?<key>FC|Status|Doctrine)\s*:\s*(?<value>.*?)(?=\s+(?:FC|Status|Doctrine)\s*:|$)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private string _selected = "";
     public JabberChatWindow(JabberService service)
     {
@@ -27,12 +32,13 @@ internal sealed class JabberChatWindow : Window
         var root = new DockPanel { Margin = new Thickness(7,3,7,7) };
         DockPanel.SetDock(_status, Dock.Top); root.Children.Add(_status);
         var grid = new Grid(); grid.ColumnDefinitions.Add(_leftColumn);
-    grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(5) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(4) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var splitter = new GridSplitter { Width = 5, HorizontalAlignment = HorizontalAlignment.Stretch,
-        VerticalAlignment = VerticalAlignment.Stretch, Background = AUTZ.IronWorks.Preview.Core.Theme.Line,
-        ResizeBehavior = GridResizeBehavior.PreviousAndNext, ResizeDirection = GridResizeDirection.Columns };
-    Grid.SetColumn(splitter, 1); grid.Children.Add(splitter);
+        var splitter = new GridSplitter { Width = 4, HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch, Background = Brushes.Transparent,
+            Cursor = Cursors.SizeWE, Focusable = false,
+            ResizeBehavior = GridResizeBehavior.PreviousAndNext, ResizeDirection = GridResizeDirection.Columns };
+        Grid.SetColumn(splitter, 1); grid.Children.Add(splitter);
     try { if (File.Exists(DividerFile) && double.TryParse(File.ReadAllText(DividerFile),
         System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double saved))
         _leftColumn.Width = new GridLength(Math.Clamp(saved, 110, 420)); } catch { }
@@ -133,10 +139,37 @@ internal sealed class JabberChatWindow : Window
     {
         _heading.Text = _selected;
         string topic = _roomJids.Contains(_selected) ? _service.RoomTopic(_selected) : "";
-        _topic.Text = topic;
-        _topic.Visibility = topic.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        ShowTopic(topic);
         _history.Text = string.Join("\n", _service.Chats.Where(x => x.Peer.Equals(_selected,StringComparison.OrdinalIgnoreCase))
-            .OrderBy(x => x.Time).Select(x => $"[{x.Time:HH:mm}] {(x.Outgoing ? "You" : x.Peer)}: {x.Body}"));
+            .OrderBy(x => x.Time).Select(x => $"[{x.Time:HH:mm}] {(x.Outgoing ? "You" : (string.IsNullOrEmpty(x.Author) ? x.Peer : x.Author))}: {x.Body}"));
         _history.ScrollToEnd();
+    }
+    private void ShowTopic(string topic)
+    {
+        _topic.Inlines.Clear();
+        if (string.IsNullOrWhiteSpace(topic))
+        {
+            _topic.Visibility = Visibility.Collapsed;
+            return;
+        }
+        _topic.Visibility = Visibility.Visible;
+        var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (Match match in TopicFields.Matches(topic))
+            fields[match.Groups["key"].Value] = match.Groups["value"].Value.Trim();
+        if (fields.Count == 0)
+        {
+            _topic.Text = topic;
+            return;
+        }
+        bool first = true;
+        foreach (string key in new[] { "FC", "Status", "Doctrine" })
+        {
+            if (!fields.TryGetValue(key, out string? value) || value.Length == 0) continue;
+            if (!first) _topic.Inlines.Add(new Run("   "));
+            first = false;
+            _topic.Inlines.Add(new Run(key + ": ") { Foreground = (Brush)FindResource("BrushMuted") });
+            if (key.Equals("Doctrine", StringComparison.OrdinalIgnoreCase)) LinkUi.AddDoctrine(_topic, value);
+            else _topic.Inlines.Add(new Run(value));
+        }
     }
 }

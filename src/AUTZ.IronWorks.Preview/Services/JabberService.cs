@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IO;
 using System.Reactive.Linq;
 using XmppDotNet;
@@ -17,9 +18,10 @@ using System.Xml.Linq;
 using AUTZ.IronWorks.Preview.Core;
 namespace AUTZ.IronWorks.Preview.Services;
 internal sealed record JabberPing(DateTime Time, string Sender, string Channel, string Body, bool Read = false);
-internal sealed record ParticipationStats(int Strat, int Pct, string LastPap);
+// Month is the yyyy-MM of the report itself, so saved counts can be recognised as last month's.
+internal sealed record ParticipationStats(int Strat, int Pct, string LastPap, string Month = "");
 internal sealed record JabberContact(string Jid, string Name, bool Online, string Group = "Contacts");
-internal sealed record JabberChatMessage(DateTime Time, string Peer, string Body, bool Outgoing = false);
+internal sealed record JabberChatMessage(DateTime Time, string Peer, string Body, bool Outgoing = false, string Author = "");
 internal sealed class JabberConfig
 {
     public string Login { get; set; } = "";
@@ -46,6 +48,9 @@ internal sealed class JabberService : IDisposable
         @"(?im)^\s*(?:->\s*)?Last\s+strat[- ](?:op|pap)\s*:\s*(.+?)\s*$");
     private static readonly System.Text.RegularExpressions.Regex DatePattern = new(
         @"(?i)\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\s+\d{1,2}\b");
+    private static readonly System.Text.RegularExpressions.Regex BroadcastPattern = new(
+        @"(?im)\bthis\s+was\s+(?:an?\s+)?(?:[\w-]+\s+)*broadcast\s+from\b",
+        System.Text.RegularExpressions.RegexOptions.Compiled);
     private DateTime _participationAt = DateTime.MinValue;
     private string? _latestAccountInfo;
     private bool ReadParticipation(string body, DateTime receivedAt)
@@ -74,7 +79,7 @@ internal sealed class JabberService : IDisposable
         var date = last.Success ? DatePattern.Match(last.Groups[1].Value) : System.Text.RegularExpressions.Match.Empty;
         string lastText = date.Success ? date.Value : "--";
         Log.Debug("JABBER", $"participation parsed: STR={strat} PCT={pct} last={lastText}");
-        Participation = new ParticipationStats(strat, pct, lastText);
+        Participation = new ParticipationStats(strat, pct, lastText, receivedAt.ToString("yyyy-MM", CultureInfo.InvariantCulture));
         _participationAt = receivedAt;
         _latestAccountInfo = body;
         try
@@ -158,7 +163,13 @@ internal sealed class JabberService : IDisposable
     private string _sessionPassword = "";
     private readonly object _gate = new();
     private List<JabberPing> _history = new();
-    private readonly List<JabberChatMessage> _chats = new();
+    private static readonly TimeSpan BroadcastDedupeWindow = TimeSpan.FromMinutes(5);
+    private const int BroadcastDedupeLimit = 200;
+    private readonly Dictionary<string, DateTime> _recentBroadcasts = new(StringComparer.Ordinal);
+    private static readonly TimeSpan ChatDedupeWindow = TimeSpan.FromSeconds(5);
+    private const int ChatDedupeLimit = 200;
+    private readonly Dictionary<string, DateTime> _recentChats = new(StringComparer.Ordinal);
+    private List<JabberChatMessage> _chats = new();
     private readonly Dictionary<string,JabberContact> _contacts = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _rooms = new(StringComparer.OrdinalIgnoreCase);
     private static readonly string ChatFile = Path.Combine(Folder, "chats.json");
@@ -306,6 +317,8 @@ internal sealed class JabberService : IDisposable
         try { if (File.Exists(TopicsFile)) foreach (var pair in JsonSerializer.Deserialize<Dictionary<string,string>>(File.ReadAllText(TopicsFile)) ?? new()) _roomTopics[pair.Key] = pair.Value; } catch { }
         try { if (File.Exists(ConfigFile)) Config = JsonSerializer.Deserialize<JabberConfig>(File.ReadAllText(ConfigFile)) ?? new(); } catch { }
         try { if (File.Exists(HistoryFile)) _history = JsonSerializer.Deserialize<List<JabberPing>>(File.ReadAllText(HistoryFile)) ?? new(); } catch { }
+        PruneChats();
+        PruneHistory();
         try { if (File.Exists(ParticipationFile)) Participation = JsonSerializer.Deserialize<ParticipationStats>(File.ReadAllText(ParticipationFile)); } catch { }
         try
         {
@@ -462,6 +475,135 @@ internal sealed class JabberService : IDisposable
               if (token.IsCancellationRequested) SetStatus("Disconnected");
           }
       }
+      private static string DelayStamp(System.Xml.Linq.XElement message) =>
+          message.Elements().FirstOrDefault(x => x.Name.LocalName == "delay")?.Attribute("stamp")?.Value ?? "";
+      private static DateTime MessageTime(System.Xml.Linq.XElement message, DateTime fallback)
+      {
+          string stamp = DelayStamp(message);
+          if (string.IsNullOrWhiteSpace(stamp)) return fallback;
+          return DateTimeOffset.TryParse(stamp, CultureInfo.InvariantCulture,
+              DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var when)
+              ? when.ToLocalTime().LocalDateTime
+              : fallback;
+      }
+      private static string Fingerprint(string value) =>
+          Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)), 0, 16);
+      private static string HistoryKey(JabberPing ping) => "body=" + Fingerprint(ping.Channel + "\0" + ping.Body);
+      private static string BroadcastKey(string stanzaId, string stamp, string peer, string body)
+      {
+          string digest = Fingerprint(peer + "\0" + body);
+          if (string.IsNullOrWhiteSpace(stanzaId) && string.IsNullOrWhiteSpace(stamp)) return "body=" + digest;
+          return "msg=" + (stanzaId.Length == 0 ? "-" : stanzaId) +
+                 "|stamp=" + (stamp.Length == 0 ? "-" : stamp) + "|" + digest;
+      }
+      private bool SeenBroadcast(string key, DateTime now)
+      {
+          lock (_gate)
+          {
+              if (_recentBroadcasts.TryGetValue(key, out DateTime seen) && now - seen <= BroadcastDedupeWindow) return true;
+              _recentBroadcasts[key] = now;
+              if (_recentBroadcasts.Count > BroadcastDedupeLimit)
+              {
+                  DateTime cutoff = now - BroadcastDedupeWindow;
+                  foreach (string old in _recentBroadcasts.Where(x => x.Value < cutoff).Select(x => x.Key).ToArray())
+                      _recentBroadcasts.Remove(old);
+                  while (_recentBroadcasts.Count > BroadcastDedupeLimit)
+                  {
+                      var oldest = _recentBroadcasts.OrderBy(x => x.Value).FirstOrDefault();
+                      if (oldest.Key is null) break;
+                      _recentBroadcasts.Remove(oldest.Key);
+                  }
+              }
+              return false;
+          }
+      }
+      private void PruneHistory()
+      {
+          var kept = new List<JabberPing>(_history.Count);
+          var seen = new Dictionary<string, DateTime>(StringComparer.Ordinal);
+          bool changed = false;
+          foreach (JabberPing ping in _history)
+          {
+              if (!BroadcastPattern.IsMatch(ping.Body))
+              {
+                  kept.Add(ping);
+                  continue;
+              }
+              string key = HistoryKey(ping);
+              if (seen.TryGetValue(key, out DateTime first) && (first - ping.Time).Duration() <= BroadcastDedupeWindow)
+              {
+                  changed = true;
+                  continue;
+              }
+              seen[key] = ping.Time;
+              kept.Add(ping);
+          }
+          if (!changed) return;
+          _history = kept;
+          SaveHistory();
+          Log.Debug("JABBER", "duplicate broadcasts pruned from saved ping history");
+      }
+      private static string ChatKey(JabberChatMessage chat) =>
+          Fingerprint(chat.Time.Ticks.ToString(CultureInfo.InvariantCulture) + "\0" + chat.Peer + "\0" +
+                      chat.Author + "\0" + (chat.Outgoing ? "out" : "in") + "\0" + chat.Body);
+      private void PruneChats()
+      {
+          var kept = new List<JabberChatMessage>(_chats.Count);
+          var seen = new HashSet<string>(StringComparer.Ordinal);
+          bool changed = false;
+          foreach (JabberChatMessage chat in _chats)
+          {
+              if (!seen.Add(ChatKey(chat))) { changed = true; continue; }
+              kept.Add(chat);
+          }
+          if (!changed) return;
+          _chats = kept;
+          SaveChatData();
+          Log.Debug("JABBER", "duplicate chat messages pruned from saved history");
+      }
+      private bool TryAddChat(DateTime when, string peer, string author, string body, bool groupChat,
+                              string stanzaId, string stamp, DateTime now)
+      {
+          lock (_gate)
+          {
+              // Delayed stanzas are MUC history. The server replays them with their original
+              // timestamp each time the room is joined, so they must only be stored once.
+              if (!string.IsNullOrWhiteSpace(stamp) &&
+                  _chats.Any(x => !x.Outgoing && x.Time == when &&
+                      x.Peer.Equals(peer, StringComparison.OrdinalIgnoreCase) &&
+                      x.Author.Equals(author, StringComparison.Ordinal) && x.Body == body))
+                  return false;
+              string key = (string.IsNullOrWhiteSpace(stamp) ? "" : "stamp=" + stamp + "\0") +
+                  (string.IsNullOrWhiteSpace(stanzaId)
+                      ? "body=" + Fingerprint(peer + "\0" + author + "\0" + body)
+                      : "id=" + stanzaId);
+              if (_recentChats.TryGetValue(key, out DateTime seen) && now - seen <= ChatDedupeWindow) return false;
+              _recentChats[key] = now;
+              if (_recentChats.Count > ChatDedupeLimit)
+              {
+                  DateTime cutoff = now - ChatDedupeWindow;
+                  foreach (string old in _recentChats.Where(x => x.Value < cutoff).Select(x => x.Key).ToArray())
+                      _recentChats.Remove(old);
+                  while (_recentChats.Count > ChatDedupeLimit)
+                  {
+                      var oldest = _recentChats.OrderBy(x => x.Value).FirstOrDefault();
+                      if (oldest.Key is null) break;
+                      _recentChats.Remove(oldest.Key);
+                  }
+              }
+              _chats.Add(new JabberChatMessage(when, peer, body, false, author));
+              TrimChats();
+              if (!groupChat) _contacts.TryAdd(peer, new JabberContact(peer, peer.Split('@')[0], false));
+              else _rooms.Add(peer);
+              return true;
+          }
+      }
+      private static string MessageAuthor(string sender, string peer, string type)
+      {
+          if (!type.Equals("groupchat", StringComparison.OrdinalIgnoreCase)) return peer;
+          int slash = sender.IndexOf('/');
+          return slash >= 0 && slash + 1 < sender.Length ? sender[(slash + 1)..] : peer;
+      }
       private void ProcessIncoming(System.Xml.Linq.XElement message)
     {
         const string CarbonNamespace = "urn:xmpp:carbons:2";
@@ -479,9 +621,23 @@ internal sealed class JabberService : IDisposable
         string peer = sender.Split('/')[0];
         var forwarded = (carbon ?? message).Descendants().FirstOrDefault(x => x.Name.LocalName == "forwarded");
         var inner = forwarded?.Descendants().FirstOrDefault(x => x.Name.LocalName == "message");
-        if (inner is not null) { message = inner; sender = (string?)inner.Attribute("from") ?? sender; peer = sender.Split('/')[0]; }
+        if (inner is not null)
+        {
+            message = inner;
+            sender = (string?)inner.Attribute("from") ?? sender;
+            peer = sender.Split('/')[0];
+            type = (string?)inner.Attribute("type") ?? type;
+        }
+        // MUC topics arrive as groupchat messages with only a <subject> and no <body>.
+        if (type.Equals("groupchat", StringComparison.OrdinalIgnoreCase) &&
+            message.Elements().Any(x => x.Name.LocalName == "subject"))
+            ReadRoomTopic(message);
         string body = message.Elements().FirstOrDefault(x => x.Name.LocalName == "body")?.Value ?? "";
         if (string.IsNullOrWhiteSpace(body)) return;
+        DateTime when = MessageTime(message, DateTime.Now);
+        string stanzaId = (string?)message.Attribute("id") ?? "";
+        string stamp = DelayStamp(message);
+        string author = MessageAuthor(sender, peer, type);
         bool director = peer.Split('@')[0].Equals("directorbot", StringComparison.OrdinalIgnoreCase);
         if (director)
         {
@@ -489,16 +645,20 @@ internal sealed class JabberService : IDisposable
             string source = carbonReceived ? "; carbon copy" : "";
             Log.Write($"Jabber PAPs: directorbot message received ({body.Length} chars; 'This Month' {(hasMonth ? "found" : "missing")}{source}).");
         }
-        bool broadcast = director && System.Text.RegularExpressions.Regex.IsMatch(body,
-            @"(?im)\bthis\s+was\s+(?:an?\s+)?(?:[\w-]+\s+)*broadcast\s+from\b");
+        bool broadcast = director && BroadcastPattern.IsMatch(body);
+        if (broadcast && SeenBroadcast(BroadcastKey(stanzaId, stamp, peer, body), DateTime.Now))
+        {
+            Log.Debug("JABBER", "duplicate directorbot broadcast skipped");
+            return;
+        }
         if (!director)
         {
-            lock (_gate)
+            bool added = TryAddChat(when, peer, author, body,
+                type.Equals("groupchat", StringComparison.OrdinalIgnoreCase), stanzaId, stamp, DateTime.Now);
+            if (!added)
             {
-                _chats.Add(new JabberChatMessage(DateTime.Now, peer, body)); TrimChats();
-                if (!type.Equals("groupchat", StringComparison.OrdinalIgnoreCase))
-                    _contacts.TryAdd(peer, new JabberContact(peer, peer.Split('@')[0], false));
-                else _rooms.Add(peer);
+                Log.Debug("JABBER", "duplicate chat message skipped");
+                return;
             }
             SaveChatData();
             try { ChatChanged?.Invoke(); } catch { }
@@ -509,7 +669,7 @@ internal sealed class JabberService : IDisposable
             ReadParticipation(body, DateTime.Now);
         }
         if (!broadcast) return;
-        var ping = new JabberPing(DateTime.Now, "directorbot", peer, body);
+        var ping = new JabberPing(when, "directorbot", peer, body);
         lock (_gate) { _history.Insert(0, ping); if (_history.Count > 500) _history.RemoveRange(500, _history.Count - 500); SaveHistory(); }
         try { Received?.Invoke(ping); } catch { }
         try { Changed?.Invoke(); } catch { }

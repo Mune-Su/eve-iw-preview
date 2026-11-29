@@ -1,5 +1,14 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.19.86 - Jabber chat deduplication
+- Chat history no longer shows the same message many times: replayed room history and duplicate stanza deliveries are stored once.
+- Existing saved chat entries are cleaned up on startup, so current histories stop showing copies.
+## v0.19.85 - Ping card layout and PAP month
+- Pings shows the report month above STRAT/PCT/Last PAP (for example "Nov 26") and flags saved counts from an earlier month, since PAPs reset monthly.
+- Ping cards now have a fleet headline with an avatar, chips for FC and system, and a footer with PAP status, time and a copy button.
+- Announcements show "Announcement from <name>" with the message below. PAP type (and its colour) is only shown when the broadcast has a "PAP Type:" field, never from words in the message.
+- Broadcast text padded with invisible characters is cleaned up, so FC, Comms and Doctrine fields read correctly.
+- Ping boxes are exactly as tall as their own lines: the faint emblem no longer sets a minimum height, and long pings are no longer cut off at a fixed number of lines.
 ## v0.19.84 - Directorbot carbon PAP refresh
 - Carbon copies let IronWorks read directorbot Account Info delivered to Pidgin without changing Jabber priority.
 - Pings refresh now has a 60-second lockout with a radial countdown, and LAST PAP stays as the strat-op date.

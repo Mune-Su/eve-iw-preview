@@ -192,6 +192,8 @@ public partial class SettingsWindow : Window
         FolderText.Text = "Settings:  " + DataFolder + "\nLog:       " + LogPath;
 
         BuildNav();
+        AutoHideScrollbars.Attach(this);
+        foreach (var page in _pages) AutoHideScrollbars.Attach(page.Page);
         RefreshProfileBox();
         LoadFrom();
         CaptureBaseline(_shownProfile);
