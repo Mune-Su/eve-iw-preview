@@ -14,7 +14,7 @@ namespace AUTZ.IronWorks.Preview.Services;
 
 /// <summary>
 /// Two logs in %LOCALAPPDATA%\EVE-IronWorks-Preview:
-///  - preview.log: errors and problems. Always on, kept small.
+///  - preview.log: errors and problems. Always on, kept small; also holds Debug/Trace lines while Debug Logs is on.
 ///  - debug.log: everything the app does, only while Detailed logging is on. Written in the background.
 /// Nothing personal is written: names become codes (Pilot-3FA9C1), and paths, PC name, user name and other window titles are removed.
 /// </summary>
@@ -24,6 +24,7 @@ internal static class Log
     private static readonly string FilePath = Path.Combine(Folder, "preview.log");
     public static readonly string DebugPath = Path.Combine(Folder, "debug.log");
     private static readonly string DebugOldPath = Path.Combine(Folder, "debug.old.log");
+    private const long MainMaxBytes = 120_000;         // preview.log is deleted and restarted when it gets this big
     private const long DebugMaxBytes = 4_000_000;      // then debug.log becomes debug.old.log and a new one starts
     private const long SessionMaxBytes = 25_000_000;   // a per-session file just stops growing here
     private const int SessionFilesKept = 20;
@@ -34,6 +35,7 @@ internal static class Log
     private static readonly Stopwatch Clock = Stopwatch.StartNew();
     private static Thread? _writer;
     private static volatile bool _verbose;
+    private static volatile bool _debugToMain;
     private static volatile bool _perSession;
     private static volatile string _activePath = DebugPath;
 
@@ -64,11 +66,23 @@ internal static class Log
             }
             else
             {
-                Queue.Enqueue((_activePath, Stamp("LOG", "===== detailed logging OFF =====")));
+                string off = Stamp("LOG", "===== detailed logging OFF =====");
+                Queue.Enqueue((_activePath, off));
+                if (_debugToMain) AppendMain(Scrub(off));
                 Signal.Set();
                 _verbose = false;
             }
         }
+    }
+
+    /// <summary>
+    /// Off: preview.log holds normal lines only. On: Debug/Trace lines are written there too, so it can show a full trace.
+    /// App-wide setting, independent of detailed logging to debug.log.
+    /// </summary>
+    public static bool DebugToMain
+    {
+        get => _debugToMain;
+        set => _debugToMain = value;
     }
 
     /// <summary>True = a new debug log file each time logging is turned on. False = one continuous debug.log.</summary>
@@ -131,56 +145,60 @@ internal static class Log
         catch { }
     }
 
-    public static void Write(string text)
+    private static void AppendMain(string line)
     {
         try
         {
             Directory.CreateDirectory(Folder);
-            if (File.Exists(FilePath) && new FileInfo(FilePath).Length > 120_000) File.Delete(FilePath);
-            File.AppendAllText(FilePath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + "  " + Scrub(text) + Environment.NewLine);
+            if (File.Exists(FilePath) && new FileInfo(FilePath).Length > MainMaxBytes) File.Delete(FilePath);
+            File.AppendAllText(FilePath, line + Environment.NewLine);
         }
         catch { }
-        if (_verbose) Debug("INFO", text);
     }
 
-    /// <summary>One line in debug.log. Does nothing (and costs nothing) while detailed logging is off.</summary>
-    public static void Debug(string area, string text)
+    public static void Write(string text)
     {
-        if (!_verbose) return;
-        Queue.Enqueue((_activePath, Stamp(area, text)));
-        Signal.Set();
+        AppendMain(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss.fff") + "  " + Scrub(text));
+        if (_verbose) DebugCore("INFO", text, mirrorToMain: false);
     }
 
-    /// <summary>Log.Debug($"..."): while detailed logging is off, the text is never built. Costs nothing.</summary>
+    private static void DebugCore(string area, string text, bool mirrorToMain = true)
+    {
+        bool toDebug = _verbose;
+        bool toMain = mirrorToMain && _debugToMain;
+        if (!toDebug && !toMain) return;
+        string line = Stamp(area, text);
+        if (toDebug) Queue.Enqueue((_activePath, line));
+        if (toMain) AppendMain(Scrub(line));
+        if (toDebug) Signal.Set();
+    }
+
+    /// <summary>One line in debug.log; also in preview.log while Debug Logs is on. Inert while both are off.</summary>
+    public static void Debug(string area, string text) => DebugCore(area, text);
+
+    /// <summary>Log.Debug($"..."): no text is built while detailed logging and Debug Logs are both off.</summary>
     public static void Debug(string area, DebugLine line)
     {
-        if (!_verbose) return;
-        Queue.Enqueue((_activePath, Stamp(area, line.Text)));
-        Signal.Set();
+        if (!_verbose && !_debugToMain) return;
+        DebugCore(area, line.Text);
     }
 
     /// <summary>Milliseconds since the app started: handy for timing a sequence of steps.</summary>
     public static long Ms => Clock.ElapsedMilliseconds;
 
-    /// <summary>High-volume operational trace. Completely inert while Detailed Logging is off.</summary>
-    public static void Trace(string area, string text)
-    {
-        if (!_verbose) return;
-        Queue.Enqueue((_activePath, Stamp(area, text)));
-        Signal.Set();
-    }
+    /// <summary>High-volume operational trace. Inert while detailed logging and Debug Logs are both off.</summary>
+    public static void Trace(string area, string text) => DebugCore(area, text);
 
-    /// <summary>Log.Trace($"..."): while detailed logging is off, the text is never built. The hooks use this, so it must cost nothing.</summary>
+    /// <summary>Log.Trace($"..."): no text is built while detailed logging and Debug Logs are both off. The hooks use this.</summary>
     public static void Trace(string area, DebugLine line)
     {
-        if (!_verbose) return;
-        Queue.Enqueue((_activePath, Stamp(area, line.Text)));
-        Signal.Set();
+        if (!_verbose && !_debugToMain) return;
+        DebugCore(area, line.Text);
     }
 
     public static void TraceException(string source, Exception exception)
     {
-        if (_verbose) Trace("EXCEPT", source + ": " + exception);
+        if (_verbose || _debugToMain) Trace("EXCEPT", source + ": " + exception);
     }
 
     private static string Stamp(string area, string text) =>
@@ -429,7 +447,7 @@ internal static class Log
     }
 }
 
-/// <summary>The part of Log.Debug($"...") that skips all the work while detailed logging is off.</summary>
+/// <summary>The part of Log.Debug($"...") that skips all the work while detailed logging and Debug Logs are both off.</summary>
 [InterpolatedStringHandler]
 internal ref struct DebugLine
 {
@@ -437,7 +455,7 @@ internal ref struct DebugLine
 
     public DebugLine(int literalLength, int formattedCount, out bool isEnabled)
     {
-        isEnabled = Log.Verbose;
+        isEnabled = Log.Verbose || Log.DebugToMain;
         _text = isEnabled ? new StringBuilder(literalLength + formattedCount * 12) : null;
     }
 

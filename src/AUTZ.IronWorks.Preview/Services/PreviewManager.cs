@@ -275,7 +275,7 @@ public sealed class PreviewManager : IDisposable
         _lastScan = raw;
 
         _clients = OrderClients(raw);                   // the client order: opening order, or the saved / manual order
-        if (Log.Verbose)
+        if (Log.Verbose || Log.DebugToMain)
         {
             string list = $"(order: {_settings.ClientOrderMode}) " +
                 string.Join(", ", _clients.Select((c, i) => $"#{i + 1} {(c.IsLoginScreen ? "[login]" : c.CharacterName)} 0x{c.Handle:X}"));
@@ -1383,7 +1383,7 @@ public sealed class PreviewManager : IDisposable
     private void LogChanges(string area, ref string before, object now)
     {
         string json = System.Text.Json.JsonSerializer.Serialize(now);
-        if (!Log.Verbose) { before = json; return; }
+        if (!Log.Verbose && !Log.DebugToMain) { before = json; return; }
         if (before.Length > 0 && before != json)
         {
             try
@@ -1455,7 +1455,7 @@ public sealed class PreviewManager : IDisposable
     /// <summary>Detailed log: the settings that change what happens when you switch clients.</summary>
     private void LogSettings(string why)
     {
-        if (!Log.Verbose) return;
+        if (!Log.Verbose && !Log.DebugToMain) return;
         RegisterLogNames();            // so no name can reach the log before it has been registered
         var s = _settings;
         Log.Debug("SETTINGS", $"{why}: profile '{_state.ActiveProfile}'" +
@@ -1630,6 +1630,7 @@ public sealed class PreviewManager : IDisposable
         _state.RunOnStartup = disk.RunOnStartup;
         StartupService.Set(_state.RunOnStartup);
         _state.DebugLogging = disk.DebugLogging;
+        _state.DebugLogs = disk.DebugLogs;
         _state.DebugLogMode = disk.DebugLogMode;
         _state.PinTrayIcon = disk.PinTrayIcon;
         _state.AutoUpdate = disk.AutoUpdate;
@@ -1643,6 +1644,7 @@ public sealed class PreviewManager : IDisposable
         _state.DisabledClients = new List<string>(disk.DisabledClients);
         CopyPerformanceChoices(disk.Performance);
         Log.PerSessionFiles = disk.DebugLogMode == "PerSession";
+        Log.DebugToMain = disk.DebugLogs;
         Log.Verbose = disk.DebugLogging;
 
         var saved = ProfileStore.Exists(disk.ActiveProfile) ? ProfileStore.Load(disk.ActiveProfile) : new AppSettings();
@@ -1679,6 +1681,7 @@ public sealed class PreviewManager : IDisposable
         _state.RunOnStartup = global.RunOnStartup;
         StartupService.Set(_state.RunOnStartup);
         _state.DebugLogging = global.DebugLogging;
+        _state.DebugLogs = global.DebugLogs;
         _state.DebugLogMode = global.DebugLogMode;
         _state.PinTrayIcon = global.PinTrayIcon;
         _state.AutoUpdate = global.AutoUpdate;
@@ -1695,6 +1698,7 @@ public sealed class PreviewManager : IDisposable
         _state.DisabledClients = new List<string>(global.DisabledClients);
         CopyPerformanceChoices(global.Performance);
         Log.PerSessionFiles = global.DebugLogMode == "PerSession";
+        Log.DebugToMain = global.DebugLogs;
         Log.Verbose = global.DebugLogging;
         if (_state.PinTrayIcon) TrayPinService.Promote();
     }
@@ -1924,7 +1928,7 @@ public sealed class PreviewManager : IDisposable
         // another program it is just the last client you used, and that client must not be skipped: with one client (or one
         // client left that can be cycled to) the press used to do nothing at all while EVE wasn't in front.
         bool currentInFront = from == "focus" || from == "switch in progress";
-        if (Log.Verbose)
+        if (Log.Verbose || Log.DebugToMain)
         {
             // everything needed to see why a press went where it did (or nowhere)
             string order = string.Join(", ", all.Select((c, i) =>

@@ -85,6 +85,7 @@ public partial class App : System.Windows.Application
         if (stateChanged) ProfileStore.SaveState(state);
 
         Log.PerSessionFiles = state.DebugLogMode == "PerSession";
+        Log.DebugToMain = state.DebugLogs;
         Log.Verbose = state.DebugLogging;
         Log.Trace("APP", $"startup: args={string.Join(" ", e.Args.Select(Log.ArgCode))}; admin={MemoryCleaner.IsAdministrator}; switcher={state.SwitcherEnabled}; memoryCleaner={state.MemoryCleanerEnabled}");
         _manager = new PreviewManager(settings, state);

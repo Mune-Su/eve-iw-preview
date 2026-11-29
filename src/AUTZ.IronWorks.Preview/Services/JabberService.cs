@@ -1,9 +1,11 @@
 using System.IO;
 using System.Reactive.Linq;
+using XmppDotNet;
 using XmppDotNet.Transport.Socket;
 using XmppDotNet.Extensions.Client.Presence;
 using XmppDotNet.Xmpp;
 using XmppDotNet.Xmpp.Base;
+using XmppDotNet.Xmpp.MessageCarbons;
 using System.Net.Security;
 using System.Runtime.InteropServices;
 using System.Net.Sockets;
@@ -67,10 +69,11 @@ internal sealed class JabberService : IDisposable
             Log.Write("Jabber PAPs: 'This Month' line found but the STR/PCT counts were not recognised.");
             return false;
         }
-        if (receivedAt < _participationAt) return true;
+        if (receivedAt <= _participationAt) return true;
         var last = LastPattern.Match(body);
         var date = last.Success ? DatePattern.Match(last.Groups[1].Value) : System.Text.RegularExpressions.Match.Empty;
         string lastText = date.Success ? date.Value : "--";
+        Log.Debug("JABBER", $"participation parsed: STR={strat} PCT={pct} last={lastText}");
         Participation = new ParticipationStats(strat, pct, lastText);
         _participationAt = receivedAt;
         _latestAccountInfo = body;
@@ -109,21 +112,45 @@ internal sealed class JabberService : IDisposable
     }
 
     private const string DirectorBotJid = "directorbot@goonfleet.com";
+    public static readonly TimeSpan ParticipationRequestCooldown = TimeSpan.FromSeconds(60);
     private DateTime _lastParticipationRequest = DateTime.MinValue;
+    /// <summary>Time left before another manual !me may be sent to directorbot.</summary>
+    public TimeSpan ParticipationRequestCooldownRemaining
+    {
+        get
+        {
+            lock (_gate)
+            {
+                var remaining = ParticipationRequestCooldown - (DateTime.UtcNow - _lastParticipationRequest);
+                return remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero;
+            }
+        }
+    }
     // Manual refresh only. Shows the saved report straight away, then asks directorbot for fresh Account Info
-    // with "!me". The reply comes back through the normal directorbot path and ReadParticipation updates the header.
-    // Rate limited so repeated clicks can never spam the bot. Returns false when no request was sent.
+    // with "!me". The reply comes back through the normal directorbot path or a carbon copy, and ReadParticipation
+    // updates the header. Rate limited to once a minute so repeated clicks can never spam the bot.
+    // Returns false when no request was sent.
     public async Task<bool> RequestParticipationAsync()
     {
         RefreshParticipation();
         if (Status != "Connected") return false;
+        DateTime sentAt = DateTime.UtcNow;
         lock (_gate)
         {
-            if (DateTime.UtcNow - _lastParticipationRequest < TimeSpan.FromSeconds(30)) return false;
-            _lastParticipationRequest = DateTime.UtcNow;
+            if (sentAt - _lastParticipationRequest < ParticipationRequestCooldown) return false;
+            _lastParticipationRequest = sentAt;
         }
-        await SendChat(DirectorBotJid, "!me");
-        return true;
+        try
+        {
+            await SendChat(DirectorBotJid, "!me");
+            Log.Debug("JABBER", "manual !me sent to directorbot");
+            return true;
+        }
+        catch
+        {
+            lock (_gate) _lastParticipationRequest = DateTime.MinValue;
+            throw;
+        }
     }
 
     private CancellationTokenSource _stop = new();
@@ -379,9 +406,26 @@ internal sealed class JabberService : IDisposable
                       SetStatus("Connected");
                       _ = Task.Run(async () =>
                       {
-                          try { await session.SendPresenceAsync(Show.Chat, "Available");
-                                Log.Debug("JABBER", "presence sent; message listener active");
-                                foreach (var room in Rooms) { try { await JoinRoomPresence(room); } catch { } } }
+                          try
+                          {
+                              await session.SendPresenceAsync(Show.Chat, "Available");
+                              Log.Debug("JABBER", "presence sent; message listener active");
+                              // Carbon copies let the app see directorbot replies delivered to Pidgin without
+                              // changing Jabber priority or stealing messages away from the other client.
+                              try
+                              {
+                                  var result = await session.SendIqAsync(new XmppDotNet.Xmpp.Client.IqQuery<Enable>(IqType.Set));
+                                  if (result?.Type == IqType.Error)
+                                      Log.Write("Jabber: Message Carbons were refused by the server; directorbot replies sent to Pidgin will not reach IronWorks.");
+                                  else Log.Debug("JABBER", "message carbons enabled");
+                              }
+                              catch (Exception ex)
+                              {
+                                  Log.Write("Jabber: could not enable Message Carbons (" + ex.GetType().Name + ").");
+                                  Log.Debug("JABBER", "message carbons error=" + ex.GetType().Name);
+                              }
+                              foreach (var room in Rooms) { try { await JoinRoomPresence(room); } catch { } }
+                          }
                           catch (Exception ex) { Log.Debug("JABBER", "presence error=" + ex.GetType().Name); }
                       });
                   }
@@ -420,15 +464,31 @@ internal sealed class JabberService : IDisposable
       }
       private void ProcessIncoming(System.Xml.Linq.XElement message)
     {
+        const string CarbonNamespace = "urn:xmpp:carbons:2";
+        var carbon = message.Elements().FirstOrDefault(x => x.Name.NamespaceName == CarbonNamespace &&
+            (x.Name.LocalName == "received" || x.Name.LocalName == "sent"));
+        bool carbonReceived = carbon?.Name.LocalName == "received";
+        if (carbon is not null && !carbonReceived)
+        {
+            // A "sent" carbon is a copy of this account's own outgoing message (including our !me).
+            Log.Debug("JABBER", "ignored carbon copy of an outgoing message");
+            return;
+        }
         string type = (string?)message.Attribute("type") ?? "normal";
         string sender = (string?)message.Attribute("from") ?? "Unknown";
         string peer = sender.Split('/')[0];
-        var inner = message.Descendants().FirstOrDefault(x => x.Name.LocalName == "forwarded")?
-            .Descendants().FirstOrDefault(x => x.Name.LocalName == "message");
+        var forwarded = (carbon ?? message).Descendants().FirstOrDefault(x => x.Name.LocalName == "forwarded");
+        var inner = forwarded?.Descendants().FirstOrDefault(x => x.Name.LocalName == "message");
         if (inner is not null) { message = inner; sender = (string?)inner.Attribute("from") ?? sender; peer = sender.Split('/')[0]; }
         string body = message.Elements().FirstOrDefault(x => x.Name.LocalName == "body")?.Value ?? "";
         if (string.IsNullOrWhiteSpace(body)) return;
         bool director = peer.Split('@')[0].Equals("directorbot", StringComparison.OrdinalIgnoreCase);
+        if (director)
+        {
+            bool hasMonth = body.Contains("This Month", StringComparison.OrdinalIgnoreCase);
+            string source = carbonReceived ? "; carbon copy" : "";
+            Log.Write($"Jabber PAPs: directorbot message received ({body.Length} chars; 'This Month' {(hasMonth ? "found" : "missing")}{source}).");
+        }
         bool broadcast = director && System.Text.RegularExpressions.Regex.IsMatch(body,
             @"(?im)\bthis\s+was\s+(?:an?\s+)?(?:[\w-]+\s+)*broadcast\s+from\b");
         if (!director)

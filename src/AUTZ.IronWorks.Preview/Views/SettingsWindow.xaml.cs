@@ -178,6 +178,7 @@ public partial class SettingsWindow : Window
         LoadPerformance();
         BuildSwitcherClientRows();
         RunOnStartupBox.IsChecked = _state.RunOnStartup;
+        DebugLogsBox.IsChecked = _state.DebugLogs;
         DebugLogBox.IsChecked = _state.DebugLogging;
         (_state.DebugLogMode == "PerSession" ? DebugSessionRadio : DebugContinuousRadio).IsChecked = true;
         PinTrayBox.IsChecked = _state.PinTrayIcon;
@@ -1809,12 +1810,13 @@ public partial class SettingsWindow : Window
 
     private void OpenLog_Click(object sender, RoutedEventArgs e)
     {
-        if (!File.Exists(LogPath))
+        if (File.Exists(LogPath))
         {
-            Dialogs.Info(this, "No log yet. It's only written when something goes wrong. Turn on Detailed logging for a full trace.");
+            OpenPath(this, LogPath);
             return;
         }
-        OpenPath(this, LogPath);
+        try { Directory.CreateDirectory(DataFolder); } catch { }
+        OpenPath(this, DataFolder);
     }
 
     // ---------- selectable text ----------
@@ -1927,7 +1929,7 @@ public partial class SettingsWindow : Window
     }
 
     private string StateSnapshot() => string.Join("|",
-        _state.NextProfileHotkey, _state.PreviousProfileHotkey, _state.RunOnStartup, _state.WhatsNewMode, _state.DebugLogging, _state.DebugLogMode, _state.PinTrayIcon, _state.AlwaysAdmin, _state.AutoUpdate,
+        _state.NextProfileHotkey, _state.PreviousProfileHotkey, _state.RunOnStartup, _state.WhatsNewMode, _state.DebugLogs, _state.DebugLogging, _state.DebugLogMode, _state.PinTrayIcon, _state.AlwaysAdmin, _state.AutoUpdate,
         _state.SuspendHotkey, _state.NextDesktopHotkey, _state.PreviousDesktopHotkey,
         _state.Performance.Enabled, _state.Performance.HighPerformancePlan, _state.Performance.RaiseFrontClient, _state.Performance.LowerBackgroundClients, _state.Performance.EfficiencyBackground,
         JsonSerializer.Serialize(_state.Memory),
@@ -1944,6 +1946,7 @@ public partial class SettingsWindow : Window
             .Where(p => p.Value.Length > 0 && existing.Contains(p.Key))
             .ToDictionary(p => p.Key, p => p.Value);
         _state.RunOnStartup = RunOnStartupBox.IsChecked == true;
+        _state.DebugLogs = DebugLogsBox.IsChecked == true;
         _state.DebugLogging = DebugLogBox.IsChecked == true;
         _state.DebugLogMode = DebugSessionRadio.IsChecked == true ? "PerSession" : "Continuous";
         _state.PinTrayIcon = PinTrayBox.IsChecked == true;

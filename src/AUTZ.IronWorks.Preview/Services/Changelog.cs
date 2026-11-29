@@ -11,6 +11,7 @@ internal static class Changelog
 {
     public static readonly ChangelogEntry[] Entries =  
       {
+        new("0.19.84", "Directorbot carbon PAP refresh", new[] { "Carbon copies let IronWorks read directorbot Account Info delivered to Pidgin without changing Jabber priority.", "Pings refresh now has a 60-second lockout with a radial countdown, and LAST PAP stays as the strat-op date.", "Settings > Diagnostics now has Debug Logs and Open Logs for preview.log." }),
         new("0.19.83", "Simpler refresh tooltip", new[] { "The Pings refresh tooltip reads \"Refresh PAPs\" when Jabber is connected." }),
         new("0.19.82", "Jabber login page status indicator", new[] { "Green tick or red cross beside the Jabber connection status on the Jabber settings page." }),
         new("0.19.81", "Live PAP refresh tooltip", new[] { "The Pings refresh tooltip follows the live Jabber connection instead of staying on \"disconnected\" after Jabber connects." }),

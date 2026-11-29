@@ -450,6 +450,8 @@ public sealed class AppState
     public bool DebugLogging { get; set; } = false;
     /// <summary>"Continuous" = one debug.log that carries on. "PerSession" = a new debug-DATE_TIME.log every time detailed logging is turned on.</summary>
     public string DebugLogMode { get; set; } = "Continuous";
+    /// <summary>Off = preview.log keeps normal lines only. On = Debug/Trace lines are written there too. App-wide, not per profile.</summary>
+    public bool DebugLogs { get; set; } = false;
     /// <summary>Keep the tray icon on the main tray instead of the hidden-icons overflow (Windows 11).</summary>
     public bool PinTrayIcon { get; set; } = true;
       /// <summary>Legacy saved setting. Automatic installation is permanently disabled.</summary>

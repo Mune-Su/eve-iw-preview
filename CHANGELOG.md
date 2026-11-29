@@ -1,5 +1,9 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.19.84 - Directorbot carbon PAP refresh
+- Carbon copies let IronWorks read directorbot Account Info delivered to Pidgin without changing Jabber priority.
+- Pings refresh now has a 60-second lockout with a radial countdown, and LAST PAP stays as the strat-op date.
+- Settings > Diagnostics now has Debug Logs and Open Logs for preview.log.
 ## v0.19.83 - Simpler refresh tooltip
 - The Pings refresh tooltip reads "Refresh PAPs" when Jabber is connected.
 ## v0.19.82 - Jabber login page status indicator

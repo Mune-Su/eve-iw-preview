@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using AUTZ.IronWorks.Preview.Core;
 using AUTZ.IronWorks.Preview.Services;
@@ -23,6 +24,17 @@ internal sealed class PingsWindow : Window
     private readonly TextBlock _link = new() { FontFamily = new FontFamily("Segoe UI Symbol"), FontSize = 14,
         Margin = new Thickness(0,0,8,0), VerticalAlignment = VerticalAlignment.Center };
     private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromMinutes(1) };
+    private readonly DispatcherTimer _refreshCooldown = new() { Interval = TimeSpan.FromMilliseconds(100) };
+    private readonly Path _refreshArc = new() { StrokeThickness = 2, StrokeStartLineCap = PenLineCap.Round,
+        StrokeEndLineCap = PenLineCap.Round, Width = 26, Height = 26, HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+    private readonly TextBlock _refreshIcon = new() { Text = "↻", FontSize = 16, Padding = new Thickness(0),
+        HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+        IsHitTestVisible = false };
+    private readonly Brush _refreshAccent;
+    private readonly Brush _refreshReadyBrush;
+    private readonly Brush _refreshCoolingBrush;
+    private string? _refreshResultTip;
     private static readonly Regex Urls = new(@"https?://[^\s<>]+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex Field = new(@"^\s*(?<name>FC Name|Formup Location|Current System|Doctrine|PAP Type|PAP|Comms)\s*:\s*(?<value>.*)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex Footer = new(@"(?i)^\s*[~=-]*\s*this was an? .*broadcast from\b", RegexOptions.Compiled);
@@ -46,30 +58,44 @@ internal sealed class PingsWindow : Window
             Grid.SetColumn(border, i); participation.Children.Add(border);
         }
         var papRow = new DockPanel { Margin = new Thickness(0,0,0,5) };
-        var refresh = new Button { Content = "↻", Width = 25, Height = 24, FontSize = 16,
-            Padding = new Thickness(0), ToolTip = "Refresh PAPs", HorizontalAlignment = HorizontalAlignment.Right };
+        _refreshAccent = (Brush)FindResource("BrushAccentLine");
+        _refreshReadyBrush = Brushes.White;
+        _refreshCoolingBrush = (Brush)FindResource("BrushMuted");
+        _refreshArc.Stroke = _refreshAccent;
+        _refreshIcon.Foreground = _refreshReadyBrush;
+        var face = new Grid { Width = 30, Height = 30 };
+        face.Children.Add(_refreshArc);
+        face.Children.Add(_refreshIcon);
+        var refresh = new Button { Content = face, Width = 32, Height = 32, FontSize = 16,
+            Padding = new Thickness(0), ToolTip = "Refresh PAPs via !me", HorizontalAlignment = HorizontalAlignment.Right };
+        ToolTipService.SetShowOnDisabled(refresh, true);
         refresh.Click += async (_,_) =>
         {
+            _refreshResultTip = null;
+            UpdateRefreshVisual();
+            if (_service.ParticipationRequestCooldownRemaining > TimeSpan.Zero) return;
             refresh.IsEnabled = false;
             try
             {
                 DateTime before = DateTime.Now;
                 bool sent = await _service.RequestParticipationAsync();
                 if (!sent)
-                    refresh.ToolTip = !_service.IsConnected ? "Jabber is disconnected - showing saved Account Info"
+                    _refreshResultTip = !_service.IsConnected ? "Jabber is disconnected - showing saved Account Info"
                         : _service.Participation is null ? "No Account Info received yet" : "Latest saved Account Info";
                 else
                 {
-                    refresh.ToolTip = "Waiting for directorbot...";
-                    for (int i = 0; i < 16 && _service.ParticipationAt < before; i++) await Task.Delay(500);
-                    refresh.ToolTip = _service.ParticipationAt >= before ? "Account Info updated"
-                        : "directorbot did not send readable Account Info";
+                    _refreshResultTip = "Waiting for directorbot...";
+                    for (int i = 0; i < 16 && _service.ParticipationAt <= before; i++) await Task.Delay(500);
+                    _refreshResultTip = _service.ParticipationAt > before ? "Account Info updated" : "No directorbot reply seen";
+                    if (_refreshResultTip == "No directorbot reply seen")
+                        Log.Write("Jabber PAPs: !me was sent but no directorbot reply was seen before the Pings refresh timeout.");
                 }
             }
-            catch (Exception ex) { refresh.ToolTip = ex.Message; }
-            finally { refresh.IsEnabled = true; }
+            catch (Exception ex) { _refreshResultTip = ex.Message; }
+            finally { UpdateRefreshVisual(); }
         };
         _refreshButton = refresh;
+        _refreshCooldown.Tick += (_,_) => UpdateRefreshVisual();
         DockPanel.SetDock(refresh, Dock.Right); papRow.Children.Add(refresh);
         DockPanel.SetDock(_link, Dock.Right); papRow.Children.Add(_link);
         papRow.Children.Add(participation);
@@ -82,7 +108,7 @@ internal sealed class PingsWindow : Window
           IronWindowChrome.Attach(this, "Pings");
           PopoutLayout.Track("Pings", this);
 Loaded += (_,_) => _clock.Start();
-        Closed += (_,_) => { _clock.Stop(); _service.Changed -= RefreshSafe; };
+        Closed += (_,_) => { _clock.Stop(); _refreshCooldown.Stop(); _service.Changed -= RefreshSafe; };
         Refresh();
     }
     private void RefreshSafe() => Dispatcher.BeginInvoke(new Action(Refresh));
@@ -92,13 +118,55 @@ Loaded += (_,_) => _clock.Start();
         _link.Text = ok ? "\u2714" : "\u2716";
         _link.Foreground = (Brush)FindResource(ok ? "BrushSuccess" : "BrushDanger");
         _link.ToolTip = "Jabber: " + _service.Status;
-        // Keep the refresh tooltip in step with the live connection so it never keeps saying "disconnected".
-        if (_refreshButton is not null)
+        UpdateRefreshVisual();
+    }
+    private void UpdateRefreshVisual()
+    {
+        if (_refreshButton is null) return;
+        TimeSpan remaining = _service.ParticipationRequestCooldownRemaining;
+        bool cooling = remaining > TimeSpan.Zero;
+        if (cooling && !_refreshCooldown.IsEnabled) _refreshCooldown.Start();
+        else if (!cooling && _refreshCooldown.IsEnabled) _refreshCooldown.Stop();
+
+        _refreshArc.Visibility = cooling ? Visibility.Visible : Visibility.Collapsed;
+        _refreshArc.Data = cooling ? CooldownArc(remaining.TotalSeconds / JabberService.ParticipationRequestCooldown.TotalSeconds)
+            : Geometry.Empty;
+        _refreshIcon.Foreground = cooling ? _refreshCoolingBrush : _refreshReadyBrush;
+        _refreshButton.IsEnabled = !cooling;
+
+        string tip = _refreshResultTip ?? "Refresh PAPs via !me";
+        if (!_service.IsConnected && !cooling)
+            tip = "Jabber is disconnected - showing saved Account Info";
+        if (cooling) tip = tip + " - next !me in " + (int)Math.Ceiling(remaining.TotalSeconds) + "s";
+        _refreshButton.ToolTip = tip;
+    }
+    private static Geometry CooldownArc(double fraction)
+    {
+        fraction = Math.Clamp(fraction, 0, 1);
+        if (fraction <= 0) return Geometry.Empty;
+        const double radius = 10.5;
+        var center = new Point(13,13);
+        if (fraction >= 0.999)
         {
-            if (!ok) _refreshButton.ToolTip = "Jabber is disconnected - showing saved Account Info";
-            else if (_refreshButton.ToolTip is string tip && tip.StartsWith("Jabber is disconnected", StringComparison.Ordinal))
-                _refreshButton.ToolTip = "Refresh PAPs";
+            var full = new EllipseGeometry(center, radius, radius);
+            full.Freeze();
+            return full;
         }
+        double sweep = fraction * 360.0;
+        Point At(double degrees)
+        {
+            double radians = degrees * Math.PI / 180.0;
+            return new Point(center.X + radius * Math.Cos(radians), center.Y + radius * Math.Sin(radians));
+        }
+        var geometry = new StreamGeometry();
+        using (var context = geometry.Open())
+        {
+            context.BeginFigure(At(-90), false, false);
+            context.ArcTo(At(-90 + sweep), new Size(radius,radius), 0, sweep > 180,
+                SweepDirection.Clockwise, true, false);
+        }
+        geometry.Freeze();
+        return geometry;
     }
     private void Refresh()
     {
