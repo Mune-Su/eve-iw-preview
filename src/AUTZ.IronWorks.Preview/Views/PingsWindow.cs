@@ -19,6 +19,9 @@ internal sealed class PingsWindow : Window
     private DateTime _lastNewestPing = DateTime.MinValue;
     private bool _firstDisplay = true;
     private readonly TextBlock[] _papValues = new TextBlock[3];
+    private Button? _refreshButton;
+    private readonly TextBlock _link = new() { FontFamily = new FontFamily("Segoe UI Symbol"), FontSize = 14,
+        Margin = new Thickness(0,0,8,0), VerticalAlignment = VerticalAlignment.Center };
     private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromMinutes(1) };
     private static readonly Regex Urls = new(@"https?://[^\s<>]+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex Field = new(@"^\s*(?<name>FC Name|Formup Location|Current System|Doctrine|PAP Type|PAP|Comms)\s*:\s*(?<value>.*)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -50,15 +53,25 @@ internal sealed class PingsWindow : Window
             refresh.IsEnabled = false;
             try
             {
+                DateTime before = DateTime.Now;
                 bool sent = await _service.RequestParticipationAsync();
-                refresh.ToolTip = sent ? "Requested Account Info from directorbot"
-                    : _service.Status != "Connected" ? "Jabber is disconnected - showing saved Account Info"
-                    : _service.Participation is null ? "No Account Info received yet" : "Latest saved Account Info";
+                if (!sent)
+                    refresh.ToolTip = !_service.IsConnected ? "Jabber is disconnected - showing saved Account Info"
+                        : _service.Participation is null ? "No Account Info received yet" : "Latest saved Account Info";
+                else
+                {
+                    refresh.ToolTip = "Waiting for directorbot...";
+                    for (int i = 0; i < 16 && _service.ParticipationAt < before; i++) await Task.Delay(500);
+                    refresh.ToolTip = _service.ParticipationAt >= before ? "Account Info updated"
+                        : "directorbot did not send readable Account Info";
+                }
             }
             catch (Exception ex) { refresh.ToolTip = ex.Message; }
             finally { refresh.IsEnabled = true; }
         };
+        _refreshButton = refresh;
         DockPanel.SetDock(refresh, Dock.Right); papRow.Children.Add(refresh);
+        DockPanel.SetDock(_link, Dock.Right); papRow.Children.Add(_link);
         papRow.Children.Add(participation);
         DockPanel.SetDock(papRow, Dock.Top); root.Children.Add(papRow);
         _scroll.Content = _feed;
@@ -73,8 +86,23 @@ Loaded += (_,_) => _clock.Start();
         Refresh();
     }
     private void RefreshSafe() => Dispatcher.BeginInvoke(new Action(Refresh));
+    private void UpdateLink()
+    {
+        bool ok = _service.IsConnected;
+        _link.Text = ok ? "\u2714" : "\u2716";
+        _link.Foreground = (Brush)FindResource(ok ? "BrushSuccess" : "BrushDanger");
+        _link.ToolTip = "Jabber: " + _service.Status;
+        // Keep the refresh tooltip in step with the live connection so it never keeps saying "disconnected".
+        if (_refreshButton is not null)
+        {
+            if (!ok) _refreshButton.ToolTip = "Jabber is disconnected - showing saved Account Info";
+            else if (_refreshButton.ToolTip is string tip && tip.StartsWith("Jabber is disconnected", StringComparison.Ordinal))
+                _refreshButton.ToolTip = "Refresh PAPs - asks directorbot";
+        }
+    }
     private void Refresh()
     {
+        UpdateLink();
         var pap = _service.Participation;
         _papValues[0].Text = pap?.Strat.ToString() ?? "--";
         _papValues[1].Text = pap?.Pct.ToString() ?? "--";

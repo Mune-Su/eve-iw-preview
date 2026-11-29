@@ -1,5 +1,10 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.19.81 - Live PAP refresh tooltip
+- The Pings refresh tooltip follows the live Jabber connection instead of staying on "disconnected" after Jabber connects.
+## v0.19.80 - Jabber status indicator and PAP parsing
+- Green tick or red cross for the Jabber connection in Pings and the Jabber window.
+- PAP refresh waits for the directorbot reply and reports the result; Account Info with only STR or only PCT now reads, and unreadable replies are logged.
 ## v0.19.79 - PAP refresh asks directorbot
 - Pings refresh icon sends !me to directorbot@goonfleet.com and parses the Account Info reply (30 second cooldown).
 - Saved PAPs still show immediately and when Jabber is disconnected.

@@ -11,6 +11,8 @@ internal static class Changelog
 {
     public static readonly ChangelogEntry[] Entries =  
       {
+        new("0.19.81", "Live PAP refresh tooltip", new[] { "The Pings refresh tooltip follows the live Jabber connection instead of staying on \"disconnected\" after Jabber connects." }),
+        new("0.19.80", "Jabber status indicator and PAP parsing", new[] { "Green tick or red cross for the Jabber connection in Pings and the Jabber window.", "PAP refresh waits for the directorbot reply and reports the result; Account Info with only STR or only PCT now reads, and unreadable replies are logged." }),
         new("0.19.79", "PAP refresh asks directorbot", new[] { "The Pings refresh icon now sends !me to directorbot@goonfleet.com and reads the Account Info reply (30 second cooldown).", "Saved PAPs still show immediately and when Jabber is disconnected." }),
           new("0.19.78", "Jabber divider build fix", new[] { "Restore the missing divider persistence method and initialize scrollbars after the window loads." }),
           new("0.19.77", "Jabber layout and ping notifications", new[] { "Combined contacts and rooms with a saved draggable divider.", "Disable Windows ping notifications by default, including existing installations." }),

@@ -34,8 +34,12 @@ internal sealed class JabberService : IDisposable
     private static readonly string HistoryFile = Path.Combine(Folder, "history.json");
     private static readonly string ParticipationFile = Path.Combine(Folder, "participation.json");
     public ParticipationStats? Participation { get; private set; }
+    public DateTime ParticipationAt => _participationAt;
+    public bool IsConnected => Status == "Connected";
     private static readonly System.Text.RegularExpressions.Regex MonthPattern = new(
-        @"(?im)^\s*(?:->\s*)?This\s+Month\s*:\s*(\d+)\s*STR\s*\+\s*(\d+)\s*PCT\s*$");
+        @"(?im)^[ \t]*(?:->[ \t]*)?This\s+Month\s*:(?<v>[^\r\n]*)$");
+    private static readonly System.Text.RegularExpressions.Regex StrCount = new(@"(?i)(\d+)\s*STR\b");
+    private static readonly System.Text.RegularExpressions.Regex PctCount = new(@"(?i)(\d+)\s*PCT\b");
     private static readonly System.Text.RegularExpressions.Regex LastPattern = new(
         @"(?im)^\s*(?:->\s*)?Last\s+strat[- ](?:op|pap)\s*:\s*(.+?)\s*$");
     private static readonly System.Text.RegularExpressions.Regex DatePattern = new(
@@ -45,14 +49,22 @@ internal sealed class JabberService : IDisposable
     private bool ReadParticipation(string body, DateTime receivedAt)
     {
         // Only account reports are authoritative; fleet broadcasts must never change PAP totals.
-        if (!body.Contains("This Month", StringComparison.OrdinalIgnoreCase) ||
-            !body.Contains("STR", StringComparison.OrdinalIgnoreCase) ||
-            !body.Contains("PCT", StringComparison.OrdinalIgnoreCase)) return false;
-        var counts = MonthPattern.Match(body);
-        if (!counts.Success || !int.TryParse(counts.Groups[1].Value, out int strat) ||
-            !int.TryParse(counts.Groups[2].Value, out int pct))
+        if (!body.Contains("This Month", StringComparison.OrdinalIgnoreCase))
         {
-            Log.Debug("JABBER", "account info found but monthly participation format not recognised");
+            if (body.Contains("Account Info", StringComparison.OrdinalIgnoreCase))
+                Log.Write("Jabber PAPs: Account Info received from directorbot but it has no 'This Month' participation line.");
+            return false;
+        }
+        var counts = MonthPattern.Match(body);
+        var strHit = counts.Success ? StrCount.Match(counts.Groups["v"].Value) : System.Text.RegularExpressions.Match.Empty;
+        var pctHit = counts.Success ? PctCount.Match(counts.Groups["v"].Value) : System.Text.RegularExpressions.Match.Empty;
+        int strat = 0, pct = 0;
+        // Accept either count missing (treated as 0) so a month with only STR or only PCT still reads.
+        if (!counts.Success || (!strHit.Success && !pctHit.Success) ||
+            (strHit.Success && !int.TryParse(strHit.Groups[1].Value, out strat)) ||
+            (pctHit.Success && !int.TryParse(pctHit.Groups[1].Value, out pct)))
+        {
+            Log.Write("Jabber PAPs: 'This Month' line found but the STR/PCT counts were not recognised.");
             return false;
         }
         if (receivedAt < _participationAt) return true;

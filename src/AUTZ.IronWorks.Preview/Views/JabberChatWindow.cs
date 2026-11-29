@@ -102,7 +102,11 @@ internal sealed class JabberChatWindow : Window
     private void RefreshSafe() => Dispatcher.BeginInvoke(new Action(Refresh));
     private void Refresh()
     {
-        _status.Text = _service.Status;
+        bool linked = _service.IsConnected;
+        _status.Inlines.Clear();
+        _status.Inlines.Add(new System.Windows.Documents.Run(linked ? "\u2714 " : "\u2716 ")
+            { FontFamily = new FontFamily("Segoe UI Symbol"), Foreground = (Brush)FindResource(linked ? "BrushSuccess" : "BrushDanger") });
+        _status.Inlines.Add(new System.Windows.Documents.Run(_service.Status));
         _list.Items.Clear();
     _roomJids.Clear();
     foreach (var group in _service.Contacts.GroupBy(x => x.Group).OrderBy(x => x.Key))
@@ -136,5 +140,3 @@ internal sealed class JabberChatWindow : Window
         _history.ScrollToEnd();
     }
 }
-
-
