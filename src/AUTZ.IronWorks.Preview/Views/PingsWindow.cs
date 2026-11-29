@@ -97,7 +97,7 @@ Loaded += (_,_) => _clock.Start();
         {
             if (!ok) _refreshButton.ToolTip = "Jabber is disconnected - showing saved Account Info";
             else if (_refreshButton.ToolTip is string tip && tip.StartsWith("Jabber is disconnected", StringComparison.Ordinal))
-                _refreshButton.ToolTip = "Refresh PAPs - asks directorbot";
+                _refreshButton.ToolTip = "Refresh PAPs";
         }
     }
     private void Refresh()

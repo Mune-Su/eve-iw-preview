@@ -199,7 +199,7 @@ public partial class SettingsWindow : Window
         var jidParts = jabber.Config.Login.Split('@', 2);
         JabberUsername.Text = jidParts[0];
         JabberDomain.Text = jidParts.Length == 2 ? jidParts[1] : "";
-        JabberStatus.Text = jabber.Status;
+        SetJabberStatus();
         jabber.Changed += JabberChanged;
         SelectPage(0);
         
@@ -1685,7 +1685,17 @@ public partial class SettingsWindow : Window
 
     private void OpenMap_Click(object sender, RoutedEventArgs e) => new NewEdenMapWindow { Owner = this }.Show();
     private void OpenIntel_Click(object sender, RoutedEventArgs e) => new IntelWindow { Owner = this }.Show();
-    private void JabberChanged() => Dispatcher.BeginInvoke(new Action(() => JabberStatus.Text = JabberHub.Instance.Status));
+    private void JabberChanged() => Dispatcher.BeginInvoke(new Action(() => SetJabberStatus()));
+    // Green tick or red cross for the live Jabber connection, followed by the status text.
+    private void SetJabberStatus(string? text = null)
+    {
+        var jabber = JabberHub.Instance;
+        bool ok = jabber.IsConnected;
+        JabberStatus.Inlines.Clear();
+        JabberStatus.Inlines.Add(new System.Windows.Documents.Run(ok ? "\u2714 " : "\u2716 ")
+            { FontFamily = new FontFamily("Segoe UI Symbol"), Foreground = (Brush)FindResource(ok ? "BrushSuccess" : "BrushDanger") });
+        JabberStatus.Inlines.Add(new System.Windows.Documents.Run(text ?? jabber.Status));
+    }
     private void JabberSave_Click(object sender, RoutedEventArgs e)
     {
         try
@@ -1702,7 +1712,7 @@ public partial class SettingsWindow : Window
                 Resource = existing.Resource, RememberPassword = true,
                 AutoConnect = existing.AutoConnect, Notify = existing.Notify }, JabberPassword.Password);
             JabberPassword.Clear();
-            JabberStatus.Text = "Saved";
+            SetJabberStatus("Saved");
         }
         catch (Exception ex) { Dialogs.Info(this, "Jabber settings could not be saved: " + ex.Message); }
     }
@@ -3097,4 +3107,3 @@ public partial class SettingsWindow : Window
         return true;
     }
 }
-

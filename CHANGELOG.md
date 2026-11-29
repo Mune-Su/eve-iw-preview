@@ -1,5 +1,9 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.19.83 - Simpler refresh tooltip
+- The Pings refresh tooltip reads "Refresh PAPs" when Jabber is connected.
+## v0.19.82 - Jabber login page status indicator
+- Green tick or red cross beside the Jabber connection status on the Jabber settings page.
 ## v0.19.81 - Live PAP refresh tooltip
 - The Pings refresh tooltip follows the live Jabber connection instead of staying on "disconnected" after Jabber connects.
 ## v0.19.80 - Jabber status indicator and PAP parsing
