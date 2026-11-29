@@ -1,5 +1,8 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.19.79 - PAP refresh asks directorbot
+- Pings refresh icon sends !me to directorbot@goonfleet.com and parses the Account Info reply (30 second cooldown).
+- Saved PAPs still show immediately and when Jabber is disconnected.
 ## v0.19.69 - Jabber room topics and roster
 - Enter adds chat room or contact.
 - Show and save room topics, handle roster IQ and presence.

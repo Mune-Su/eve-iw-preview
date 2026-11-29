@@ -96,6 +96,24 @@ internal sealed class JabberService : IDisposable
         try { Changed?.Invoke(); } catch { }
     }
 
+    private const string DirectorBotJid = "directorbot@goonfleet.com";
+    private DateTime _lastParticipationRequest = DateTime.MinValue;
+    // Manual refresh only. Shows the saved report straight away, then asks directorbot for fresh Account Info
+    // with "!me". The reply comes back through the normal directorbot path and ReadParticipation updates the header.
+    // Rate limited so repeated clicks can never spam the bot. Returns false when no request was sent.
+    public async Task<bool> RequestParticipationAsync()
+    {
+        RefreshParticipation();
+        if (Status != "Connected") return false;
+        lock (_gate)
+        {
+            if (DateTime.UtcNow - _lastParticipationRequest < TimeSpan.FromSeconds(30)) return false;
+            _lastParticipationRequest = DateTime.UtcNow;
+        }
+        await SendChat(DirectorBotJid, "!me");
+        return true;
+    }
+
     private CancellationTokenSource _stop = new();
     private Task? _runner;
     private string _sessionPassword = "";

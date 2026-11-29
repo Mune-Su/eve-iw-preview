@@ -45,10 +45,18 @@ internal sealed class PingsWindow : Window
         var papRow = new DockPanel { Margin = new Thickness(0,0,0,5) };
         var refresh = new Button { Content = "↻", Width = 25, Height = 24, FontSize = 16,
             Padding = new Thickness(0), ToolTip = "Refresh PAPs", HorizontalAlignment = HorizontalAlignment.Right };
-        refresh.Click += (_,_) =>
+        refresh.Click += async (_,_) =>
         {
-            _service.RefreshParticipation();
-            refresh.ToolTip = _service.Participation is null ? "No Account Info received yet" : "Latest saved Account Info";
+            refresh.IsEnabled = false;
+            try
+            {
+                bool sent = await _service.RequestParticipationAsync();
+                refresh.ToolTip = sent ? "Requested Account Info from directorbot"
+                    : _service.Status != "Connected" ? "Jabber is disconnected - showing saved Account Info"
+                    : _service.Participation is null ? "No Account Info received yet" : "Latest saved Account Info";
+            }
+            catch (Exception ex) { refresh.ToolTip = ex.Message; }
+            finally { refresh.IsEnabled = true; }
         };
         DockPanel.SetDock(refresh, Dock.Right); papRow.Children.Add(refresh);
         papRow.Children.Add(participation);
@@ -227,4 +235,3 @@ Loaded += (_,_) => _clock.Start();
         if (cursor < text.Length) target.Inlines.Add(new Run(text[cursor..]));
     }
 }
-

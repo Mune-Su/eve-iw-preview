@@ -11,7 +11,8 @@ internal static class Changelog
 {
     public static readonly ChangelogEntry[] Entries =  
       {
-        new("0.19.78", "Jabber divider build fix", new[] { "Restore the missing divider persistence method and initialize scrollbars after the window loads." }),
+        new("0.19.79", "PAP refresh asks directorbot", new[] { "The Pings refresh icon now sends !me to directorbot@goonfleet.com and reads the Account Info reply (30 second cooldown).", "Saved PAPs still show immediately and when Jabber is disconnected." }),
+          new("0.19.78", "Jabber divider build fix", new[] { "Restore the missing divider persistence method and initialize scrollbars after the window loads." }),
           new("0.19.77", "Jabber layout and ping notifications", new[] { "Combined contacts and rooms with a saved draggable divider.", "Disable Windows ping notifications by default, including existing installations." }),
           new("0.19.76", "Dark installer build correction", new[] { "Removed unreliable Inno Setup executable version detection; compiler now validates dark wizard support." }),
           new("0.19.75", "Dark installer", new[] { "Use the dark Inno Setup wizard for installation and uninstallation.", "Require Inno Setup 6.6 or newer when packaging." }),
@@ -563,6 +564,3 @@ internal static class Changelog
         })
     };
 }
-
-
-
