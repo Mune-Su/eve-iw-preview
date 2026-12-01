@@ -55,14 +55,14 @@ internal sealed class UpdateWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         ShowInTaskbar = true;
         Topmost = true;
-        Background = Theme.Bg;
-        Foreground = Theme.Text;
+        Background = IronTheme.Bg;
+        Foreground = IronTheme.Text;
         FontSize = 13;
         try { Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://EVE-IW-Preview/Assets/app.ico"))); }
         catch { }
 
         var root = new StackPanel();
-        root.Children.Add(new Border { Height = 3, Background = Theme.Accent });
+        root.Children.Add(new Border { Height = 3, Background = IronTheme.Accent });
         root.Children.Add(new TextBlock
         {
             Text = "Updating to v" + version,
@@ -72,7 +72,7 @@ internal sealed class UpdateWindow : Window
             Margin = new Thickness(22, 16, 22, 8)
         });
         root.Children.Add(BuildScene());
-        _status.Foreground = Theme.Muted;
+        _status.Foreground = IronTheme.Muted;
         _status.Text = "Downloading... 0%";
         root.Children.Add(_status);
         _continue.Classes.Add("primary");
@@ -81,7 +81,7 @@ internal sealed class UpdateWindow : Window
 
         Content = new Border
         {
-            BorderBrush = Theme.AccentLine,
+            BorderBrush = IronTheme.AccentLine,
             BorderThickness = new Thickness(1),
             Child = root
         };
@@ -106,8 +106,8 @@ internal sealed class UpdateWindow : Window
             Width = BarWidth,
             Height = BarHeight + 2,
             CornerRadius = new CornerRadius(10),
-            Background = Theme.Panel,
-            BorderBrush = Theme.Line,
+            Background = IronTheme.Panel,
+            BorderBrush = IronTheme.Line,
             BorderThickness = new Thickness(1)
         };
         Canvas.SetLeft(trough, 0);
@@ -235,7 +235,7 @@ internal sealed class UpdateWindow : Window
         _target = 1;
         _installing = true;
         _status.Text = "Installing...";
-        _status.Foreground = Theme.AccentHi;
+        _status.Foreground = IronTheme.AccentHi;
         _drip.Opacity = 0;
         _glow.BlurRadius = 30;
         _glow.Opacity = 1;

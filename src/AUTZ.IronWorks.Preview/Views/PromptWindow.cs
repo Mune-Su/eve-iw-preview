@@ -27,12 +27,12 @@ public sealed class PromptWindow : Window
         CanResize = false;
         ShowInTaskbar = false;
         Topmost = true;
-        Background = Theme.Bg;
-        Foreground = Theme.Text;
+        Background = IronTheme.Bg;
+        Foreground = IronTheme.Text;
         FontSize = 13;
 
         var root = new StackPanel();
-        root.Children.Add(new Border { Height = 3, Background = Theme.Accent });
+        root.Children.Add(new Border { Height = 3, Background = IronTheme.Accent });
 
         var panel = new StackPanel { Margin = new Thickness(22, 18, 22, 18) };
         panel.Children.Add(new TextBlock
@@ -40,7 +40,7 @@ public sealed class PromptWindow : Window
             Text = title.ToUpperInvariant(),
             FontWeight = FontWeight.Bold,
             FontSize = 12,
-            Foreground = Theme.Accent,
+            Foreground = IronTheme.Accent,
             Margin = new Thickness(0, 0, 0, 10)
         });
         panel.Children.Add(new TextBlock { Text = label, Margin = new Thickness(0, 0, 0, 8), TextWrapping = TextWrapping.Wrap });

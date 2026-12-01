@@ -46,7 +46,7 @@ internal sealed class JabberChatWindow : Window
     };
     private readonly TextBox _message = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 30, MaxHeight = 85, Margin = new Thickness(0,0,6,0) };
     private readonly TextBlock _connection = new() { FontFamily = new FontFamily("Segoe UI Symbol"), FontSize = 12,
-        Foreground = Theme.Muted, VerticalAlignment = VerticalAlignment.Center, Cursor = new Cursor(StandardCursorType.Help), Margin = new Thickness(2, 0, 0, 0) };
+        Foreground = IronTheme.Muted, VerticalAlignment = VerticalAlignment.Center, Cursor = new Cursor(StandardCursorType.Help), Margin = new Thickness(2, 0, 0, 0) };
     private readonly DispatcherTimer _noticeTimer = new() { Interval = TimeSpan.FromSeconds(4) };
     // Reconnect/replay can fire many service events in a row. Coalesce them into one UI pass.
     private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromMilliseconds(180) };
@@ -76,7 +76,7 @@ internal sealed class JabberChatWindow : Window
     public JabberChatWindow(JabberService service)
     {
         _service = service; Title = "Jabber"; Width = 560; Height = 550; MinWidth = 400; MinHeight = 330;
-        Background = Theme.Get("BrushBg", Brushes.Gray); Foreground = Brushes.White;
+        Background = IronTheme.Get("BrushBg", Brushes.Gray); Foreground = Brushes.White;
         _topicHost.Content = _topic;
         _tabScroll.Content = _tabPanel;
 
@@ -190,7 +190,7 @@ internal sealed class JabberChatWindow : Window
     {
         bool linked = _service.IsConnected;
         _connection.Text = _service.StatusGlyph;
-        _connection.Foreground = linked ? Theme.Success : _service.IsBusy ? Theme.Muted : Theme.Danger;
+        _connection.Foreground = linked ? IronTheme.Success : _service.IsBusy ? IronTheme.Muted : IronTheme.Danger;
         ToolTip.SetTip(_connection, _service.Status);
         _roomJids.Clear();
         foreach (string room in _service.Rooms) _roomJids.Add(room);
@@ -281,7 +281,7 @@ internal sealed class JabberChatWindow : Window
         {
             var button = new Button { Content = TabLabel(jid), Tag = jid, FontSize = 11, Padding = new Thickness(7, 2, 7, 2),
                 Margin = new Thickness(0, 0, 4, 0), [ToolTip.TipProperty] = jid + "  (right-click to remove)",
-                Background = jid.Equals(_selected, StringComparison.OrdinalIgnoreCase) ? Theme.Selected : Theme.Card };
+                Background = jid.Equals(_selected, StringComparison.OrdinalIgnoreCase) ? IronTheme.Selected : IronTheme.Card };
             button.Click += (_,_) => SelectConversation(jid, false);
             button.PointerReleased += (_, e) => { if (e.InitialPressMouseButton == MouseButton.Right) RemoveTab(jid); };
             _tabPanel.Children.Add(button);
@@ -360,13 +360,13 @@ internal sealed class JabberChatWindow : Window
                 TextWrapping = TextWrapping.Wrap,
                 FontFamily = new FontFamily("Segoe UI"),
                 FontSize = 12,
-                Foreground = Theme.Text,
+                Foreground = IronTheme.Text,
                 // The equivalent of the old TextBox line tooltip: the full date and time of this message.
                 [ToolTip.TipProperty] = message.Time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
             };
-            paragraph.Lines().Add(new Run(TimeStamp(message.Time) + " ") { Foreground = Theme.Muted });
+            paragraph.Lines().Add(new Run(TimeStamp(message.Time) + " ") { Foreground = IronTheme.Muted });
             paragraph.Lines().Add(new Run(speaker + ": ")
-                { FontWeight = FontWeight.Bold, Foreground = message.Outgoing ? Theme.Accent : Brushes.LightGray });
+                { FontWeight = FontWeight.Bold, Foreground = message.Outgoing ? IronTheme.Accent : Brushes.LightGray });
             AddBody(paragraph, message.Body);
             _historyLines.Children.Add(paragraph);
         }
@@ -398,11 +398,11 @@ internal sealed class JabberChatWindow : Window
         var menu = new ContextMenu
         {
             Placement = PlacementMode.Pointer,
-            Background = Theme.Get("BrushCard", Brushes.Gray),
-            Foreground = Theme.Get("BrushText", Brushes.Gray),
-            BorderBrush = Theme.Get("BrushLine", Brushes.Gray)
+            Background = IronTheme.Get("BrushCard", Brushes.Gray),
+            Foreground = IronTheme.Get("BrushText", Brushes.Gray),
+            BorderBrush = IronTheme.Get("BrushLine", Brushes.Gray)
         };
-        var remove = new MenuItem { Header = header, Foreground = Theme.Get("BrushText", Brushes.Gray) };
+        var remove = new MenuItem { Header = header, Foreground = IronTheme.Get("BrushText", Brushes.Gray) };
         remove.Click += async (_, _) => await RemoveChannelAsync(choice);
         menu.Items.Add(remove);
         // Open after the dropdown has closed, so its own click handling can't dismiss the menu.
@@ -449,7 +449,7 @@ internal sealed class JabberChatWindow : Window
         _noticeActive = true;
         _topicHost.IsVisible = true;
         _topic.Lines().Clear();
-        _topic.Lines().Add(new Run(message) { Foreground = Theme.Danger });
+        _topic.Lines().Add(new Run(message) { Foreground = IronTheme.Danger });
         _noticeTimer.Stop();
         _noticeTimer.Start();
     }
@@ -477,10 +477,10 @@ internal sealed class JabberChatWindow : Window
             if (!fields.TryGetValue(key, out string? value) || value.Length == 0) continue;
             if (!first) _topic.Lines().Add(new Run("   "));
             first = false;
-            _topic.Lines().Add(new Run(key + ": ") { Foreground = Theme.Muted });
+            _topic.Lines().Add(new Run(key + ": ") { Foreground = IronTheme.Muted });
             if (key.Equals("Doctrine", StringComparison.OrdinalIgnoreCase)) LinkUi.AddDoctrine(_topic, value);
             else if (key.Equals("FC", StringComparison.OrdinalIgnoreCase))
-                _topic.Lines().Add(new Run(value) { FontWeight = FontWeight.Bold, Foreground = Theme.Accent });
+                _topic.Lines().Add(new Run(value) { FontWeight = FontWeight.Bold, Foreground = IronTheme.Accent });
             else _topic.Lines().Add(new Run(value) { Foreground = StatusBrush(value) });
         }
     }
@@ -497,11 +497,11 @@ internal sealed class JabberChatWindow : Window
     }
     private static IBrush StatusBrush(string value) => value.Trim().ToUpperInvariant() switch
     {
-        "GREEN" => Theme.Success,
-        "THREATS INCOMING" or "BLUE" => Theme.Info,
-        "NO NEW BEACONS" => Theme.Accent,
-        "YELLOW" => Theme.Yellow,
-        "OFFLINE" or "RED" => Theme.Danger,
+        "GREEN" => IronTheme.Success,
+        "THREATS INCOMING" or "BLUE" => IronTheme.Info,
+        "NO NEW BEACONS" => IronTheme.Accent,
+        "YELLOW" => IronTheme.Yellow,
+        "OFFLINE" or "RED" => IronTheme.Danger,
         _ => Brushes.LightGray
     };
 }

@@ -6,6 +6,7 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Text.Json;
 using AUTZ.IronWorks.Preview.Services;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Shapes;
 using Avalonia.Layout;
@@ -437,3 +438,4 @@ internal sealed class NewEdenMapWindow : Window
         SetStatus("Search the loaded regions or systems");
     }
 }
+

@@ -54,7 +54,7 @@ public sealed class ThumbnailWindow : Window
 
     public event Action<ThumbnailWindow>? Clicked;
     public event Action<ThumbnailWindow>? Moved;
-    public event Action<ThumbnailWindow>? Resized;
+    public new event Action<ThumbnailWindow>? Resized;      // hides Avalonia's own Resized: the manager wants the thumbnail
 
     /// <summary>Raised while resizing, with the new size in DIPs, so other thumbnails can follow.</summary>
     public event Action<ThumbnailWindow, double, double>? Resizing;

@@ -53,7 +53,7 @@ internal sealed class IntelWindow : Window
     {
         _settings = settings ?? ProfileStore.LoadActive().Settings;
         Title = "Intel Scanner"; Width = 850; Height = 650;
-        Background = Theme.Get("BrushBg", Brushes.Black); Foreground = Theme.Text;
+        Background = IronTheme.Get("BrushBg", Brushes.Black); Foreground = IronTheme.Text;
         _channels.AddRange((_settings.IntelChannels ?? new List<string>()).Where(x => !string.IsNullOrWhiteSpace(x)));
         try
         {
@@ -63,8 +63,8 @@ internal sealed class IntelWindow : Window
         }
         catch { }
         var root = new DockPanel { Margin = new Thickness(12) };
-        _feed.Foreground = Theme.Text;
-        _feed.Background = Theme.Get("BrushInput", Brushes.Black);
+        _feed.Foreground = IronTheme.Text;
+        _feed.Background = IronTheme.Get("BrushInput", Brushes.Black);
         _feed.BorderThickness = new Thickness(0);
         root.Children.Add(_feed); Content = root;
         Loaded += (_, _) => { if (Tag as string != "iron-chrome") { Tag = "iron-chrome"; IronWindowChrome.Attach(this, "Intel Scanner"); } };
@@ -188,8 +188,8 @@ internal sealed class IntelWindow : Window
     private static Run TextRun(string text, IBrush? brush = null, FontWeight weight = default)
     {
         var run = new Run { Text = text };
-        if (brush is not null) TextElement.SetForeground(run, brush);
-        if (weight != default) TextElement.SetFontWeight(run, weight);
+        if (brush is not null) run.Foreground = brush;
+        if (weight != default) run.FontWeight = weight;
         return run;
     }
     // LinkUi.Link returns a clickable Avalonia Control (HyperlinkButton/TextBlock). If it ever
@@ -198,7 +198,7 @@ internal sealed class IntelWindow : Window
     {
         object link = LinkUi.Link(text, uri);
         if (link is Control control) inlines.Add(control);
-        else inlines.Add(TextRun(text, Theme.Info));
+        else inlines.Add(TextRun(text, IronTheme.Info));
     }
     private void AddLinkedText(TextBlock target, string text)
     {
@@ -253,20 +253,20 @@ internal sealed class IntelWindow : Window
             : Regex.Replace(body, Regex.Escape(system), " ", RegexOptions.IgnoreCase).Replace("*", " ").Trim();
         if (intel.EndsWith("clr", StringComparison.OrdinalIgnoreCase) || intel.Length == 0) intel = "clear";
 
-        var block = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Theme.Text, Margin = new Thickness(0, 0, 0, 5) };
+        var block = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = IronTheme.Text, Margin = new Thickness(0, 0, 0, 5) };
         var entry = new FeedEntry { Block = block };
-        block.Lines().Add(TextRun($"[{time:HH:mm:ss}] {Sender(line)}  ", Theme.Muted));
-        block.Lines().Add(TextRun(channel, Theme.Accent, FontWeight.SemiBold));
+        block.Lines().Add(TextRun($"[{time:HH:mm:ss}] {Sender(line)}  ", IronTheme.Muted));
+        block.Lines().Add(TextRun(channel, IronTheme.Accent, FontWeight.SemiBold));
         if (system is not null)
         {
-            block.Lines().Add(TextRun("  SYSTEM: ", Theme.Info, FontWeight.SemiBold));
+            block.Lines().Add(TextRun("  SYSTEM: ", IronTheme.Info, FontWeight.SemiBold));
             var systemLink = SystemLink(system);
             if (systemLink is not null)
                 AddLink(block.Inlines, system, KillUri(systemLink));
             else
-                block.Lines().Add(TextRun(system, Theme.Info, FontWeight.SemiBold));
+                block.Lines().Add(TextRun(system, IronTheme.Info, FontWeight.SemiBold));
         }
-        block.Lines().Add(TextRun("  INTEL: ", Theme.Muted));
+        block.Lines().Add(TextRun("  INTEL: ", IronTheme.Muted));
         AddLinkedText(block, intel);
         _entries.Add(entry);
         _feed.Items.Add(block);          // oldest first: the feed reads in the same order as the log

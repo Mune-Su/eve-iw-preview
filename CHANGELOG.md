@@ -1,5 +1,9 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.19.91 - Avalonia build fixes
+- Build fixes for the Avalonia interface: the app's colour palette is now IronTheme (Theme clashed with Avalonia's own Theme property on every window), plus missing usings and Avalonia API differences.
+- Added the missing HISA map adapter, so the HISA map styles build their universe, region and region-overview graphs from the bundled snapshot.
+- The saved Jabber password keeps using Windows encryption (DPAPI) now that WPF no longer brings it in.
 ## v0.19.90 - Build fix for the HISA map renderer
 - Fixed the build: the app no longer compiles the bundled HISA map renderer's files a second time ("Duplicate attribute" errors). HISA is built only as its own project.
 ## v0.19.89 - Full Avalonia interface

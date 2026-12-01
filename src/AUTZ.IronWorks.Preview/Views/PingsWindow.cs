@@ -53,8 +53,8 @@ internal sealed class PingsWindow : Window
     {
         _service = service; Title = "Pings - " + AppInfo.Name;
         Width = 520; Height = 650; MinWidth = 370; MinHeight = 300;
-        Background = Theme.Get("BrushBg", Brushes.Gray); Foreground = Theme.Get("BrushText", Brushes.Gray);
-        _papMonth.Foreground = Theme.Get("BrushMuted", Brushes.Gray);
+        Background = IronTheme.Get("BrushBg", Brushes.Gray); Foreground = IronTheme.Get("BrushText", Brushes.Gray);
+        _papMonth.Foreground = IronTheme.Get("BrushMuted", Brushes.Gray);
         _copyFeedback.Tick += (_,_) => { ResetCopiedIcon(); _copyFeedback.Stop(); };
         var root = new DockPanel { Margin = new Thickness(8,3,8,8) };
         var participation = new Grid { Margin = new Thickness(0,0,0,8) };
@@ -66,14 +66,14 @@ internal sealed class PingsWindow : Window
             var value = new TextBlock { Text = "--", FontSize = 19, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White };
             _papValues[i] = value;
             cell.Children.Add(value);
-            cell.Children.Add(new TextBlock { Text = label, FontSize = 10, Foreground = Theme.Get("BrushMuted", Brushes.Gray) });
-            var border = new Border { BorderBrush = Theme.Get("BrushAccentLine", Brushes.Gray), BorderThickness = new Thickness(2,0,0,0), Child = cell };
+            cell.Children.Add(new TextBlock { Text = label, FontSize = 10, Foreground = IronTheme.Get("BrushMuted", Brushes.Gray) });
+            var border = new Border { BorderBrush = IronTheme.Get("BrushAccentLine", Brushes.Gray), BorderThickness = new Thickness(2,0,0,0), Child = cell };
             Grid.SetColumn(border, i); participation.Children.Add(border);
         }
         var papRow = new DockPanel { Margin = new Thickness(0,0,0,5) };
-        _refreshAccent = Theme.Get("BrushAccentLine", Brushes.Gray);
+        _refreshAccent = IronTheme.Get("BrushAccentLine", Brushes.Gray);
         _refreshReadyBrush = Brushes.White;
-        _refreshCoolingBrush = Theme.Get("BrushMuted", Brushes.Gray);
+        _refreshCoolingBrush = IronTheme.Get("BrushMuted", Brushes.Gray);
         _refreshArc.Stroke = _refreshAccent;
         _refreshIcon.Foreground = _refreshReadyBrush;
         var face = new Grid { Width = 30, Height = 30 };
@@ -132,7 +132,7 @@ Loaded += (_,_) => _clock.Start();
     {
         bool ok = _service.IsConnected;
         _link.Text = _service.StatusGlyph;
-        _link.Foreground = Theme.Get(ok ? "BrushSuccess" : _service.IsBusy ? "BrushMuted" : "BrushDanger", Brushes.Gray);
+        _link.Foreground = IronTheme.Get(ok ? "BrushSuccess" : _service.IsBusy ? "BrushMuted" : "BrushDanger", Brushes.Gray);
         ToolTip.SetTip(_link, "Jabber: " + _service.Status);
         UpdateRefreshVisual();
     }
@@ -164,7 +164,7 @@ Loaded += (_,_) => _clock.Start();
         var center = new Point(13,13);
         if (fraction >= 0.999)
         {
-            var full = new EllipseGeometry(center, radius, radius);
+            var full = new EllipseGeometry { Center = center, RadiusX = radius, RadiusY = radius };
             return full;
         }
         double sweep = fraction * 360.0;
@@ -200,7 +200,7 @@ Loaded += (_,_) => _clock.Start();
         _feed.Children.Clear();
         if (history.Count == 0)
         {
-            _feed.Children.Add(new TextBlock { Text = "No pings received yet.", Foreground = Theme.Get("BrushMuted", Brushes.Gray) });
+            _feed.Children.Add(new TextBlock { Text = "No pings received yet.", Foreground = IronTheme.Get("BrushMuted", Brushes.Gray) });
             return;
         }
         foreach (var ping in history.OrderBy(x => x.Time)) _feed.Children.Add(Card(ping));
@@ -220,13 +220,13 @@ Loaded += (_,_) => _clock.Start();
         if (!DateTime.TryParseExact(stored, "yyyy-MM", CultureInfo.InvariantCulture, DateTimeStyles.None, out var month))
         {
             _papMonth.Text = "??";
-            _papMonth.Foreground = Theme.Get("BrushMuted", Brushes.Gray);
+            _papMonth.Foreground = IronTheme.Get("BrushMuted", Brushes.Gray);
             ToolTip.SetTip(_papMonth, "Report date unknown - press refresh to ask directorbot.");
             return;
         }
         _papMonth.Text = month.ToString("MMM yy", CultureInfo.InvariantCulture);
         bool stale = month < new DateTime(DateTime.Now.Year, DateTime.Now.Month, 1);
-        _papMonth.Foreground = Theme.Get(stale ? "BrushWarn" : "BrushMuted", Brushes.Gray);
+        _papMonth.Foreground = IronTheme.Get(stale ? "BrushWarn" : "BrushMuted", Brushes.Gray);
         ToolTip.SetTip(_papMonth, stale
             ? "Saved from " + month.ToString("MMMM yyyy", CultureInfo.InvariantCulture) +
               ". STRAT and PCT reset monthly - press refresh for this month."
@@ -236,7 +236,7 @@ Loaded += (_,_) => _clock.Start();
     {
         if (_copiedIcon is null) return;
         _copiedIcon.Text = "\uE8C8";
-        _copiedIcon.Foreground = Theme.Get("BrushMuted", Brushes.Gray);
+        _copiedIcon.Foreground = IronTheme.Get("BrushMuted", Brushes.Gray);
         _copiedIcon = null;
     }
     private static string When(DateTime fallback, string body)
@@ -310,9 +310,9 @@ Loaded += (_,_) => _clock.Start();
         }
         catch { }
         var content = new StackPanel { Margin = new Thickness(11,8,11,9) };
-        IBrush muted = Theme.Get("BrushMuted", Brushes.Gray);
-        IBrush panel = Theme.Get("BrushPanel", Brushes.Gray);
-        IBrush lineBrush = Theme.Get("BrushLine", Brushes.Gray);
+        IBrush muted = IronTheme.Get("BrushMuted", Brushes.Gray);
+        IBrush panel = IronTheme.Get("BrushPanel", Brushes.Gray);
+        IBrush lineBrush = IronTheme.Get("BrushLine", Brushes.Gray);
         var chips = new WrapPanel { Margin = new Thickness(0,5,0,0) };
         void AddChip(string text, IBrush foreground, IBrush background, IBrush border) => chips.Children.Add(new Border
         {
@@ -324,7 +324,7 @@ Loaded += (_,_) => _clock.Start();
             VerticalAlignment = VerticalAlignment.Top, CornerRadius = new CornerRadius(14), Background = panel,
             BorderBrush = lineBrush, BorderThickness = new Thickness(1),
             Child = new TextBlock { Text = "\uE77B", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 15,
-                Foreground = Theme.Get("BrushDim", Brushes.Gray), HorizontalAlignment = HorizontalAlignment.Center,
+                Foreground = IronTheme.Get("BrushDim", Brushes.Gray), HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center } };
         var jump = prose.Select(entry => JumpsLine.Match(entry)).FirstOrDefault(m => m.Success);
         if (jump is not null) AddChip(jump.Groups["n"].Value + " jumps", muted, panel, lineBrush);
@@ -367,12 +367,12 @@ Loaded += (_,_) => _clock.Start();
             Grid.SetColumn(avatar, 1); head.Children.Add(avatar);
             content.Children.Add(head);
             if (fc.Length > 0 && !headline.Contains(fc, StringComparison.OrdinalIgnoreCase))
-                AddChip("FC: " + fc, Theme.Get("BrushText", Brushes.Gray), panel, lineBrush);
+                AddChip("FC: " + fc, IronTheme.Get("BrushText", Brushes.Gray), panel, lineBrush);
             if (papType.Length > 0)
                 AddChip(papType, new SolidColorBrush(accent), new SolidColorBrush(Color.FromArgb(42, accent.R, accent.G, accent.B)),
                     new SolidColorBrush(accent));
             if (fields.TryGetValue("Formup Location", out var system) || fields.TryGetValue("Current System", out system))
-                if (system.Length > 0) AddChip(system, Theme.Get("BrushText", Brushes.Gray), panel, lineBrush);
+                if (system.Length > 0) AddChip(system, IronTheme.Get("BrushText", Brushes.Gray), panel, lineBrush);
             if (chips.Children.Count > 0) content.Children.Add(chips);
 
             var bodyLines = prose.Where(entry => !JumpsLine.IsMatch(entry)).ToList();
@@ -414,7 +414,7 @@ Loaded += (_,_) => _clock.Start();
                 _ = Clipboard?.SetTextAsync(CopyText(ping.Body));
                 ResetCopiedIcon();
                 icon.Text = "\uE8A5";
-                icon.Foreground = Theme.Get("BrushSuccess", Brushes.Gray);
+                icon.Foreground = IronTheme.Get("BrushSuccess", Brushes.Gray);
                 ToolTip.SetTip(copy, "Copied");
                 _copiedIcon = icon;
                 _copyFeedback.Stop();

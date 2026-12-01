@@ -64,12 +64,12 @@ internal sealed class DialogWindow : Window
         CanResize = false;
         ShowInTaskbar = false;
         Topmost = true;
-        Background = Theme.Bg;
-        Foreground = Theme.Text;
+        Background = IronTheme.Bg;
+        Foreground = IronTheme.Text;
         FontSize = 13;
 
         var root = new StackPanel();
-        root.Children.Add(new Border { Height = 3, Background = Theme.Accent });
+        root.Children.Add(new Border { Height = 3, Background = IronTheme.Accent });
 
         var body = new StackPanel { Margin = new Thickness(22, 18, 22, 18) };
         body.Children.Add(new TextBlock
@@ -77,7 +77,7 @@ internal sealed class DialogWindow : Window
             Text = title.ToUpperInvariant(),
             FontWeight = FontWeight.Bold,
             FontSize = 12,
-            Foreground = Theme.Accent,
+            Foreground = IronTheme.Accent,
             Margin = new Thickness(0, 0, 0, 10)
         });
         body.Children.Add(new SelectableTextBlock { Text = message, TextWrapping = TextWrapping.Wrap, LineHeight = 20 });

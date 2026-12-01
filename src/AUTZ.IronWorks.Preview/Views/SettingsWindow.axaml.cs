@@ -284,8 +284,8 @@ public partial class SettingsWindow : Window
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var label = new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeight.Bold,
-            Foreground = Theme.Text, Margin = new Thickness(12, 9, 0, 9) };
-        var arrow = new TextBlock { Text = "▸", Foreground = Theme.Accent, Margin = new Thickness(0, 9, 10, 9) };
+            Foreground = IronTheme.Text, Margin = new Thickness(12, 9, 0, 9) };
+        var arrow = new TextBlock { Text = "▸", Foreground = IronTheme.Accent, Margin = new Thickness(0, 9, 10, 9) };
         Grid.SetColumn(arrow, 1);
         head.Children.Add(label);
         head.Children.Add(arrow);
@@ -320,8 +320,8 @@ public partial class SettingsWindow : Window
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3),
             Margin = new Thickness(0, 0, 0, 3), Cursor = new Cursor(StandardCursorType.Hand) };
         item.PointerReleased += (_, _) => SelectPage(index);
-        item.PointerEntered += (_, _) => { if (index != _pageIndex) { item.Background = Theme.Card; text.Foreground = Theme.Text; } };
-        item.PointerExited += (_, _) => { if (index != _pageIndex) { item.Background = Brushes.Transparent; text.Foreground = Theme.Muted; } };
+        item.PointerEntered += (_, _) => { if (index != _pageIndex) { item.Background = IronTheme.Card; text.Foreground = IronTheme.Text; } };
+        item.PointerExited += (_, _) => { if (index != _pageIndex) { item.Background = Brushes.Transparent; text.Foreground = IronTheme.Muted; } };
         parent.Children.Add(item);
         _navItems.Add(item);
         _navBars.Add(bar);
@@ -333,7 +333,7 @@ public partial class SettingsWindow : Window
         var bar = new Border { Width = 3, CornerRadius = new CornerRadius(2, 0, 0, 2), Background = Brushes.Transparent };
         var text = new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeight.Bold,
             Margin = new Thickness(23, 9, 10, 9), VerticalAlignment = VerticalAlignment.Center,
-            Foreground = Theme.Muted };
+            Foreground = IronTheme.Muted };
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -344,8 +344,8 @@ public partial class SettingsWindow : Window
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3),
             Margin = new Thickness(0, 0, 0, 3), Cursor = new Cursor(StandardCursorType.Hand) };
         item.PointerReleased += (_, _) => action();
-        item.PointerEntered += (_, _) => { item.Background = Theme.Card; text.Foreground = Theme.Text; };
-        item.PointerExited += (_, _) => { item.Background = Brushes.Transparent; text.Foreground = Theme.Muted; };
+        item.PointerEntered += (_, _) => { item.Background = IronTheme.Card; text.Foreground = IronTheme.Text; };
+        item.PointerExited += (_, _) => { item.Background = Brushes.Transparent; text.Foreground = IronTheme.Muted; };
         parent.Children.Add(item);
     }
     private void SelectPage(int index)
@@ -364,10 +364,10 @@ public partial class SettingsWindow : Window
         {
             bool on = i == index;
             _pages[i].Page.IsVisible = on;
-            _navItems[i].Background = on ? Theme.Selected : Brushes.Transparent;       // accent-lo
-            _navItems[i].BorderBrush = on ? Theme.AccentLine : Brushes.Transparent;    // accent-line
-            _navBars[i].Background = on ? Theme.Accent : Brushes.Transparent;          // the orange left bar
-            _navTexts[i].Foreground = on ? Brushes.White : Theme.Muted;
+            _navItems[i].Background = on ? IronTheme.Selected : Brushes.Transparent;       // accent-lo
+            _navItems[i].BorderBrush = on ? IronTheme.AccentLine : Brushes.Transparent;    // accent-line
+            _navBars[i].Background = on ? IronTheme.Accent : Brushes.Transparent;          // the orange left bar
+            _navTexts[i].Foreground = on ? Brushes.White : IronTheme.Muted;
         }
         PageTitleText.Text = _pages[index].Title;
         _pages[index].Page.Offset = new Vector(0, 0);
@@ -427,7 +427,7 @@ public partial class SettingsWindow : Window
     private void SetStatus(string text, bool good)
     {
         StatusText.Text = text;
-        StatusText.Foreground = good ? Theme.Success : Theme.Accent;
+        StatusText.Foreground = good ? IronTheme.Success : IronTheme.Accent;
     }
 
     // ---------- loading the shown profile into the controls ----------
@@ -1155,7 +1155,7 @@ public partial class SettingsWindow : Window
         {
             Text = name.Length > 0 && _running.Contains(name) ? "logged in" : "",
             FontSize = 11,
-            Foreground = Theme.Success,
+            Foreground = IronTheme.Success,
             Margin = new Thickness(10, 0, 0, 0),
             VerticalAlignment = VerticalAlignment.Center
         };
@@ -1734,7 +1734,7 @@ public partial class SettingsWindow : Window
         bool ok = jabber.IsConnected;
         JabberStatus.Lines().Clear();
         JabberStatus.Lines().Add(new Run(jabber.StatusGlyph + " ")
-            { FontFamily = new FontFamily("Segoe UI Symbol"), Foreground = Theme.Get(ok ? "BrushSuccess" : jabber.IsBusy ? "BrushMuted" : "BrushDanger", Brushes.Gray) });
+            { FontFamily = new FontFamily("Segoe UI Symbol"), Foreground = IronTheme.Get(ok ? "BrushSuccess" : jabber.IsBusy ? "BrushMuted" : "BrushDanger", Brushes.Gray) });
         JabberStatus.Lines().Add(new Run(text ?? jabber.Status));
     }
     private void LoadJabberFrom()
@@ -1926,8 +1926,8 @@ public partial class SettingsWindow : Window
         string query = (SearchBox.Text ?? "").Trim();
         SearchHint.IsVisible = (SearchBox.Text ?? "").Length == 0;
 
-        IBrush accent = Theme.Accent;
-        IBrush normal = Theme.Line;
+        IBrush accent = IronTheme.Accent;
+        IBrush normal = IronTheme.Line;
         int firstPage = -1;
         Control? firstCard = null;
 
@@ -1936,7 +1936,7 @@ public partial class SettingsWindow : Window
             foreach (var card in _pages[i].Cards)
             {
                 bool match = query.Length >= 2 && TextOf(card).Contains(query, StringComparison.OrdinalIgnoreCase);
-                card.BorderBrush = match ? accent : normal;
+                if (card is TemplatedControl styled) styled.BorderBrush = match ? accent : normal;
                 if (match) ExpandCard(card);                  // a collapsed section that matches opens so the match can be seen
                 if (match && firstCard is null)
                 {
@@ -2401,7 +2401,7 @@ public partial class SettingsWindow : Window
                 Text = name + (program.Count > 1 ? $"  ×{program.Count}" : "") + (isNever ? "   (never trimmed)" : ""),
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                Foreground = isNever ? Theme.Muted : Theme.Text
+                Foreground = isNever ? IronTheme.Muted : IronTheme.Text
             };
             var size = new TextBlock
             {
@@ -2416,7 +2416,7 @@ public partial class SettingsWindow : Window
             {
                 Text = trendText,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = program.Growing ? Theme.Get("BrushWarn", Brushes.Gray) : Theme.Muted,
+                Foreground = program.Growing ? IronTheme.Get("BrushWarn", Brushes.Gray) : IronTheme.Muted,
                 FontWeight = program.Growing ? FontWeight.SemiBold : FontWeight.Normal,
                 [ToolTip.TipProperty] = program.Growing ? "This program's memory has kept rising for several minutes" : "Compared with about a minute ago"
             };
@@ -2633,7 +2633,7 @@ public partial class SettingsWindow : Window
             Control label;
             if (kind == "keyword")
             {
-                label = new TextBlock { Text = text, [ToolTip.TipProperty] = tip, Foreground = Theme.Text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(27, 0, 0, 0) };
+                label = new TextBlock { Text = text, [ToolTip.TipProperty] = tip, Foreground = IronTheme.Text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(27, 0, 0, 0) };
             }
             else
             {
@@ -2651,7 +2651,7 @@ public partial class SettingsWindow : Window
                 VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0), [ToolTip.TipProperty] = "Volume",
                 Value = Math.Clamp(s.AlertVolumes.TryGetValue(kind, out int volume) ? volume : s.NotifyVolume, 0, 100)
             };
-            var volumeText = new TextBlock { Width = 38, Margin = new Thickness(6, 0, 0, 0), Foreground = Theme.Muted, VerticalAlignment = VerticalAlignment.Center, Text = $"{(int)row.Volume.Value}%" };
+            var volumeText = new TextBlock { Width = 38, Margin = new Thickness(6, 0, 0, 0), Foreground = IronTheme.Muted, VerticalAlignment = VerticalAlignment.Center, Text = $"{(int)row.Volume.Value}%" };
             var slider = row.Volume;
             slider.ValueChanged += (_, _) => volumeText.Text = $"{(int)slider.Value}%";
             var volumePanel = new StackPanel { Orientation = Orientation.Horizontal };
@@ -2670,7 +2670,7 @@ public partial class SettingsWindow : Window
                 Text = (mining ? s.LogMiningIdleSeconds : s.CooldownFor(kind)).ToString(),
                 [ToolTip.TipProperty] = mining ? "0 = automatic: alerts as soon as a mining cycle is missed." : "Cooldown (s). 0 = every time."
             };
-            var unit = new TextBlock { Text = mining ? "s idle" : "s", Width = 34, Margin = new Thickness(5, 0, 0, 0), Foreground = Theme.Muted, VerticalAlignment = VerticalAlignment.Center };
+            var unit = new TextBlock { Text = mining ? "s idle" : "s", Width = 34, Margin = new Thickness(5, 0, 0, 0), Foreground = IronTheme.Muted, VerticalAlignment = VerticalAlignment.Center };
             var cooldownPanel = new StackPanel { Orientation = Orientation.Horizontal };
             cooldownPanel.Children.Add(row.Cooldown);
             cooldownPanel.Children.Add(unit);
@@ -2787,7 +2787,7 @@ public partial class SettingsWindow : Window
         var clients = _manager.SwitcherClientList();
         if (clients.Count == 0)
         {
-            SwitcherClientRows.Children.Add(new TextBlock { Text = "No clients open.", Foreground = Theme.Muted, Margin = new Thickness(0, 0, 0, 6) });
+            SwitcherClientRows.Children.Add(new TextBlock { Text = "No clients open.", Foreground = IronTheme.Muted, Margin = new Thickness(0, 0, 0, 6) });
             return;
         }
         foreach (var client in clients)

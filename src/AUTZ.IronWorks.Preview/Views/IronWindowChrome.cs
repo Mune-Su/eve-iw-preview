@@ -22,19 +22,19 @@ internal static class IronWindowChrome
         window.ExtendClientAreaChromeHints = ExtendClientAreaChromeHints.NoChrome;
         window.ExtendClientAreaTitleBarHeightHint = -1;
         window.SystemDecorations = SystemDecorations.Full;
-        window.Background = Theme.Bg;
+        window.Background = IronTheme.Bg;
         var original = window.Content as Control;
         if (original is null) return;
         window.Content = null;
         var root = new DockPanel();
         var line = new Border { Height = 2, Background = Brushes.Transparent };
         DockPanel.SetDock(line, Dock.Top); root.Children.Add(line);
-        var header = new Grid { Height = 27, Background = Theme.Bg };
+        var header = new Grid { Height = 27, Background = IronTheme.Bg };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         foreach (var _ in new int[3]) header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
         var titleArea = new DockPanel { Margin = new Thickness(9, 0, 6, 0) };
         var name = new TextBlock { Text = title, FontSize = 11.5, FontWeight = FontWeight.SemiBold,
-            Foreground = Theme.Text, VerticalAlignment = VerticalAlignment.Center,
+            Foreground = IronTheme.Text, VerticalAlignment = VerticalAlignment.Center,
             Margin = new Thickness(0, 0, 9, 0), TextTrimming = TextTrimming.CharacterEllipsis };
         DockPanel.SetDock(name, Dock.Left); titleArea.Children.Add(name);
         if (headerSlot is not null)
@@ -57,7 +57,7 @@ internal static class IronWindowChrome
         {
             var button = new Button { Content = text, FontSize = 12, Padding = new Thickness(0),
                 BorderThickness = new Thickness(0), Background = Brushes.Transparent,
-                Foreground = Theme.Muted, Focusable = false,
+                Foreground = IronTheme.Muted, Focusable = false,
                 HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center };
             button.Click += (_, _) => action(); Grid.SetColumn(button, col); header.Children.Add(button);
@@ -80,15 +80,15 @@ internal static class IronWindowChrome
         root.Children.Add(original);
         window.Content = new Border
         {
-            BorderBrush = Theme.AccentLine,
+            BorderBrush = IronTheme.AccentLine,
             BorderThickness = new Thickness(1),
             Child = root
         };
         void Update()
         {
             bool active = window.IsActive;
-            line.Background = active ? Theme.Accent : Brushes.Transparent;
-            name.Foreground = active ? Theme.Text : Theme.Muted;
+            line.Background = active ? IronTheme.Accent : Brushes.Transparent;
+            name.Foreground = active ? IronTheme.Text : IronTheme.Muted;
         }
         window.Activated += (_, _) => Update();
         window.Deactivated += (_, _) => Update();

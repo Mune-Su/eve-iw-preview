@@ -11,7 +11,7 @@ using Avalonia.Media.Immutable;
 namespace AUTZ.IronWorks.Preview.Core;
 
 /// <summary>The AUTZ IronWorks website palette. The same values live in App.axaml (Brush* resources).</summary>
-internal static class Theme
+internal static class IronTheme
 {
     public static readonly Color AccentColor = Color.FromRgb(0xF9, 0x73, 0x16);
 

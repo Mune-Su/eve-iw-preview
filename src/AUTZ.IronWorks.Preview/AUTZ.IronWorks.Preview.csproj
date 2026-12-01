@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>EVE-IW-Preview</AssemblyName>
     <RootNamespace>AUTZ.IronWorks.Preview</RootNamespace>
-    <Version>0.19.90</Version>
+    <Version>0.19.91</Version>
     <Product>EVE-IW-Preview</Product>
     <Company>AUTZ IronWorks</Company>
     <Authors>AUTZ IronWorks</Authors>
@@ -24,6 +24,8 @@
     <PackageReference Include="XmppDotNet" Version="3.3.0" />
     <PackageReference Include="XmppDotNet.Transport.Socket" Version="3.3.0" />
     <PackageReference Include="XmppDotNet.Extensions" Version="3.3.0" />
+    <!-- the saved Jabber password is encrypted with Windows DPAPI (WPF used to bring this in) -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia" Version="11.3.7" />

@@ -26,7 +26,7 @@ public sealed class ChangelogWindow : Window
         _updatePanel.IsVisible = true;
         _updateButton.IsVisible = true;
     }
-    private static IBrush Res(string key) => Theme.Get(key, Brushes.Gray);
+    private static IBrush Res(string key) => IronTheme.Get(key, Brushes.Gray);
 
     public ChangelogWindow(string version)
     {
