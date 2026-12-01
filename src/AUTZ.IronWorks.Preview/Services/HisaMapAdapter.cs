@@ -8,7 +8,9 @@ namespace AUTZ.IronWorks.Preview.Services;
 
 /// <summary>
 /// Turns the bundled universe snapshot into the graphs the HISA map control draws.
-/// EVE's map plane is X / Z with north at +Z; screen Y grows downwards, so Y = -Z.
+/// HISA draws node X / Y as fractions of its plot (0 to 1), so every graph is scaled into that range here, keeping the shape
+/// (one scale for both axes). The real EVE coordinates (metres) stay on PositionX / PositionZ for jump-range maths.
+/// EVE's map plane is X / Z with north at +Z; screen Y grows downwards, so north is flipped to the top.
 /// </summary>
 internal static class HisaMapAdapter
 {
@@ -16,7 +18,9 @@ internal static class HisaMapAdapter
     public static MapGraph BuildUniverseGraph(UniverseSnapshot universe, IReadOnlyDictionary<int, (int Jumps, int Kills)>? activity)
     {
         var regionOf = RegionLookup(universe);
-        var nodes = universe.SystemsById.Values.Select(s => Node(universe, s, regionOf, activity)).ToList();
+        var systems = universe.SystemsById.Values.ToList();
+        var fit = Fit.Of(systems.Select(s => (s.X, s.Z)));
+        var nodes = systems.Select(s => Node(universe, s, regionOf, activity, fit)).ToList();
         return new MapGraph { Nodes = nodes, Links = Links(universe, universe.SystemsById.Keys.ToHashSet()) };
     }
 
@@ -27,7 +31,8 @@ internal static class HisaMapAdapter
         if (region is null) return new MapGraph { Nodes = Array.Empty<MapNode>(), Links = Array.Empty<MapLink>() };
         var regionOf = RegionLookup(universe);
         var ids = region.Systems.Where(universe.SystemsById.ContainsKey).ToHashSet();
-        var nodes = ids.Select(id => Node(universe, universe.SystemsById[id], regionOf, activity)).ToList();
+        var fit = Fit.Of(ids.Select(id => (universe.SystemsById[id].X, universe.SystemsById[id].Z)));
+        var nodes = ids.Select(id => Node(universe, universe.SystemsById[id], regionOf, activity, fit)).ToList();
         return new MapGraph { Nodes = nodes, Links = Links(universe, ids) };
     }
 
@@ -35,12 +40,14 @@ internal static class HisaMapAdapter
     public static MapGraph BuildRegionOverviewGraph(UniverseSnapshot universe)
     {
         var regionOf = RegionLookup(universe);
-        var nodes = universe.Regions.Where(r => r.Systems.Length > 0).Select(r => new MapNode
+        var regions = universe.Regions.Where(r => r.Systems.Length > 0).ToList();
+        var fit = Fit.Of(regions.Select(r => (r.X, r.Z)));
+        var nodes = regions.Select(r => new MapNode
         {
             Id = r.Id,
             Name = r.Name,
-            X = r.X,
-            Y = -r.Z,
+            X = fit.X(r.X),
+            Y = fit.Y(r.Z),
             RegionId = r.Id,
             RegionName = r.Name
         }).ToList();
@@ -91,8 +98,33 @@ internal static class HisaMapAdapter
         return links;
     }
 
+    /// <summary>Maps EVE X / Z (metres) into 0..1 with one scale for both axes, centred, a small margin, north at the top.</summary>
+    private readonly record struct Fit(double MinX, double MaxZ, double Scale, double OffsetX, double OffsetY)
+    {
+        private const double Margin = 0.02;
+
+        public static Fit Of(IEnumerable<(double X, double Z)> points)
+        {
+            double minX = double.MaxValue, maxX = double.MinValue, minZ = double.MaxValue, maxZ = double.MinValue;
+            foreach (var (x, z) in points)
+            {
+                if (x < minX) minX = x; if (x > maxX) maxX = x;
+                if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+            }
+            if (minX > maxX) return new Fit(0, 0, 1, 0.5, 0.5);                       // nothing to place
+            double spanX = maxX - minX, spanZ = maxZ - minZ, span = Math.Max(spanX, spanZ);
+            if (span <= 0) return new Fit(minX, maxZ, 1, 0.5, 0.5);                   // a single point: the middle
+            double scale = (1 - 2 * Margin) / span;
+            // centre the shorter side
+            return new Fit(minX, maxZ, scale, Margin + (1 - 2 * Margin - spanX * scale) / 2, Margin + (1 - 2 * Margin - spanZ * scale) / 2);
+        }
+
+        public double X(double x) => OffsetX + (x - MinX) * Scale;
+        public double Y(double z) => OffsetY + (MaxZ - z) * Scale;
+    }
+
     private static MapNode Node(UniverseSnapshot universe, UniverseSystem s, Dictionary<int, UniverseRegion> regionOf,
-        IReadOnlyDictionary<int, (int Jumps, int Kills)>? activity)
+        IReadOnlyDictionary<int, (int Jumps, int Kills)>? activity, Fit fit)
     {
         regionOf.TryGetValue(s.Id, out var region);
         UniverseConstellation? constellation = null;
@@ -102,8 +134,8 @@ internal static class HisaMapAdapter
         {
             Id = s.Id,
             Name = s.Name,
-            X = s.X,
-            Y = -s.Z,
+            X = fit.X(s.X),
+            Y = fit.Y(s.Z),
             PositionX = s.X,
             PositionZ = s.Z,
             Security = s.Security,

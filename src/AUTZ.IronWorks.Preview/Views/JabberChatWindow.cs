@@ -57,8 +57,8 @@ internal sealed class JabberChatWindow : Window
     private string? _tabSignature;
     private string? _conversationSignature;
     private bool _noticeActive;
-    private readonly ComboBox _channelBox = new() { Width = 170, Height = 22, FontSize = 11, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
-    private readonly TextBox _newAddress = new() { Width = 112, Height = 22, FontSize = 11, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0), [ToolTip.TipProperty] = "Full Jabber address or room" };
+    private readonly ComboBox _channelBox = new() { Width = 170, Height = 22, FontSize = 11, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), Classes = { "compact" } };
+    private readonly TextBox _newAddress = new() { Width = 112, Height = 22, FontSize = 11, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0), [ToolTip.TipProperty] = "Full Jabber address or room", Classes = { "compact" } };
     private readonly StackPanel _tabPanel = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     private readonly ScrollViewer _tabScroll = new() { Content = null, Height = 22, MinWidth = 0, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
     private readonly List<string> _tabJids = new();

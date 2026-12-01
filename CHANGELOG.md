@@ -1,5 +1,9 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.19.92 - Window outline, Jabber drop-down and map fixes
+- The orange outline and the orange top line on the active window are back on Configuration, Pings, Jabber, Intel and the map: these windows no longer use the Windows frame, and their edges and corners resize them.
+- The Jabber channel drop-down (and the add-address box) are compact again, and the drop-down list rows are smaller.
+- Fixed the New Eden map showing nothing in the HISA styles: systems are now placed on the map's own scale, with north at the top. The map's search box and drop-downs are compact too.
 ## v0.19.91 - Avalonia build fixes
 - Build fixes for the Avalonia interface: the app's colour palette is now IronTheme (Theme clashed with Avalonia's own Theme property on every window), plus missing usings and Avalonia API differences.
 - Added the missing HISA map adapter, so the HISA map styles build their universe, region and region-overview graphs from the bundled snapshot.

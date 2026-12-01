@@ -17,11 +17,9 @@ internal static class IronWindowChrome
 {
     public static void Attach(Window window, string title, Control? headerSlot = null)
     {
-        // no Windows title bar, but keep the resize edges and the shadow
-        window.ExtendClientAreaToDecorationsHint = true;
-        window.ExtendClientAreaChromeHints = ExtendClientAreaChromeHints.NoChrome;
-        window.ExtendClientAreaTitleBarHeightHint = -1;
-        window.SystemDecorations = SystemDecorations.Full;
+        // No Windows frame at all, so nothing covers the orange outline and the active top line (with an extended
+        // client area Windows kept drawing its own frame over them). The edges below do the resizing instead.
+        window.SystemDecorations = SystemDecorations.None;
         window.Background = IronTheme.Bg;
         var original = window.Content as Control;
         if (original is null) return;
@@ -78,12 +76,16 @@ internal static class IronWindowChrome
         });
         DockPanel.SetDock(header, Dock.Top); root.Children.Add(header);
         root.Children.Add(original);
-        window.Content = new Border
+        var frame = new Border
         {
             BorderBrush = IronTheme.AccentLine,
             BorderThickness = new Thickness(1),
             Child = root
         };
+        var host = new Panel();
+        host.Children.Add(frame);
+        if (window.CanResize) AddResizeEdges(window, host);
+        window.Content = host;
         void Update()
         {
             bool active = window.IsActive;
@@ -94,5 +96,40 @@ internal static class IronWindowChrome
         window.Deactivated += (_, _) => Update();
         Update();
         AutoHideScrollbars.Attach(window);
+    }
+
+    /// <summary>Thin invisible strips on every edge and corner that resize the window (only while it isn't maximised).</summary>
+    private static void AddResizeEdges(Window window, Panel host)
+    {
+        const double edge = 5, corner = 10;
+        void Grip(WindowEdge which, StandardCursorType cursor, HorizontalAlignment h, VerticalAlignment v, double width, double height)
+        {
+            var grip = new Border
+            {
+                Background = Brushes.Transparent,                  // transparent, not null, so it takes the mouse
+                Cursor = new Cursor(cursor),
+                HorizontalAlignment = h,
+                VerticalAlignment = v,
+                Width = width,
+                Height = height,
+                ZIndex = 100
+            };
+            grip.PointerPressed += (_, e) =>
+            {
+                if (!e.GetCurrentPoint(grip).Properties.IsLeftButtonPressed || window.WindowState != WindowState.Normal) return;
+                window.BeginResizeDrag(which, e);
+                e.Handled = true;
+            };
+            host.Children.Add(grip);
+        }
+        double fill = double.NaN;
+        Grip(WindowEdge.North, StandardCursorType.TopSide, HorizontalAlignment.Stretch, VerticalAlignment.Top, fill, edge);
+        Grip(WindowEdge.South, StandardCursorType.BottomSide, HorizontalAlignment.Stretch, VerticalAlignment.Bottom, fill, edge);
+        Grip(WindowEdge.West, StandardCursorType.LeftSide, HorizontalAlignment.Left, VerticalAlignment.Stretch, edge, fill);
+        Grip(WindowEdge.East, StandardCursorType.RightSide, HorizontalAlignment.Right, VerticalAlignment.Stretch, edge, fill);
+        Grip(WindowEdge.NorthWest, StandardCursorType.TopLeftCorner, HorizontalAlignment.Left, VerticalAlignment.Top, corner, corner);
+        Grip(WindowEdge.NorthEast, StandardCursorType.TopRightCorner, HorizontalAlignment.Right, VerticalAlignment.Top, corner, corner);
+        Grip(WindowEdge.SouthWest, StandardCursorType.BottomLeftCorner, HorizontalAlignment.Left, VerticalAlignment.Bottom, corner, corner);
+        Grip(WindowEdge.SouthEast, StandardCursorType.BottomRightCorner, HorizontalAlignment.Right, VerticalAlignment.Bottom, corner, corner);
     }
 }

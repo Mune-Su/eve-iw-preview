@@ -32,9 +32,9 @@ internal sealed class NewEdenMapWindow : Window
 
     private readonly PreviewManager? _manager;
     private readonly MapControl _map = new();
-    private readonly ComboBox _regionBox = new() { Width = 190, Height = 24, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
-    private readonly ComboBox _versionBox = new() { Width = 205, Height = 24, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
-    private readonly TextBox _search = new() { Width = 160, Height = 24, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 5, 0) };
+    private readonly ComboBox _regionBox = new() { Width = 190, Height = 24, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), Classes = { "compact" } };
+    private readonly ComboBox _versionBox = new() { Width = 205, Height = 24, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), Classes = { "compact" } };
+    private readonly TextBox _search = new() { Width = 160, Height = 24, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 5, 0), Classes = { "compact" } };
     private readonly TextBlock _status = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
     private readonly CheckBox _activity = new() { Content = "Activity", IsChecked = false, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
     private readonly DispatcherTimer _characterTimer = new() { Interval = TimeSpan.FromSeconds(2) };
