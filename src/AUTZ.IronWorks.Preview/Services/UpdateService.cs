@@ -169,7 +169,7 @@ internal static class UpdateService
       bool downloaded = false;
       string failure = "Couldn't download or verify the update. Check the log.";
       var window = new UpdateWindow(release.Version.ToString());
-      window.Loaded += async (_, _) =>
+      window.Opened += async (_, _) =>
       {
           try
           {
@@ -190,7 +190,7 @@ internal static class UpdateService
           catch (Exception ex) { failure = ex.Message; Log.Write("Update download failed: " + ex.Message); }
           finally { window.Finish(); }
       };
-      window.ShowDialog();
+      await AUTZ.IronWorks.Preview.Views.Dialogs.ShowModalAsync(window, null);
       if (!downloaded) return (false, failure);
       if (!InstallPendingUpdate(true)) return (false, "The installer couldn't start. Check the update log.");
       return (true, "Update installer started.");
@@ -362,6 +362,7 @@ internal static class UpdateService
 
     private static string Quote(string path) => path.Replace("'", "''");
 }
+
 
 
 

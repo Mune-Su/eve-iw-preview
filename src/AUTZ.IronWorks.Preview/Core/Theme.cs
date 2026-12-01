@@ -4,40 +4,49 @@
 // This program is free software, licensed under the GNU GPL version 3. It comes with NO WARRANTY. See the LICENSE file.
 using System.IO;
 using System.Reflection;
-using System.Windows;
-using System.Windows.Media;
+using Avalonia;
+using Avalonia.Media;
+using Avalonia.Media.Immutable;
 
 namespace AUTZ.IronWorks.Preview.Core;
 
-/// <summary>The AUTZ IronWorks website palette (css/style.css). The same values live in App.xaml.</summary>
+/// <summary>The AUTZ IronWorks website palette. The same values live in App.axaml (Brush* resources).</summary>
 internal static class Theme
 {
     public static readonly Color AccentColor = Color.FromRgb(0xF9, 0x73, 0x16);
 
-    public static Brush Get(string key, Brush fallback)
+    /// <summary>A brush from App.axaml, or the fallback when it isn't there.</summary>
+    public static IBrush Get(string key, IBrush fallback)
     {
         try
         {
-            if (Application.Current?.TryFindResource(key) is Brush brush) return brush;
+            var app = Application.Current;
+            if (app is not null && app.TryGetResource(key, app.ActualThemeVariant, out object? value) && value is IBrush brush) return brush;
         }
         catch { }
         return fallback;
     }
 
-    public static Brush Accent => Get("BrushAccent", new SolidColorBrush(AccentColor));
-    public static Brush AccentHi => Get("BrushAccentHover", new SolidColorBrush(Color.FromRgb(0xFB, 0x92, 0x3C)));
-    public static Brush AccentLine => Get("BrushAccentLine", new SolidColorBrush(Color.FromRgb(0x9A, 0x45, 0x12)));
-    public static Brush Card => Get("BrushCard", Brushes.Transparent);
-    public static Brush Text => Get("BrushText", Brushes.White);
-    public static Brush Muted => Get("BrushMuted", Brushes.Gray);
-    public static Brush Dim => Get("BrushDim", Brushes.Gray);
-    public static Brush Line => Get("BrushLine", Brushes.DimGray);
-    public static Brush Hover => Get("BrushHover", Brushes.Transparent);
-    public static Brush Selected => Get("BrushSelected", Brushes.Transparent);
-    public static Brush Success => Get("BrushSuccess", Brushes.LimeGreen);
-    public static Brush Danger => Get("BrushDanger", Brushes.IndianRed);
-    public static Brush Info => Get("BrushInfo", Brushes.DeepSkyBlue);
-    public static Brush Yellow => Get("BrushYellow", Brushes.Gold);
+    private static IBrush Solid(byte r, byte g, byte b) => new ImmutableSolidColorBrush(Color.FromRgb(r, g, b));
+
+    public static IBrush Bg => Get("BrushBg", Solid(0x0C, 0x0C, 0x0E));
+    public static IBrush Panel => Get("BrushPanel", Solid(0x14, 0x14, 0x17));
+    public static IBrush Input => Get("BrushInput", Solid(0x10, 0x10, 0x13));
+    public static IBrush Accent => Get("BrushAccent", new ImmutableSolidColorBrush(AccentColor));
+    public static IBrush AccentHi => Get("BrushAccentHover", Solid(0xFB, 0x92, 0x3C));
+    public static IBrush AccentLine => Get("BrushAccentLine", Solid(0x9A, 0x45, 0x12));
+    public static IBrush Card => Get("BrushCard", Brushes.Transparent);
+    public static IBrush Text => Get("BrushText", Brushes.White);
+    public static IBrush Muted => Get("BrushMuted", Brushes.Gray);
+    public static IBrush Dim => Get("BrushDim", Brushes.Gray);
+    public static IBrush Line => Get("BrushLine", Brushes.DimGray);
+    public static IBrush Hover => Get("BrushHover", Brushes.Transparent);
+    public static IBrush Selected => Get("BrushSelected", Brushes.Transparent);
+    public static IBrush Success => Get("BrushSuccess", Brushes.LimeGreen);
+    public static IBrush Danger => Get("BrushDanger", Brushes.IndianRed);
+    public static IBrush Warn => Get("BrushWarn", Brushes.Orange);
+    public static IBrush Info => Get("BrushInfo", Brushes.DeepSkyBlue);
+    public static IBrush Yellow => Get("BrushYellow", Brushes.Gold);
 }
 
 internal static class AppInfo
@@ -81,3 +90,4 @@ internal static class AppInfo
         }
     }
 }
+

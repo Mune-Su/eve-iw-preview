@@ -202,7 +202,7 @@ internal sealed class IntelWindow : Window
     }
     private void AddLinkedText(TextBlock target, string text)
     {
-        var inlines = target.Inlines;
+        var inlines = target.Lines();
         var tokens = Tokens.Matches(Urls.Replace(text, " "));
         int position = 0;
         for (int i = 0; i < tokens.Count;)
@@ -255,18 +255,18 @@ internal sealed class IntelWindow : Window
 
         var block = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Theme.Text, Margin = new Thickness(0, 0, 0, 5) };
         var entry = new FeedEntry { Block = block };
-        block.Inlines.Add(TextRun($"[{time:HH:mm:ss}] {Sender(line)}  ", Theme.Muted));
-        block.Inlines.Add(TextRun(channel, Theme.Accent, FontWeight.SemiBold));
+        block.Lines().Add(TextRun($"[{time:HH:mm:ss}] {Sender(line)}  ", Theme.Muted));
+        block.Lines().Add(TextRun(channel, Theme.Accent, FontWeight.SemiBold));
         if (system is not null)
         {
-            block.Inlines.Add(TextRun("  SYSTEM: ", Theme.Info, FontWeight.SemiBold));
+            block.Lines().Add(TextRun("  SYSTEM: ", Theme.Info, FontWeight.SemiBold));
             var systemLink = SystemLink(system);
             if (systemLink is not null)
                 AddLink(block.Inlines, system, KillUri(systemLink));
             else
-                block.Inlines.Add(TextRun(system, Theme.Info, FontWeight.SemiBold));
+                block.Lines().Add(TextRun(system, Theme.Info, FontWeight.SemiBold));
         }
-        block.Inlines.Add(TextRun("  INTEL: ", Theme.Muted));
+        block.Lines().Add(TextRun("  INTEL: ", Theme.Muted));
         AddLinkedText(block, intel);
         _entries.Add(entry);
         _feed.Items.Add(block);          // oldest first: the feed reads in the same order as the log
@@ -343,3 +343,4 @@ internal sealed class IntelWindow : Window
         finally { _polling = false; }
     }
 }
+

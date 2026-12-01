@@ -1,4 +1,5 @@
-using System.Windows;
+using Avalonia.Controls;
+using AUTZ.IronWorks.Preview.Core;
 using AUTZ.IronWorks.Preview.Views;
 namespace AUTZ.IronWorks.Preview.Services;
 internal static class JabberHub
@@ -9,7 +10,7 @@ internal static class JabberHub
     private static JabberChatWindow? _chat;
     public static void OpenChat(bool activate = true)
     {
-        Application.Current.Dispatcher.Invoke(() =>
+        Win32Host.InvokeOnUi(() =>
         {
             if (_chat is null || !_chat.IsLoaded)
             {
@@ -22,7 +23,7 @@ internal static class JabberHub
     }
     public static void OpenWindow(bool activate = true)
     {
-        Application.Current.Dispatcher.Invoke(() =>
+        Win32Host.InvokeOnUi(() =>
         {
             if (_window is null || !_window.IsLoaded)
             {
@@ -33,3 +34,4 @@ internal static class JabberHub
         });
     }
 }
+

@@ -4,6 +4,7 @@
 // This program is free software, licensed under the GNU GPL version 3. It comes with NO WARRANTY. See the LICENSE file.
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Markup.Xaml;
 using Avalonia.Threading;
 using AUTZ.IronWorks.Preview.Core;
 using AUTZ.IronWorks.Preview.Models;
@@ -72,8 +73,12 @@ public partial class App : Application
         {
             _mutex.Dispose();
             _mutex = null;
-            Dialogs.Info(null, AppInfo.Name + " is already running (look for its icon in the system tray).");
-            Shutdown();
+            // the message waits for OK before this copy closes
+            _ = Dispatcher.UIThread.InvokeAsync(async () =>
+            {
+                await Dialogs.InfoAsync(null, AppInfo.Name + " is already running (look for its icon in the system tray).");
+                Shutdown();
+            });
             return;
         }
         _ownsMutex = true;
@@ -200,3 +205,4 @@ public partial class App : Application
         }
     }
 }
+

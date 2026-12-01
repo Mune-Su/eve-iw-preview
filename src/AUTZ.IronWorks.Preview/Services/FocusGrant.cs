@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // This program is free software, licensed under the GNU GPL version 3. It comes with NO WARRANTY. See the LICENSE file.
 using System.Runtime.InteropServices;
-using System.Windows.Interop;
+using AUTZ.IronWorks.Preview.Core;
 
 namespace AUTZ.IronWorks.Preview.Services;
 
@@ -30,7 +30,7 @@ internal static class FocusGrant
     [DllImport("user32.dll")] private static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] private static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extraInfo);
 
-    private static HwndSource? _window;
+    private static MessageWindow? _window;
     private static nint _target;
     private static long _requestedAt;
     private static int _registered;
@@ -42,8 +42,7 @@ internal static class FocusGrant
     public static void Install()
     {
         if (_window is not null) return;
-        var p = new HwndSourceParameters("EVE-IW-Preview focus") { ParentWindow = new nint(-3), Width = 0, Height = 0, WindowStyle = 0 };
-        _window = new HwndSource(p);
+        _window = new MessageWindow("EVE-IW-Preview focus");
         _window.AddHook(WndProc);
         for (int i = 0; i < Combos; i++)
         {
@@ -58,7 +57,6 @@ internal static class FocusGrant
     {
         if (_window is null) return;
         for (int i = 0; i < Combos; i++) UnregisterHotKey(_window.Handle, IdBase + i);
-        _window.RemoveHook(WndProc);
         _window.Dispose();
         _window = null;
         _registered = 0;
@@ -88,3 +86,4 @@ internal static class FocusGrant
         return 0;
     }
 }
+

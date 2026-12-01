@@ -2,12 +2,11 @@
 // Copyright (C) 2026 Mune-Su
 // SPDX-License-Identifier: GPL-3.0-only
 // This program is free software, licensed under the GNU GPL version 3. It comes with NO WARRANTY. See the LICENSE file.
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
-using System.Windows.Input;
-using System.Windows.Interop;
-using System.Windows.Media;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Media;
+using Avalonia.Threading;
 using AUTZ.IronWorks.Preview.Core;
 using AUTZ.IronWorks.Preview.Models;
 
@@ -41,12 +40,12 @@ public sealed class ThumbnailWindow : Window
 
     // Shift is polled only while the mouse is over this thumbnail (nothing runs the rest of the time), so the corner
     // appears the moment Shift goes down even if the mouse is not moving
-    private readonly System.Windows.Threading.DispatcherTimer _shiftTimer =
-        new(System.Windows.Threading.DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(80) };
+    private readonly DispatcherTimer _shiftTimer = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(80) };
 
     private bool _resizing;
     private NativeMethods.POINT _resizeStartCursor;
     private NativeMethods.RECT _resizeStartRect;
+    private IPointer? _captured;
 
     public EveClientWindow Client { get; }
 
@@ -60,14 +59,34 @@ public sealed class ThumbnailWindow : Window
     /// <summary>Raised while resizing, with the new size in DIPs, so other thumbnails can follow.</summary>
     public event Action<ThumbnailWindow, double, double>? Resizing;
 
+    // ---------- position in DIPs (saved layouts use these, as the WPF version did) ----------
+    private double Scale => DesktopScaling > 0 ? DesktopScaling : 1;
+
+    /// <summary>Left edge in DIPs.</summary>
+    public double Left
+    {
+        get => Position.X / Scale;
+        set => Position = new PixelPoint((int)Math.Round(value * Scale), Position.Y);
+    }
+
+    /// <summary>Top edge in DIPs.</summary>
+    public double Top
+    {
+        get => Position.Y / Scale;
+        set => Position = new PixelPoint(Position.X, (int)Math.Round(value * Scale));
+    }
+
+    public double ActualWidth => Bounds.Width > 0 ? Bounds.Width : Width;
+    public double ActualHeight => Bounds.Height > 0 ? Bounds.Height : Height;
+
     public ThumbnailWindow(EveClientWindow client, AppSettings settings, double width, double height, double left, double top)
     {
         Client = client;
         _settings = settings;
 
         Title = AppInfo.Name + " - " + client.CharacterName;
-        WindowStyle = WindowStyle.None;
-        ResizeMode = ResizeMode.NoResize;
+        SystemDecorations = SystemDecorations.None;
+        CanResize = false;
         ShowInTaskbar = false;
         ShowActivated = false;
         Topmost = settings.AlwaysOnTop;
@@ -76,36 +95,35 @@ public sealed class ThumbnailWindow : Window
         WindowStartupLocation = WindowStartupLocation.Manual;
         Width = width;
         Height = height;
-        Left = left;
-        Top = top;
+        var primary = Screens.Primary;
+        double startScale = primary?.Scaling > 0 ? primary.Scaling : 1;
+        Position = new PixelPoint((int)Math.Round(left * startScale), (int)Math.Round(top * startScale));
 
-        SourceInitialized += OnSourceInitialized;
-        Loaded += OnLoaded;
+        Opened += OnOpened;
         SizeChanged += (_, _) => { UpdateThumbnail(); _label?.SyncToOwner(); };
-        LocationChanged += (_, _) => _label?.SyncToOwner();
-        DpiChanged += (_, _) => UpdateThumbnail();
-        MouseLeftButtonDown += OnLeftDown;
-        MouseLeftButtonUp += OnLeftUp;
-        MouseRightButtonDown += OnRightDown;             // Shift + right-drag moves the thumbnail
-        MouseRightButtonUp += OnRightUp;
-        MouseMove += OnMouseMoved;
+        PositionChanged += (_, _) => _label?.SyncToOwner();
+        ScalingChanged += (_, _) => UpdateThumbnail();
+        PointerPressed += OnPointerPressed;
+        PointerReleased += OnPointerReleased;
+        PointerMoved += OnMouseMoved;
         _shiftTimer.Tick += (_, _) =>
         {
             UpdateGrip();
-            UpdateCursor(Mouse.GetPosition(this));
+            UpdateCursor(CursorInWindow());
         };
-        MouseEnter += (_, _) =>
+        PointerEntered += (_, _) =>
         {
             _shiftTimer.Start();
             UpdateGrip();
         };
-        MouseLeave += (_, _) =>
+        PointerExited += (_, _) =>
         {
             if (!_resizing && !_dragging) _shiftTimer.Stop();
             UpdateGrip();
         };
-        LostMouseCapture += (_, _) =>
+        PointerCaptureLost += (_, _) =>
         {
+            _captured = null;
             bool moved = _dragging && _dragMoved;
             bool resized = _resizing;
             _dragging = false;
@@ -115,17 +133,31 @@ public sealed class ThumbnailWindow : Window
             if (resized) Resized?.Invoke(this);
         };
         Closed += OnClosed;
+        // the overlay follows the thumbnail when it is hidden (hide-when-EVE-not-focused, hide-active) and shown again
+        PropertyChanged += (_, e) =>
+        {
+            if (e.Property != IsVisibleProperty || _label is null) return;
+            if (IsVisible) ShowOverlay();
+            else _label.Hide();
+        };
+    }
+
+    private void ShowOverlay()
+    {
+        if (_label is null || _label.IsVisible) return;
+        _label.SyncToOwner();
+        try { _label.Show(this); }                       // owned: always just above its thumbnail, like WPF's Owner
+        catch (InvalidOperationException) { _label.Show(); }
     }
 
     /// <summary>Character thumbnails and login screen thumbnails each have their own "clickable" option.</summary>
     private bool CanClick => Client.IsLoginScreen ? _settings.LoginScreensClickable : _settings.ThumbnailsClickable;
 
-    private Cursor DefaultCursor => CanClick ? Cursors.Hand : Cursors.Arrow;
+    private Cursor DefaultCursor => new(CanClick ? StandardCursorType.Hand : StandardCursorType.Arrow);
 
     internal NativeMethods.RECT GetBounds()
     {
-        nint hwnd = new WindowInteropHelper(this).Handle;
-        NativeMethods.GetWindowRect(hwnd, out var rect);
+        NativeMethods.GetWindowRect(this.Handle(), out var rect);
         return rect;
     }
 
@@ -169,53 +201,57 @@ public sealed class ThumbnailWindow : Window
         if (_label is not null) _label.Topmost = onTop;
     }
 
+    /// <summary>The overlay window on top of this thumbnail (label, border, resize corner).</summary>
+    internal LabelWindow? Overlay => _label;
+
+    /// <summary>Where the mouse is, in this window's DIPs (for the Shift timer, which has no pointer event).</summary>
+    private Point CursorInWindow()
+    {
+        NativeMethods.GetCursorPos(out var cursor);
+        return new Point((cursor.X - Position.X) / RenderScaling, (cursor.Y - Position.Y) / RenderScaling);
+    }
+
     /// <summary>The orange resize corner shows only while Shift is held over the thumbnail (or while it is being resized).</summary>
     private void UpdateGrip() =>
-        _label?.SetGripVisible(!_settings.LockPositions && (_resizing || (IsMouseOver && ShiftHeld())));
+        _label?.SetGripVisible(!_settings.LockPositions && (_resizing || (IsPointerOver && ShiftHeld())));
 
     /// <summary>Cursor hints: corner (Shift held) = resize, Shift = move, otherwise a hand only when clicking does something.</summary>
     private void UpdateCursor(Point p)
     {
         if (_resizing || _dragging) return;
         bool shift = ShiftHeld();
-        if (!_settings.LockPositions && shift && IsInGrip(p)) Cursor = Cursors.SizeNWSE;
-        else if (!_settings.LockPositions && shift) Cursor = Cursors.SizeAll;
+        if (!_settings.LockPositions && shift && IsInGrip(p)) Cursor = new Cursor(StandardCursorType.BottomRightCorner);
+        else if (!_settings.LockPositions && shift) Cursor = new Cursor(StandardCursorType.SizeAll);
         else Cursor = DefaultCursor;
     }
 
     // ---------- thumbnail ----------
 
-    private void OnSourceInitialized(object? sender, EventArgs e)
+    private void OnOpened(object? sender, EventArgs e)
     {
-        nint hwnd = new WindowInteropHelper(this).Handle;
+        nint hwnd = this.Handle();
 
         // An overlay: out of Alt+Tab and the taskbar, and it never takes focus when clicked (so a click can't pull
         // the taskbar up over a full-screen game).
-        int style = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE);
-        NativeMethods.SetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE,
-            style | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE);
-        HwndSource.FromHwnd(hwnd)?.AddHook(WndProc);
+        Win32Host.AddExStyle(this, NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE);
+        WindowSubclass.Add(hwnd, WndProc);
 
         if (NativeMethods.DwmRegisterThumbnail(hwnd, Client.Handle, out _thumbnail) != 0) _thumbnail = 0;
         UpdateThumbnail();
-    }
 
-    private void OnLoaded(object sender, RoutedEventArgs e)
-    {
         if (_label is not null) return;
-        _label = new LabelWindow { Owner = this, Topmost = Topmost };
+        _label = new LabelWindow { Host = this, Topmost = Topmost };
         if (_labelSpec is not null) _label.SetLabel(_labelSpec);
         _label.SetBorder(_borderSpec);
         _label.SetExcluded(_excluded);
-        _label.SyncToOwner();
-        _label.Show();
+        ShowOverlay();
         UpdateThumbnail();
     }
 
     private void UpdateThumbnail()
     {
         if (_thumbnail == 0) return;
-        nint hwnd = new WindowInteropHelper(this).Handle;
+        nint hwnd = this.Handle();
         if (hwnd == 0 || !NativeMethods.GetClientRect(hwnd, out var rect)) return;
 
         byte opacity = (byte)Math.Clamp((int)Math.Round(_settings.ThumbnailOpacityPercent * 255 / 100.0), 25, 255);
@@ -242,57 +278,69 @@ public sealed class ThumbnailWindow : Window
 
     private bool IsInGrip(Point p) => p.X >= ActualWidth - GripSize && p.Y >= ActualHeight - GripSize;
 
-    private void OnLeftDown(object sender, MouseButtonEventArgs e)
+    private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        var point = e.GetCurrentPoint(this);
         e.Handled = true;
-
-        // the corner only exists while Shift is held; without Shift a click there is a normal click
-        if (ShiftHeld() && IsInGrip(e.GetPosition(this)))
+        if (point.Properties.PointerUpdateKind == PointerUpdateKind.LeftButtonPressed)
         {
-            if (!_settings.LockPositions) BeginResize();
-            return; // the corner never switches clients
-        }
+            // the corner only exists while Shift is held; without Shift a click there is a normal click
+            if (ShiftHeld() && IsInGrip(point.Position))
+            {
+                if (!_settings.LockPositions) BeginResize(e.Pointer);
+                return; // the corner never switches clients
+            }
 
-        // the left button only ever switches (or, in the corner, resizes): it never moves the thumbnail
-        if (CanClick) Clicked?.Invoke(this);
-        else AUTZ.IronWorks.Preview.Services.Log.Debug("SWITCH", "thumbnail click ignored: clicking is switched off for " + (Client.IsLoginScreen ? "login screen" : "character") + " thumbnails (Thumbnails > Interaction)");
+            // the left button only ever switches (or, in the corner, resizes): it never moves the thumbnail
+            if (CanClick) Clicked?.Invoke(this);
+            else AUTZ.IronWorks.Preview.Services.Log.Debug("SWITCH", "thumbnail click ignored: clicking is switched off for " + (Client.IsLoginScreen ? "login screen" : "character") + " thumbnails (Thumbnails > Interaction)");
+        }
+        else if (point.Properties.PointerUpdateKind == PointerUpdateKind.RightButtonPressed)
+        {
+            if (ShiftHeld() && !_settings.LockPositions) BeginDrag(e.Pointer);     // Shift + right-drag moves the thumbnail; a plain right-click does nothing
+        }
     }
 
-    private void OnLeftUp(object sender, MouseButtonEventArgs e)
+    private void OnPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
-        if (_resizing)
+        var kind = e.GetCurrentPoint(this).Properties.PointerUpdateKind;
+        if (kind == PointerUpdateKind.LeftButtonReleased && _resizing)
         {
             e.Handled = true;
             EndResize();
         }
+        else if (kind == PointerUpdateKind.RightButtonReleased && _dragging)
+        {
+            e.Handled = true;
+            FinishDrag();
+        }
     }
 
-    private void OnRightDown(object sender, MouseButtonEventArgs e)
+    private void Capture(IPointer pointer)
     {
-        e.Handled = true;
-        if (ShiftHeld() && !_settings.LockPositions) BeginDrag();     // Shift + right-drag moves the thumbnail; a plain right-click does nothing
+        _captured = pointer;
+        pointer.Capture(this);
     }
 
-    private void OnRightUp(object sender, MouseButtonEventArgs e)
+    private void Release()
     {
-        if (!_dragging) return;
-        e.Handled = true;
-        FinishDrag();
+        var pointer = _captured;
+        _captured = null;
+        pointer?.Capture(null);
     }
 
-    private void BeginResize()
+    private void BeginResize(IPointer pointer)
     {
-        nint hwnd = new WindowInteropHelper(this).Handle;
         NativeMethods.GetCursorPos(out _resizeStartCursor);
-        NativeMethods.GetWindowRect(hwnd, out _resizeStartRect);
+        NativeMethods.GetWindowRect(this.Handle(), out _resizeStartRect);
         _resizing = true;
         UpdateGrip();
-        CaptureMouse();
+        Capture(pointer);
     }
 
-    private void DoResize(MouseEventArgs e)
+    private void DoResize(PointerEventArgs e)
     {
-        if (e.LeftButton != MouseButtonState.Pressed) { EndResize(); return; }
+        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) { EndResize(); return; }
 
         NativeMethods.GetCursorPos(out var cursor);
         int dx = cursor.X - _resizeStartCursor.X;
@@ -302,42 +350,41 @@ public sealed class ThumbnailWindow : Window
         int startH = Math.Max(1, _resizeStartRect.Bottom - _resizeStartRect.Top);
         double ratio = startW / (double)startH;
 
-        var dpi = VisualTreeHelper.GetDpi(this);
-        double minW = Math.Max(MinWidthDip * dpi.DpiScaleX, MinHeightDip * dpi.DpiScaleY * ratio);
-        double maxW = Math.Max(MaxWidthDip * dpi.DpiScaleX, minW);
+        double dpi = RenderScaling;
+        double minW = Math.Max(MinWidthDip * dpi, MinHeightDip * dpi * ratio);
+        double maxW = Math.Max(MaxWidthDip * dpi, minW);
 
         // follow whichever direction you pulled further, and keep the original shape
         double scale = Math.Max((startW + dx) / (double)startW, (startH + dy) / (double)startH);
         int newW = (int)Math.Round(Math.Clamp(startW * scale, minW, maxW));
         int newH = Math.Max(1, (int)Math.Round(newW / ratio));
 
-        nint hwnd = new WindowInteropHelper(this).Handle;
-        NativeMethods.SetWindowPos(hwnd, 0, 0, 0, newW, newH,
-            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+        // Avalonia sizes are in DIPs: setting them keeps its layout in step with the native window
+        Width = newW / dpi;
+        Height = newH / dpi;
 
-        Resizing?.Invoke(this, newW / dpi.DpiScaleX, newH / dpi.DpiScaleY);
+        Resizing?.Invoke(this, newW / dpi, newH / dpi);
     }
 
     private void EndResize()
     {
         _resizing = false;
-        if (IsMouseCaptured) ReleaseMouseCapture();
-        if (!IsMouseOver) _shiftTimer.Stop();
+        Release();
+        if (!IsPointerOver) _shiftTimer.Stop();
         UpdateGrip();
         Resized?.Invoke(this);
     }
 
-    private void BeginDrag()
+    private void BeginDrag(IPointer pointer)
     {
-        nint hwnd = new WindowInteropHelper(this).Handle;
         NativeMethods.GetCursorPos(out _dragStartCursor);
-        NativeMethods.GetWindowRect(hwnd, out _dragStartRect);
+        NativeMethods.GetWindowRect(this.Handle(), out _dragStartRect);
         _dragging = true;
         _dragMoved = false;
-        CaptureMouse();
+        Capture(pointer);
     }
 
-    private void OnMouseMoved(object sender, MouseEventArgs e)
+    private void OnMouseMoved(object? sender, PointerEventArgs e)
     {
         if (_resizing) { DoResize(e); return; }
 
@@ -347,7 +394,7 @@ public sealed class ThumbnailWindow : Window
             return;
         }
 
-        if (e.RightButton != MouseButtonState.Pressed) { FinishDrag(); return; }
+        if (!e.GetCurrentPoint(this).Properties.IsRightButtonPressed) { FinishDrag(); return; }
         if (_settings.LockPositions) return;
 
         NativeMethods.GetCursorPos(out var cursor);
@@ -364,9 +411,7 @@ public sealed class ThumbnailWindow : Window
         if (_settings.SnapEnabled && SnapTargets is not null)
             (x, y) = SnapHelper.Snap(x, y, width, height, SnapTargets(this), _settings.SnapDistance);
 
-        nint hwnd = new WindowInteropHelper(this).Handle;
-        NativeMethods.SetWindowPos(hwnd, 0, x, y, 0, 0,
-            NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+        Position = new PixelPoint(x, y);
     }
 
     private void FinishDrag()
@@ -374,8 +419,8 @@ public sealed class ThumbnailWindow : Window
         bool moved = _dragMoved;
         _dragging = false;
         _dragMoved = false;
-        if (IsMouseCaptured) ReleaseMouseCapture();
-        if (!IsMouseOver) _shiftTimer.Stop();
+        Release();
+        if (!IsPointerOver) _shiftTimer.Stop();
         if (moved) Moved?.Invoke(this);
     }
 
@@ -387,5 +432,7 @@ public sealed class ThumbnailWindow : Window
             NativeMethods.DwmUnregisterThumbnail(_thumbnail);
             _thumbnail = 0;
         }
+        _label?.Close();
+        _label = null;
     }
 }

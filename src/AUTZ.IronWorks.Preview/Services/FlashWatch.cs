@@ -4,10 +4,10 @@
 // This program is free software, licensed under the GNU GPL version 3. It comes with NO WARRANTY. See the LICENSE file.
 using System.Diagnostics;
 using System.Text;
-using System.Windows;
-using System.Windows.Interop;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
 using AUTZ.IronWorks.Preview.Core;
-using Forms = System.Windows.Forms;
 
 namespace AUTZ.IronWorks.Preview.Services;
 
@@ -29,8 +29,7 @@ internal static class FlashWatch
     {
         try
         {
-            EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent,
-                new RoutedEventHandler((sender, _) => Track(sender as Window)));
+            Window.WindowOpenedEvent.AddClassHandler<Window>((window, _) => Track(window));
         }
         catch (Exception ex) { Log.Debug("FLASH", "own-window tracing couldn't start: " + ex.GetType().Name); }
     }
@@ -69,7 +68,7 @@ internal static class FlashWatch
     /// <summary>The monitor a rectangle belongs to, or "?" when Windows cannot say.</summary>
     public static string ScreenName(int x, int y)
     {
-        try { return Forms.Screen.FromPoint(new System.Drawing.Point(x, y)).DeviceName; }
+        try { return Win32Host.ScreenName(x, y); }
         catch { return "?"; }
     }
 
@@ -79,9 +78,9 @@ internal static class FlashWatch
         DescribeWindow(window, "shown");
         // A flash can also be an already-loaded window being shown again, which does not raise Loaded.
         if (!Tracked.TryAdd(window, new object())) return;
-        window.IsVisibleChanged += (_, e) =>
+        window.PropertyChanged += (_, e) =>
         {
-            if (e.NewValue is true) DescribeWindow(window, "became visible");
+            if (e.Property == Visual.IsVisibleProperty && e.NewValue is true) DescribeWindow(window, "became visible");
         };
     }
 
@@ -90,11 +89,11 @@ internal static class FlashWatch
         if (window is null || !Log.Verbose) return;
         try
         {
-            nint hwnd = new WindowInteropHelper(window).Handle;
-            string screen = hwnd != 0 ? Forms.Screen.FromHandle(hwnd).DeviceName : ScreenName((int)window.Left, (int)window.Top);
+            nint hwnd = window.Handle();
+            string screen = hwnd != 0 ? Win32Host.ScreenNameOf(hwnd) : ScreenName(window.Position.X, window.Position.Y);
             Log.Debug("FLASH",
                 $"our window {how}: {window.GetType().Name} '{window.Title}' " +
-                $"at {window.Left:0},{window.Top:0} {window.ActualWidth:0}x{window.ActualHeight:0} on {screen}");
+                $"at {window.Position.X},{window.Position.Y} {window.Bounds.Width:0}x{window.Bounds.Height:0} on {screen}");
         }
         catch (Exception ex) { Log.Debug("FLASH", "own window description failed: " + ex.GetType().Name); }
     }
@@ -139,3 +138,4 @@ internal static class FlashWatch
         catch (Exception ex) { return $"0x{hwnd:X} ({ex.GetType().Name})"; }
     }
 }
+

@@ -1,6 +1,7 @@
 using System.IO;
 using System.Text.Json;
-using System.Windows;
+using Avalonia;
+using Avalonia.Controls;
 using AUTZ.IronWorks.Preview.Core;
 namespace AUTZ.IronWorks.Preview.Services;
 internal static class PopoutLayout
@@ -37,6 +38,39 @@ internal static class PopoutLayout
         }
         catch (Exception ex) { Log.Debug("WINDOW", "layout save failed: " + ex.GetType().Name); }
     }
+    // Saved Left / Top are DIPs (as earlier versions wrote them); Avalonia places windows in physical pixels.
+    private static double ScaleOf(Window window)
+    {
+        double s = window.DesktopScaling;
+        if (s > 0) return s;
+        s = window.Screens.Primary?.Scaling ?? 1;
+        return s > 0 ? s : 1;
+    }
+
+    private static Position? Snapshot(Window window)
+    {
+        if (window.WindowState == WindowState.Minimized) return null;
+        bool max = window.WindowState == WindowState.Maximized;
+        double scale = ScaleOf(window);
+        if (max)
+        {
+            // Avalonia has no RestoreBounds: keep the size it had before it was maximised
+            var key = Live.FirstOrDefault(p => ReferenceEquals(p.Value, window)).Key;
+            if (key is not null && Saved.TryGetValue(key, out var before))
+                return new Position { Open = true, Left = before.Left, Top = before.Top, Width = before.Width, Height = before.Height, Maximized = true };
+            return null;
+        }
+        return new Position
+        {
+            Open = true,
+            Left = window.Position.X / scale,
+            Top = window.Position.Y / scale,
+            Width = window.Bounds.Width > 0 ? window.Bounds.Width : window.Width,
+            Height = window.Bounds.Height > 0 ? window.Bounds.Height : window.Height,
+            Maximized = false
+        };
+    }
+
     public static void Track(string key, Window window)
     {
         Live[key] = window;
@@ -45,38 +79,39 @@ internal static class PopoutLayout
         {
             if (saved.Width >= window.MinWidth && saved.Height >= window.MinHeight)
             { window.Width = saved.Width; window.Height = saved.Height; }
-            var area = System.Windows.Forms.Screen.AllScreens.Select(s => s.WorkingArea).FirstOrDefault(a =>
-                saved.Left + window.Width > a.Left + 60 && saved.Left < a.Right - 60 &&
-                saved.Top + 40 < a.Bottom && saved.Top >= a.Top - 10);
-            if (!area.IsEmpty)
+            double scale = ScaleOf(window);
+            int left = (int)Math.Round(saved.Left * scale), top = (int)Math.Round(saved.Top * scale);
+            int width = (int)Math.Round(window.Width * scale);
+            bool onScreen = Win32Host.Monitors().Select(m => m.WorkArea).Any(a =>
+                left + width > a.X + 60 && left < a.Right - 60 &&
+                top + 40 < a.Bottom && top >= a.Y - 10);
+            if (onScreen)
             {
                 window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.Left = saved.Left; window.Top = saved.Top;
+                window.Position = new PixelPoint(left, top);
             }
             if (saved.Maximized) window.WindowState = WindowState.Maximized;
         }
         void Capture()
         {
-            if (window.WindowState == WindowState.Minimized) return;
-            var bounds = window.WindowState == WindowState.Maximized ? window.RestoreBounds : new Rect(window.Left,window.Top,window.Width,window.Height);
-            if (!window.IsLoaded || bounds.Width < 100 || bounds.Height < 100 ||
-                double.IsNaN(bounds.Left) || double.IsNaN(bounds.Top)) return;
-            Saved[key] = new Position { Open = true, Left = bounds.Left, Top = bounds.Top,
-                Width = bounds.Width, Height = bounds.Height, Maximized = window.WindowState == WindowState.Maximized };
+            if (!window.IsVisible) return;
+            var now = Snapshot(window);
+            if (now is null || now.Width < 100 || now.Height < 100 || double.IsNaN(now.Left) || double.IsNaN(now.Top)) return;
+            Saved[key] = now;
             Save();
         }
-        window.LocationChanged += (_,_) => Capture();
-        window.SizeChanged += (_,_) => Capture();
-        window.StateChanged += (_,_) => Capture();
-        window.Closing += (_,e) =>
+        window.PositionChanged += (_, _) => Capture();
+        window.SizeChanged += (_, _) => Capture();
+        window.PropertyChanged += (_, e) => { if (e.Property == Window.WindowStateProperty) Capture(); };
+        window.Closing += (_, e) =>
         {
             if (e.Cancel) return;
             Capture();
         };
-        window.Closed += (_,_) =>
+        window.Closed += (_, _) =>
         {
             Live.Remove(key);
-            if (Saved.TryGetValue(key,out var item))
+            if (Saved.TryGetValue(key, out var item))
             {
                 item.Open = _shuttingDown || !UserClosed.Remove(key);
                 Save();
@@ -86,14 +121,13 @@ internal static class PopoutLayout
     public static void Shutdown()
     {
         _shuttingDown = true;
-        foreach (var (key,window) in Live.ToArray())
+        foreach (var (key, window) in Live.ToArray())
         {
-            if (window.WindowState == WindowState.Minimized) continue;
-            var bounds = window.WindowState == WindowState.Maximized ? window.RestoreBounds : new Rect(window.Left,window.Top,window.Width,window.Height);
-            Saved[key] = new Position { Open = true, Left = bounds.Left, Top = bounds.Top,
-                Width = bounds.Width, Height = bounds.Height, Maximized = window.WindowState == WindowState.Maximized };
+            var now = Snapshot(window);
+            if (now is not null) Saved[key] = now;
         }
         Save();
     }
     public static bool WasOpen(string key) => Saved.TryGetValue(key,out var item) && item.Open;
 }
+

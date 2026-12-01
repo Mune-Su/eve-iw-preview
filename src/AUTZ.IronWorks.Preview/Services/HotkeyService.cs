@@ -3,8 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // This program is free software, licensed under the GNU GPL version 3. It comes with NO WARRANTY. See the LICENSE file.
 using System.Runtime.InteropServices;
-using System.Windows.Interop;
-using System.Windows.Threading;
+using Avalonia.Threading;
 using AUTZ.IronWorks.Preview.Core;
 
 namespace AUTZ.IronWorks.Preview.Services;
@@ -30,7 +29,6 @@ public sealed class HotkeyService : IDisposable
     private volatile Binding[] _snapshot = Array.Empty<Binding>();          // what the hook thread matches against
     private readonly NativeMethods.HookProc _keyProc;
     private readonly NativeMethods.HookProc _mouseProc;
-    private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
 
     // hook thread only
     private readonly HashSet<int> _downKeys = new();
@@ -41,7 +39,7 @@ public sealed class HotkeyService : IDisposable
     private nint _keyHook;
     private nint _mouseHook;
 
-    private HwndSource? _msgWindow;
+    private MessageWindow? _msgWindow;
     private int _nextId = 1;
     private volatile bool _suspended;
     private volatile bool _passThrough;
@@ -176,8 +174,7 @@ public sealed class HotkeyService : IDisposable
             if (b.SystemId != 0) continue;
             if (_msgWindow is null)
             {
-                var p = new HwndSourceParameters("EVE-IW-Preview hotkeys") { ParentWindow = new nint(-3), Width = 0, Height = 0, WindowStyle = 0 };
-                _msgWindow = new HwndSource(p);
+                _msgWindow = new MessageWindow("EVE-IW-Preview hotkeys");
                 _msgWindow.AddHook(WndProc);
             }
             uint mods = 0;
@@ -227,12 +224,12 @@ public sealed class HotkeyService : IDisposable
     {
         long pressed = Log.Ms;
         Log.Debug("HOTKEY", $"'{binding.Text}' matched (swallowed: {!_passThrough})");
-        _dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(() =>
+        Dispatcher.UIThread.Post(() =>
         {
             Log.Debug("HOTKEY", $"'{binding.Text}' running ({Log.Ms - pressed} ms after the key)");
             try { binding.Action(); }
             catch (Exception ex) { Log.Write("Hotkey action failed: " + ex.Message); }
-        }));
+        }, DispatcherPriority.Send);
     }
 
     // ---------- keyboard (hook thread) ----------
@@ -465,3 +462,4 @@ public sealed class HotkeyService : IDisposable
         });
     }
 }
+

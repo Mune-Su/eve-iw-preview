@@ -7,7 +7,7 @@ using System.IO.Enumeration;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Windows.Threading;
+using Avalonia.Threading;
 
 namespace AUTZ.IronWorks.Preview.Services;
 
@@ -59,7 +59,6 @@ public sealed class LogMonitorService : IDisposable
     private static readonly Regex IncomingRx = new(@"^\d+\s+from\s");
 
     private readonly object _gate = new();
-    private readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
     private readonly Dictionary<string, Tail> _tails = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTime> _lastMining = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _miningFired = new(StringComparer.OrdinalIgnoreCase);
@@ -473,10 +472,10 @@ public sealed class LogMonitorService : IDisposable
     }
 
     private void Post(LogEvent logEvent) =>
-        _dispatcher.BeginInvoke(new Action(() => EventRaised?.Invoke(logEvent)));
+        Dispatcher.UIThread.Post(() => EventRaised?.Invoke(logEvent));
 
     private void PostSystem(string character, string system) =>
-        _dispatcher.BeginInvoke(new Action(() => SystemChanged?.Invoke(character, system)));
+        Dispatcher.UIThread.Post(() => SystemChanged?.Invoke(character, system));
 
     public void Dispose()
     {
@@ -487,3 +486,4 @@ public sealed class LogMonitorService : IDisposable
         }
     }
 }
+

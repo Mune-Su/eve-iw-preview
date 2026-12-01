@@ -2,15 +2,18 @@
 // Copyright (C) 2026 Mune-Su
 // SPDX-License-Identifier: GPL-3.0-only
 // This program is free software, licensed under the GNU GPL version 3. It comes with NO WARRANTY. See the LICENSE file.
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Interop;
-using System.Windows.Media;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Markup.Xaml;
+using Avalonia.Media;
+using AUTZ.IronWorks.Preview.Core;
 
 namespace AUTZ.IronWorks.Preview.Views;
 
-/// <summary>Hex box + live colour swatch + "Pick…" button (standard Windows colour dialog) + quick presets.</summary>
+/// <summary>Hex box + live colour swatch + "Pick…" button (a colour picker flyout) + quick presets.</summary>
 public partial class ColourField : UserControl
 {
     private static readonly string[] PresetColours =
@@ -34,13 +37,13 @@ public partial class ColourField : UserControl
     /// <summary>Shows a ✕ button that clears the box.</summary>
     public bool AllowEmpty
     {
-        get => ClearBtn.Visibility == Visibility.Visible;
-        set => ClearBtn.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+        get => ClearBtn.IsVisible;
+        set => ClearBtn.IsVisible = value;
     }
 
     public string Hex
     {
-        get => HexBox.Text.Trim();
+        get => (HexBox.Text ?? "").Trim();
         set => HexBox.Text = value ?? "";
     }
 
@@ -64,31 +67,17 @@ public partial class ColourField : UserControl
                 Background = new SolidColorBrush(colour),
                 BorderBrush = new SolidColorBrush(Color.FromRgb(111, 111, 125)),
                 BorderThickness = new Thickness(1),
-                Cursor = Cursors.Hand,
-                ToolTip = hex
+                Cursor = new Cursor(StandardCursorType.Hand)
             };
-            chip.MouseLeftButtonUp += (_, _) => Hex = chosen;
+            ToolTip.SetTip(chip, hex);
+            chip.PointerReleased += (_, _) => Hex = chosen;
             Presets.Children.Add(chip);
         }
 
         UpdateSwatch();
     }
 
-    public static bool TryParse(string? text, out Color colour)
-    {
-        colour = Colors.White;
-        if (string.IsNullOrWhiteSpace(text)) return false;
-        try
-        {
-            if (ColorConverter.ConvertFromString(text.Trim()) is Color parsed)
-            {
-                colour = parsed;
-                return true;
-            }
-        }
-        catch { }
-        return false;
-    }
+    public static bool TryParse(string? text, out Color colour) => Ui.TryColour(text, out colour);
 
     private void UpdateSwatch()
     {
@@ -102,59 +91,51 @@ public partial class ColourField : UserControl
             Swatch.Background = TryParse(_fallbackHex, out var fallback) ? new SolidColorBrush(fallback) : Brushes.Transparent;
             Swatch.Opacity = 0.5;
             Swatch.BorderBrush = grey;
-            Swatch.ToolTip = "Using the default colour. Click to pick one.";
+            ToolTip.SetTip(Swatch, "Using the default colour. Click to pick one.");
         }
         else if (TryParse(text, out var colour))
         {
             Swatch.Background = new SolidColorBrush(colour);
             Swatch.Opacity = 1;
             Swatch.BorderBrush = grey;
-            Swatch.ToolTip = "Click to pick a colour";
+            ToolTip.SetTip(Swatch, "Click to pick a colour");
         }
         else
         {
             Swatch.Background = Brushes.Transparent;
             Swatch.Opacity = 1;
             Swatch.BorderBrush = Brushes.IndianRed;
-            Swatch.ToolTip = "Not a valid colour. Use something like #F97316.";
+            ToolTip.SetTip(Swatch, "Not a valid colour. Use something like #F97316.");
         }
     }
 
-    private void HexBox_TextChanged(object sender, TextChangedEventArgs e)
+    private void HexBox_TextChanged(object? sender, TextChangedEventArgs e)
     {
         UpdateSwatch();
         HexChanged?.Invoke();
     }
 
-    private void Swatch_Click(object sender, MouseButtonEventArgs e) => PickColour();
+    private void Swatch_Click(object? sender, PointerReleasedEventArgs e) => PickColour(Swatch);
 
-    private void Pick_Click(object sender, RoutedEventArgs e) => PickColour();
+    private void Pick_Click(object? sender, RoutedEventArgs e) => PickColour(PickBtn);
 
-    private void Clear_Click(object sender, RoutedEventArgs e) => Hex = "";
+    private void Clear_Click(object? sender, RoutedEventArgs e) => Hex = "";
 
-    private void PickColour()
+    /// <summary>A colour picker under the button. The colour is written to the box as you pick.</summary>
+    private void PickColour(Control anchor)
     {
         string start = Hex.Length > 0 && TryParse(Hex, out _) ? Hex : _fallbackHex;
         TryParse(start, out var current);
 
-        using var dialog = new System.Windows.Forms.ColorDialog
+        var view = new ColorView
         {
-            FullOpen = true,
-            AnyColor = true,
-            Color = System.Drawing.Color.FromArgb(current.R, current.G, current.B)
+            Color = Color.FromRgb(current.R, current.G, current.B),
+            IsAlphaEnabled = false,
+            IsAlphaVisible = false,
+            Width = 340
         };
-
-        // the settings window is Topmost, so the dialog must be owned by it or it opens behind
-        var owner = Window.GetWindow(this);
-        nint handle = owner is null ? 0 : new WindowInteropHelper(owner).Handle;
-
-        if (dialog.ShowDialog(new Win32Owner(handle)) == System.Windows.Forms.DialogResult.OK)
-            Hex = $"#{dialog.Color.R:X2}{dialog.Color.G:X2}{dialog.Color.B:X2}";
+        view.ColorChanged += (_, e) => Hex = $"#{e.NewColor.R:X2}{e.NewColor.G:X2}{e.NewColor.B:X2}";
+        var flyout = new Flyout { Content = view, Placement = PlacementMode.BottomEdgeAlignedLeft };
+        flyout.ShowAt(anchor);
     }
-}
-
-internal sealed class Win32Owner : System.Windows.Forms.IWin32Window
-{
-    public Win32Owner(nint handle) => Handle = handle;
-    public nint Handle { get; }
 }

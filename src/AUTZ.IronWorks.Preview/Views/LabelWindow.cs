@@ -2,25 +2,26 @@
 // Copyright (C) 2026 Mune-Su
 // SPDX-License-Identifier: GPL-3.0-only
 // This program is free software, licensed under the GNU GPL version 3. It comes with NO WARRANTY. See the LICENSE file.
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Interop;
-using System.Windows.Media;
-using System.Windows.Shapes;
+using Avalonia;
+using Avalonia.Collections;
+using Avalonia.Controls;
+using Avalonia.Controls.Shapes;
+using Avalonia.Layout;
+using Avalonia.Media;
 using AUTZ.IronWorks.Preview.Core;
-using ShapePath = System.Windows.Shapes.Path;
+using ShapePath = Avalonia.Controls.Shapes.Path;
 
 namespace AUTZ.IronWorks.Preview.Views;
 
 /// <summary>How the label on a thumbnail looks.</summary>
 public sealed record LabelSpec(
     string Text,
-    Brush Foreground,
+    IBrush Foreground,
     bool Show,
     string FontName,
     double FontSize,
     bool Bold,
-    Brush Background,
+    IBrush Background,
     string Position,
     double OffsetX,
     double OffsetY);
@@ -34,6 +35,9 @@ public sealed record BorderSpec(string Hex, int Width, string Style);
 /// </summary>
 public sealed class LabelWindow : Window
 {
+    private const int WM_NCHITTEST = 0x0084;
+    private const int HTTRANSPARENT = -1;
+
     private readonly Grid _root = new();
     private readonly Grid _borderHost = new();
     private readonly Border _labelBox = new();
@@ -43,16 +47,20 @@ public sealed class LabelWindow : Window
     private ShapePath? _brackets;
     private BorderSpec? _border;
 
+    /// <summary>The thumbnail this overlay sits on (Avalonia only sets Owner for dialogs).</summary>
+    public Window? Host { get; set; }
+
     public LabelWindow()
     {
-        WindowStyle = WindowStyle.None;
-        ResizeMode = ResizeMode.NoResize;
-        AllowsTransparency = true;
+        SystemDecorations = SystemDecorations.None;
+        CanResize = false;
+        TransparencyLevelHint = new[] { WindowTransparencyLevel.Transparent };
         Background = Brushes.Transparent;
         ShowInTaskbar = false;
         ShowActivated = false;
         Topmost = true;
         Focusable = false;
+        IsHitTestVisible = false;
         WindowStartupLocation = WindowStartupLocation.Manual;
 
         _text.TextTrimming = TextTrimming.CharacterEllipsis;
@@ -68,18 +76,18 @@ public sealed class LabelWindow : Window
         _excluded.Stretch = Stretch.Fill;
         _excluded.Stroke = new SolidColorBrush(Color.FromArgb(150, 239, 68, 68));
         _excluded.StrokeThickness = 4;
-        _excluded.Visibility = Visibility.Collapsed;
+        _excluded.IsVisible = false;
         _excluded.IsHitTestVisible = false;
 
         // little triangle in the bottom-right corner, only shown while hovering
-        _grip.Points = new PointCollection { new Point(0, 14), new Point(14, 0), new Point(14, 14) };
+        _grip.Points = new List<Point> { new(0, 14), new(14, 0), new(14, 14) };
         _grip.Fill = new SolidColorBrush(Color.FromArgb(230, 249, 115, 22));
         _grip.Stroke = new SolidColorBrush(Color.FromArgb(170, 12, 12, 14));
         _grip.StrokeThickness = 1;
         _grip.HorizontalAlignment = HorizontalAlignment.Right;
         _grip.VerticalAlignment = VerticalAlignment.Bottom;
         _grip.Margin = new Thickness(0, 0, 3, 3);
-        _grip.Visibility = Visibility.Collapsed;
+        _grip.IsVisible = false;
 
         _root.Children.Add(_excluded);
         _root.Children.Add(_borderHost);
@@ -87,25 +95,31 @@ public sealed class LabelWindow : Window
         _root.Children.Add(_grip);
         Content = _root;
 
-        SourceInitialized += (_, _) => MakeClickThrough();
+        Opened += (_, _) => MakeClickThrough();
         SizeChanged += (_, _) => UpdateBrackets();
     }
 
+    /// <summary>
+    /// Mouse input goes to the thumbnail underneath: the overlay answers "transparent" to hit tests (both windows belong
+    /// to this thread, so Windows passes the click on), and it is a non-activating tool window.
+    /// </summary>
     private void MakeClickThrough()
     {
-        nint hwnd = new WindowInteropHelper(this).Handle;
-        int style = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE);
-        NativeMethods.SetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE,
-            style | NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE);
+        Win32Host.AddExStyle(this, NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE);
+        WindowSubclass.Add(this.Handle(), (nint h, int msg, nint w, nint l, ref bool handled) =>
+        {
+            if (msg == WM_NCHITTEST) { handled = true; return HTTRANSPARENT; }
+            if (msg == NativeMethods.WM_MOUSEACTIVATE) { handled = true; return NativeMethods.MA_NOACTIVATE; }
+            return 0;
+        });
     }
 
     public void SyncToOwner()
     {
-        if (Owner is null) return;
-        Left = Owner.Left;
-        Top = Owner.Top;
-        Width = Owner.ActualWidth;
-        Height = Owner.ActualHeight;
+        if (Host is null) return;
+        Position = Host.Position;
+        Width = Host.Bounds.Width;
+        Height = Host.Bounds.Height;
     }
 
     public void SetLabel(LabelSpec spec)
@@ -114,7 +128,7 @@ public sealed class LabelWindow : Window
         _text.Foreground = spec.Foreground;
         _text.FontFamily = new FontFamily(string.IsNullOrWhiteSpace(spec.FontName) ? "Segoe UI" : spec.FontName);
         _text.FontSize = spec.FontSize;
-        _text.FontWeight = spec.Bold ? FontWeights.SemiBold : FontWeights.Normal;
+        _text.FontWeight = spec.Bold ? FontWeight.SemiBold : FontWeight.Normal;
         _labelBox.Background = spec.Background;
 
         (HorizontalAlignment horizontal, VerticalAlignment vertical) = spec.Position switch
@@ -133,14 +147,12 @@ public sealed class LabelWindow : Window
         _labelBox.VerticalAlignment = vertical;
         _labelBox.RenderTransform = new TranslateTransform(spec.OffsetX, spec.OffsetY);
 
-        _labelBox.Visibility = spec.Show && spec.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        _labelBox.IsVisible = spec.Show && spec.Text.Length > 0;
     }
 
-    public void SetExcluded(bool excluded) =>
-        _excluded.Visibility = excluded ? Visibility.Visible : Visibility.Collapsed;
+    public void SetExcluded(bool excluded) => _excluded.IsVisible = excluded;
 
-    public void SetGripVisible(bool visible) =>
-        _grip.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+    public void SetGripVisible(bool visible) => _grip.IsVisible = visible;
 
     // ---------- border ----------
 
@@ -152,19 +164,19 @@ public sealed class LabelWindow : Window
         _brackets = null;
         if (spec is null) return;
 
-        Brush brush = Ui.BrushFrom(spec.Hex, null, Brushes.Orange);
+        IBrush brush = Ui.BrushFrom(spec.Hex, null, Brushes.Orange);
         double width = Math.Clamp(spec.Width, 1, 20);
 
         switch (spec.Style)
         {
             case "Dashed":
-                AddRectangle(brush, width, 0, new DoubleCollection { 4, 2 });
+                AddRectangle(brush, width, 0, new AvaloniaList<double> { 4, 2 });
                 break;
             case "Dotted":
-                AddRectangle(brush, width, 0, new DoubleCollection { 1, 2 });
+                AddRectangle(brush, width, 0, new AvaloniaList<double> { 1, 2 });
                 break;
             case "DashDot":
-                AddRectangle(brush, width, 0, new DoubleCollection { 4, 2, 1, 2 });
+                AddRectangle(brush, width, 0, new AvaloniaList<double> { 4, 2, 1, 2 });
                 break;
             case "Double":
             {
@@ -178,8 +190,7 @@ public sealed class LabelWindow : Window
                 {
                     Stroke = brush,
                     StrokeThickness = width,
-                    StrokeStartLineCap = PenLineCap.Flat,
-                    StrokeEndLineCap = PenLineCap.Flat,
+                    StrokeLineCap = PenLineCap.Flat,
                     IsHitTestVisible = false
                 };
                 _borderHost.Children.Add(_brackets);
@@ -191,7 +202,7 @@ public sealed class LabelWindow : Window
         }
     }
 
-    private void AddRectangle(Brush brush, double thickness, double inset, DoubleCollection? dashes)
+    private void AddRectangle(IBrush brush, double thickness, double inset, AvaloniaList<double>? dashes)
     {
         var rectangle = new Rectangle
         {
@@ -207,8 +218,8 @@ public sealed class LabelWindow : Window
     private void UpdateBrackets()
     {
         if (_brackets is null || _border is null) return;
-        double w = ActualWidth;
-        double h = ActualHeight;
+        double w = Bounds.Width;
+        double h = Bounds.Height;
         if (w <= 0 || h <= 0) return;
 
         double half = Math.Clamp(_border.Width, 1, 20) / 2;
@@ -217,24 +228,18 @@ public sealed class LabelWindow : Window
         var geometry = new StreamGeometry();
         using (var context = geometry.Open())
         {
-            // top-left
-            context.BeginFigure(new Point(half, len), false, false);
-            context.LineTo(new Point(half, half), true, false);
-            context.LineTo(new Point(len, half), true, false);
-            // top-right
-            context.BeginFigure(new Point(w - len, half), false, false);
-            context.LineTo(new Point(w - half, half), true, false);
-            context.LineTo(new Point(w - half, len), true, false);
-            // bottom-right
-            context.BeginFigure(new Point(w - half, h - len), false, false);
-            context.LineTo(new Point(w - half, h - half), true, false);
-            context.LineTo(new Point(w - len, h - half), true, false);
-            // bottom-left
-            context.BeginFigure(new Point(len, h - half), false, false);
-            context.LineTo(new Point(half, h - half), true, false);
-            context.LineTo(new Point(half, h - len), true, false);
+            void Corner(Point a, Point b, Point c)
+            {
+                context.BeginFigure(a, false);
+                context.LineTo(b);
+                context.LineTo(c);
+                context.EndFigure(false);
+            }
+            Corner(new Point(half, len), new Point(half, half), new Point(len, half));                       // top-left
+            Corner(new Point(w - len, half), new Point(w - half, half), new Point(w - half, len));           // top-right
+            Corner(new Point(w - half, h - len), new Point(w - half, h - half), new Point(w - len, h - half)); // bottom-right
+            Corner(new Point(len, h - half), new Point(half, h - half), new Point(half, h - len));           // bottom-left
         }
-        geometry.Freeze();
         _brackets.Data = geometry;
     }
 }

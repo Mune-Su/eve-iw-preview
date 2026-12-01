@@ -1,0 +1,23 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="AUTZ.IronWorks.Preview.Views.ColourField">
+    <StackPanel Margin="0,2,0,6">
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+            <Border x:Name="Swatch" CornerRadius="3" Width="28" Height="28"
+                    BorderBrush="#6F6F7D" BorderThickness="1" Cursor="Hand"
+                    ToolTip.Tip="Click to pick a colour" PointerReleased="Swatch_Click"/>
+
+            <TextBox x:Name="HexBox" Grid.Column="1" Margin="6,0,6,0" VerticalContentAlignment="Center"
+                     TextChanged="HexBox_TextChanged"/>
+
+            <Button x:Name="PickBtn" Grid.Column="2" Content="Pick…" Padding="14,0" VerticalAlignment="Stretch"
+                    VerticalContentAlignment="Center" Click="Pick_Click"/>
+
+            <Button x:Name="ClearBtn" Grid.Column="3" Content="✕" Width="30" Margin="6,0,0,0" VerticalAlignment="Stretch"
+                    HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                    IsVisible="False" ToolTip.Tip="Clear (use the default colour)" Click="Clear_Click"/>
+        </Grid>
+
+        <WrapPanel x:Name="Presets" Margin="0,5,0,0"/>
+    </StackPanel>
+</UserControl>

@@ -1,13 +1,19 @@
 
 using System.Globalization;
 using System.Text.RegularExpressions;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Documents;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
-using System.Windows.Shapes;
-using System.Windows.Threading;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Documents;
+using Avalonia.Controls.Primitives;
+using ShapePath = Avalonia.Controls.Shapes.Path;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using AUTZ.IronWorks.Preview.Core;
 using AUTZ.IronWorks.Preview.Services;
 namespace AUTZ.IronWorks.Preview.Views;
@@ -29,15 +35,14 @@ internal sealed class PingsWindow : Window
         Margin = new Thickness(0,0,8,0), VerticalAlignment = VerticalAlignment.Center };
     private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromMinutes(1) };
     private readonly DispatcherTimer _refreshCooldown = new() { Interval = TimeSpan.FromMilliseconds(100) };
-    private readonly Path _refreshArc = new() { StrokeThickness = 2, StrokeStartLineCap = PenLineCap.Round,
-        StrokeEndLineCap = PenLineCap.Round, Width = 26, Height = 26, HorizontalAlignment = HorizontalAlignment.Center,
-        VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, Visibility = Visibility.Collapsed };
+    private readonly ShapePath _refreshArc = new() { StrokeThickness = 2, StrokeLineCap = PenLineCap.Round, Width = 26, Height = 26, HorizontalAlignment = HorizontalAlignment.Center,
+        VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, IsVisible = false };
     private readonly TextBlock _refreshIcon = new() { Text = "↻", FontSize = 16, Padding = new Thickness(0),
         HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
         IsHitTestVisible = false };
-    private readonly Brush _refreshAccent;
-    private readonly Brush _refreshReadyBrush;
-    private readonly Brush _refreshCoolingBrush;
+    private readonly IBrush _refreshAccent;
+    private readonly IBrush _refreshReadyBrush;
+    private readonly IBrush _refreshCoolingBrush;
     private string? _refreshResultTip;
     private static readonly Regex Field = new(@"^\s*(?<name>FC(?:\s*Name)?|Formup Location|Current System|Doctrine|PAP Type|PAP|Comms)\s*:\s*(?<value>.*)$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex Footer = new(@"(?i)^\s*[~=-]*\s*this was an? .*broadcast from\b", RegexOptions.Compiled);
@@ -48,8 +53,8 @@ internal sealed class PingsWindow : Window
     {
         _service = service; Title = "Pings - " + AppInfo.Name;
         Width = 520; Height = 650; MinWidth = 370; MinHeight = 300;
-        Background = (Brush)FindResource("BrushBg"); Foreground = (Brush)FindResource("BrushText");
-        _papMonth.Foreground = (Brush)FindResource("BrushMuted");
+        Background = Theme.Get("BrushBg", Brushes.Gray); Foreground = Theme.Get("BrushText", Brushes.Gray);
+        _papMonth.Foreground = Theme.Get("BrushMuted", Brushes.Gray);
         _copyFeedback.Tick += (_,_) => { ResetCopiedIcon(); _copyFeedback.Stop(); };
         var root = new DockPanel { Margin = new Thickness(8,3,8,8) };
         var participation = new Grid { Margin = new Thickness(0,0,0,8) };
@@ -58,25 +63,25 @@ internal sealed class PingsWindow : Window
         {
             string label = i == 0 ? "STRAT" : i == 1 ? "PCT" : "LAST PAP";
             var cell = new StackPanel { Margin = new Thickness(8,3,5,3) };
-            var value = new TextBlock { Text = "--", FontSize = 19, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White };
+            var value = new TextBlock { Text = "--", FontSize = 19, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White };
             _papValues[i] = value;
             cell.Children.Add(value);
-            cell.Children.Add(new TextBlock { Text = label, FontSize = 10, Foreground = (Brush)FindResource("BrushMuted") });
-            var border = new Border { BorderBrush = (Brush)FindResource("BrushAccentLine"), BorderThickness = new Thickness(2,0,0,0), Child = cell };
+            cell.Children.Add(new TextBlock { Text = label, FontSize = 10, Foreground = Theme.Get("BrushMuted", Brushes.Gray) });
+            var border = new Border { BorderBrush = Theme.Get("BrushAccentLine", Brushes.Gray), BorderThickness = new Thickness(2,0,0,0), Child = cell };
             Grid.SetColumn(border, i); participation.Children.Add(border);
         }
         var papRow = new DockPanel { Margin = new Thickness(0,0,0,5) };
-        _refreshAccent = (Brush)FindResource("BrushAccentLine");
+        _refreshAccent = Theme.Get("BrushAccentLine", Brushes.Gray);
         _refreshReadyBrush = Brushes.White;
-        _refreshCoolingBrush = (Brush)FindResource("BrushMuted");
+        _refreshCoolingBrush = Theme.Get("BrushMuted", Brushes.Gray);
         _refreshArc.Stroke = _refreshAccent;
         _refreshIcon.Foreground = _refreshReadyBrush;
         var face = new Grid { Width = 30, Height = 30 };
         face.Children.Add(_refreshArc);
         face.Children.Add(_refreshIcon);
         var refresh = new Button { Content = face, Width = 32, Height = 32, FontSize = 16,
-            Padding = new Thickness(0), ToolTip = "Refresh PAPs via !me", HorizontalAlignment = HorizontalAlignment.Right };
-        ToolTipService.SetShowOnDisabled(refresh, true);
+            Padding = new Thickness(0), [ToolTip.TipProperty] = "Refresh PAPs via !me", HorizontalAlignment = HorizontalAlignment.Right };
+        ToolTip.SetShowOnDisabled(refresh, true);
         refresh.Click += async (_,_) =>
         {
             _refreshResultTip = null;
@@ -122,13 +127,13 @@ Loaded += (_,_) => _clock.Start();
         Closed += (_,_) => { _clock.Stop(); _refreshCooldown.Stop(); _copyFeedback.Stop(); _service.Changed -= RefreshSafe; };
         Refresh();
     }
-    private void RefreshSafe() => Dispatcher.BeginInvoke(new Action(Refresh));
+    private void RefreshSafe() => Dispatcher.UIThread.Post(new Action(Refresh));
     private void UpdateLink()
     {
         bool ok = _service.IsConnected;
         _link.Text = _service.StatusGlyph;
-        _link.Foreground = (Brush)FindResource(ok ? "BrushSuccess" : _service.IsBusy ? "BrushMuted" : "BrushDanger");
-        _link.ToolTip = "Jabber: " + _service.Status;
+        _link.Foreground = Theme.Get(ok ? "BrushSuccess" : _service.IsBusy ? "BrushMuted" : "BrushDanger", Brushes.Gray);
+        ToolTip.SetTip(_link, "Jabber: " + _service.Status);
         UpdateRefreshVisual();
     }
     private void UpdateRefreshVisual()
@@ -139,9 +144,9 @@ Loaded += (_,_) => _clock.Start();
         if (cooling && !_refreshCooldown.IsEnabled) _refreshCooldown.Start();
         else if (!cooling && _refreshCooldown.IsEnabled) _refreshCooldown.Stop();
 
-        _refreshArc.Visibility = cooling ? Visibility.Visible : Visibility.Collapsed;
+        _refreshArc.IsVisible = cooling;
         _refreshArc.Data = cooling ? CooldownArc(remaining.TotalSeconds / JabberService.ParticipationRequestCooldown.TotalSeconds)
-            : Geometry.Empty;
+            : null;
         _refreshIcon.Foreground = cooling ? _refreshCoolingBrush : _refreshReadyBrush;
         _refreshButton.IsEnabled = !cooling;
 
@@ -149,18 +154,17 @@ Loaded += (_,_) => _clock.Start();
         if (!_service.IsConnected && !cooling)
             tip = "Jabber is disconnected - showing saved Account Info";
         if (cooling) tip = tip + " - next !me in " + (int)Math.Ceiling(remaining.TotalSeconds) + "s";
-        _refreshButton.ToolTip = tip;
+        ToolTip.SetTip(_refreshButton, tip);
     }
-    private static Geometry CooldownArc(double fraction)
+    private static Geometry? CooldownArc(double fraction)
     {
         fraction = Math.Clamp(fraction, 0, 1);
-        if (fraction <= 0) return Geometry.Empty;
+        if (fraction <= 0) return null;
         const double radius = 10.5;
         var center = new Point(13,13);
         if (fraction >= 0.999)
         {
             var full = new EllipseGeometry(center, radius, radius);
-            full.Freeze();
             return full;
         }
         double sweep = fraction * 360.0;
@@ -172,11 +176,10 @@ Loaded += (_,_) => _clock.Start();
         var geometry = new StreamGeometry();
         using (var context = geometry.Open())
         {
-            context.BeginFigure(At(-90), false, false);
-            context.ArcTo(At(-90 + sweep), new Size(radius,radius), 0, sweep > 180,
-                SweepDirection.Clockwise, true, false);
+            context.BeginFigure(At(-90), false);
+            context.ArcTo(At(-90 + sweep), new Size(radius,radius), 0, sweep > 180, SweepDirection.Clockwise);
+            context.EndFigure(false);
         }
-        geometry.Freeze();
         return geometry;
     }
     private void Refresh()
@@ -188,8 +191,8 @@ Loaded += (_,_) => _clock.Start();
         _papValues[2].Text = pap?.LastPap ?? "--";
         UpdatePapMonth(pap);
         var history = _service.History;
-        double oldOffset = _scroll.VerticalOffset;
-        bool nearBottom = _scroll.ScrollableHeight - oldOffset <= 36;
+        double oldOffset = _scroll.Offset.Y;
+        bool nearBottom = (_scroll.Extent.Height - _scroll.Viewport.Height) - oldOffset <= 36;
         var newest = history.Count == 0 ? DateTime.MinValue : history.Max(x => x.Time);
         bool newPing = history.Count > _lastPingCount && newest > _lastNewestPing;
         _lastPingCount = history.Count;
@@ -197,17 +200,17 @@ Loaded += (_,_) => _clock.Start();
         _feed.Children.Clear();
         if (history.Count == 0)
         {
-            _feed.Children.Add(new TextBlock { Text = "No pings received yet.", Foreground = (Brush)FindResource("BrushMuted") });
+            _feed.Children.Add(new TextBlock { Text = "No pings received yet.", Foreground = Theme.Get("BrushMuted", Brushes.Gray) });
             return;
         }
         foreach (var ping in history.OrderBy(x => x.Time)) _feed.Children.Add(Card(ping));
         bool scrollToNewest = _firstDisplay || (newPing && nearBottom);
         _firstDisplay = false;
-        Dispatcher.BeginInvoke(new Action(() =>
+        Dispatcher.UIThread.Post(() =>
         {
             if (scrollToNewest) _scroll.ScrollToEnd();
-            else _scroll.ScrollToVerticalOffset(oldOffset);
-        }), System.Windows.Threading.DispatcherPriority.Loaded);
+            else _scroll.Offset = new Vector(_scroll.Offset.X, oldOffset);
+        }, DispatcherPriority.Loaded);
     }
     private void UpdatePapMonth(ParticipationStats? pap)
     {
@@ -217,23 +220,23 @@ Loaded += (_,_) => _clock.Start();
         if (!DateTime.TryParseExact(stored, "yyyy-MM", CultureInfo.InvariantCulture, DateTimeStyles.None, out var month))
         {
             _papMonth.Text = "??";
-            _papMonth.Foreground = (Brush)FindResource("BrushMuted");
-            _papMonth.ToolTip = "Report date unknown - press refresh to ask directorbot.";
+            _papMonth.Foreground = Theme.Get("BrushMuted", Brushes.Gray);
+            ToolTip.SetTip(_papMonth, "Report date unknown - press refresh to ask directorbot.");
             return;
         }
         _papMonth.Text = month.ToString("MMM yy", CultureInfo.InvariantCulture);
         bool stale = month < new DateTime(DateTime.Now.Year, DateTime.Now.Month, 1);
-        _papMonth.Foreground = (Brush)FindResource(stale ? "BrushWarn" : "BrushMuted");
-        _papMonth.ToolTip = stale
+        _papMonth.Foreground = Theme.Get(stale ? "BrushWarn" : "BrushMuted", Brushes.Gray);
+        ToolTip.SetTip(_papMonth, stale
             ? "Saved from " + month.ToString("MMMM yyyy", CultureInfo.InvariantCulture) +
               ". STRAT and PCT reset monthly - press refresh for this month."
-            : "STRAT and PCT are " + month.ToString("MMMM yyyy", CultureInfo.InvariantCulture) + "'s figures.";
+            : "STRAT and PCT are " + month.ToString("MMMM yyyy", CultureInfo.InvariantCulture) + "'s figures.");
     }
     private void ResetCopiedIcon()
     {
         if (_copiedIcon is null) return;
         _copiedIcon.Text = "\uE8C8";
-        _copiedIcon.Foreground = (Brush)FindResource("BrushMuted");
+        _copiedIcon.Foreground = Theme.Get("BrushMuted", Brushes.Gray);
         _copiedIcon = null;
     }
     private static string When(DateTime fallback, string body)
@@ -256,7 +259,7 @@ Loaded += (_,_) => _clock.Start();
     private static string TitleCase(string value) => value.Length == 0 ? value : char.ToUpperInvariant(value[0]) + value[1..];
     private static string CopyText(string body) => string.Join("\n", body.Replace("\r", "").Split('\n')
         .Select(Clean).Where(entry => entry.Length > 0 && !Footer.IsMatch(entry) && !entry.StartsWith("~~~", StringComparison.Ordinal)));
-    private UIElement Card(JabberPing ping)
+    private Control Card(JabberPing ping)
     {
         var fields = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         var prose = new List<string>();
@@ -294,7 +297,7 @@ Loaded += (_,_) => _clock.Start();
         // It sits in a Canvas, which measures nothing, so the card is exactly as tall as its own lines.
         try
         {
-            var logo = new Image { Source = new BitmapImage(new Uri("pack://application:,,,/Assets/logo.png")),
+            var logo = new Image { Source = new Bitmap(AssetLoader.Open(new Uri("avares://EVE-IW-Preview/Assets/logo.png"))),
                 Width = 155, Height = 155, Stretch = Stretch.Uniform, Opacity = papType.Length == 0 ? .055
                     : papType.Contains("strategic", StringComparison.OrdinalIgnoreCase) ? .085 : .065,
                 IsHitTestVisible = false };
@@ -302,16 +305,16 @@ Loaded += (_,_) => _clock.Start();
             if (papType.Contains("peacetime", StringComparison.OrdinalIgnoreCase)) Canvas.SetLeft(logo, 0);
             else Canvas.SetRight(logo, 0);
             stage.Children.Add(logo);
-            stage.SizeChanged += (_,_) => Canvas.SetTop(logo, Math.Max(0, (stage.ActualHeight - 155) / 2));
+            stage.SizeChanged += (_,_) => Canvas.SetTop(logo, Math.Max(0, (stage.Bounds.Height - 155) / 2));
             backdrop.Children.Add(stage);
         }
         catch { }
         var content = new StackPanel { Margin = new Thickness(11,8,11,9) };
-        Brush muted = (Brush)FindResource("BrushMuted");
-        Brush panel = (Brush)FindResource("BrushPanel");
-        Brush lineBrush = (Brush)FindResource("BrushLine");
+        IBrush muted = Theme.Get("BrushMuted", Brushes.Gray);
+        IBrush panel = Theme.Get("BrushPanel", Brushes.Gray);
+        IBrush lineBrush = Theme.Get("BrushLine", Brushes.Gray);
         var chips = new WrapPanel { Margin = new Thickness(0,5,0,0) };
-        void AddChip(string text, Brush foreground, Brush background, Brush border) => chips.Children.Add(new Border
+        void AddChip(string text, IBrush foreground, IBrush background, IBrush border) => chips.Children.Add(new Border
         {
             Margin = new Thickness(0,0,5,4), Padding = new Thickness(6,2,6,2), CornerRadius = new CornerRadius(3),
             Background = background, BorderBrush = border, BorderThickness = new Thickness(1),
@@ -321,7 +324,7 @@ Loaded += (_,_) => _clock.Start();
             VerticalAlignment = VerticalAlignment.Top, CornerRadius = new CornerRadius(14), Background = panel,
             BorderBrush = lineBrush, BorderThickness = new Thickness(1),
             Child = new TextBlock { Text = "\uE77B", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 15,
-                Foreground = (Brush)FindResource("BrushDim"), HorizontalAlignment = HorizontalAlignment.Center,
+                Foreground = Theme.Get("BrushDim", Brushes.Gray), HorizontalAlignment = HorizontalAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center } };
         var jump = prose.Select(entry => JumpsLine.Match(entry)).FirstOrDefault(m => m.Success);
         if (jump is not null) AddChip(jump.Groups["n"].Value + " jumps", muted, panel, lineBrush);
@@ -333,9 +336,9 @@ Loaded += (_,_) => _clock.Start();
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var header = new TextBlock { FontSize = 12.5, TextWrapping = TextWrapping.Wrap,
                 VerticalAlignment = VerticalAlignment.Center };
-            header.Inlines.Add(new Run("Announcement from ") { Foreground = muted });
-            header.Inlines.Add(new Run(sender.Length > 0 ? sender : "directorbot") { Foreground = Brushes.White,
-                FontWeight = FontWeights.SemiBold });
+            header.Lines().Add(new Run("Announcement from ") { Foreground = muted });
+            header.Lines().Add(new Run(sender.Length > 0 ? sender : "directorbot") { Foreground = Brushes.White,
+                FontWeight = FontWeight.SemiBold });
             Grid.SetColumn(header, 0); head.Children.Add(header);
             var avatar = Avatar();
             Grid.SetColumn(avatar, 1); head.Children.Add(avatar);
@@ -344,7 +347,7 @@ Loaded += (_,_) => _clock.Start();
             int shown = 0;
             foreach (string entry in prose.Where(item => !JumpsLine.IsMatch(item)))
             {
-                var row = new TextBlock { FontSize = 14, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap,
+                var row = new TextBlock { FontSize = 14, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap,
                     Foreground = Brushes.White, Margin = new Thickness(0, shown++ == 0 ? 7 : 4, 0, 0) };
                 LinkUi.AddLinkedText(row, entry); content.Children.Add(row);
             }
@@ -357,19 +360,19 @@ Loaded += (_,_) => _clock.Start();
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var titles = new StackPanel();
-            titles.Children.Add(new TextBlock { Text = headline, FontSize = 14, FontWeight = FontWeights.SemiBold,
+            titles.Children.Add(new TextBlock { Text = headline, FontSize = 14, FontWeight = FontWeight.SemiBold,
                 Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap });
             Grid.SetColumn(titles, 0); head.Children.Add(titles);
             var avatar = Avatar();
             Grid.SetColumn(avatar, 1); head.Children.Add(avatar);
             content.Children.Add(head);
             if (fc.Length > 0 && !headline.Contains(fc, StringComparison.OrdinalIgnoreCase))
-                AddChip("FC: " + fc, (Brush)FindResource("BrushText"), panel, lineBrush);
+                AddChip("FC: " + fc, Theme.Get("BrushText", Brushes.Gray), panel, lineBrush);
             if (papType.Length > 0)
                 AddChip(papType, new SolidColorBrush(accent), new SolidColorBrush(Color.FromArgb(42, accent.R, accent.G, accent.B)),
                     new SolidColorBrush(accent));
             if (fields.TryGetValue("Formup Location", out var system) || fields.TryGetValue("Current System", out system))
-                if (system.Length > 0) AddChip(system, (Brush)FindResource("BrushText"), panel, lineBrush);
+                if (system.Length > 0) AddChip(system, Theme.Get("BrushText", Brushes.Gray), panel, lineBrush);
             if (chips.Children.Count > 0) content.Children.Add(chips);
 
             var bodyLines = prose.Where(entry => !JumpsLine.IsMatch(entry)).ToList();
@@ -383,7 +386,7 @@ Loaded += (_,_) => _clock.Start();
             if (fields.TryGetValue("Comms", out var comms) && comms.Length > 0)
             {
                 var row = new TextBlock { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0,4,0,0) };
-                row.Inlines.Add(new Run("Comms: ") { Foreground = muted });
+                row.Lines().Add(new Run("Comms: ") { Foreground = muted });
                 LinkUi.AddLabeledUrl(row, comms);
                 content.Children.Add(row);
             }
@@ -391,7 +394,7 @@ Loaded += (_,_) => _clock.Start();
             {
                 var row = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, Foreground = Brushes.White,
                     Margin = new Thickness(0,2,0,0) };
-                row.Inlines.Add(new Run("Doctrine: ") { Foreground = muted });
+                row.Lines().Add(new Run("Doctrine: ") { Foreground = muted });
                 LinkUi.AddDoctrine(row, doctrine);
                 content.Children.Add(row);
             }
@@ -403,16 +406,16 @@ Loaded += (_,_) => _clock.Start();
         var icon = new TextBlock { Text = "\uE8C8", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 12,
             Foreground = muted, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
         var copy = new Button { Content = icon, Width = 24, Height = 24, Padding = new Thickness(0),
-            Background = Brushes.Transparent, BorderThickness = new Thickness(0), ToolTip = "Copy ping text" };
+            Background = Brushes.Transparent, BorderThickness = new Thickness(0), [ToolTip.TipProperty] = "Copy ping text" };
         copy.Click += (_,_) =>
         {
             try
             {
-                System.Windows.Clipboard.SetText(CopyText(ping.Body));
+                _ = Clipboard?.SetTextAsync(CopyText(ping.Body));
                 ResetCopiedIcon();
                 icon.Text = "\uE8A5";
-                icon.Foreground = (Brush)FindResource("BrushSuccess");
-                copy.ToolTip = "Copied";
+                icon.Foreground = Theme.Get("BrushSuccess", Brushes.Gray);
+                ToolTip.SetTip(copy, "Copied");
                 _copiedIcon = icon;
                 _copyFeedback.Stop();
                 _copyFeedback.Start();
@@ -432,6 +435,7 @@ Loaded += (_,_) => _clock.Start();
         backdrop.Children.Add(content); frame.Child = backdrop;
         return frame;
     }
-    private static TextBlock Line(string text, double size, Brush color) => new()
+    private static TextBlock Line(string text, double size, IBrush color) => new()
     { Text = text, FontSize = size, Foreground = color, TextWrapping = TextWrapping.Wrap };
 }
+

@@ -2,8 +2,184 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="AUTZ.IronWorks.Preview.App"
              RequestedThemeVariant="Dark">
+    <!-- The AUTZ IronWorks website palette: near-black background, charcoal panels, orange accent.
+         Core/Theme.cs reads these by key (with the same values as fallbacks). -->
+    <Application.Resources>
+        <SolidColorBrush x:Key="BrushBg" Color="#0C0C0E"/>
+        <SolidColorBrush x:Key="BrushPanel" Color="#141417"/>
+        <SolidColorBrush x:Key="BrushCard" Color="#17171B"/>
+        <SolidColorBrush x:Key="BrushInput" Color="#101013"/>
+        <SolidColorBrush x:Key="BrushLine" Color="#2A2A30"/>
+        <SolidColorBrush x:Key="BrushHover" Color="#1F1F24"/>
+        <SolidColorBrush x:Key="BrushSelected" Color="#2A1A0E"/>
+        <SolidColorBrush x:Key="BrushText" Color="#E8E8EE"/>
+        <SolidColorBrush x:Key="BrushMuted" Color="#A1A1AA"/>
+        <SolidColorBrush x:Key="BrushDim" Color="#6F6F7D"/>
+        <SolidColorBrush x:Key="BrushAccent" Color="#F97316"/>
+        <SolidColorBrush x:Key="BrushAccentHover" Color="#FB923C"/>
+        <SolidColorBrush x:Key="BrushAccentLine" Color="#9A4512"/>
+        <SolidColorBrush x:Key="BrushSuccess" Color="#4ADE80"/>
+        <SolidColorBrush x:Key="BrushDanger" Color="#F87171"/>
+        <SolidColorBrush x:Key="BrushWarn" Color="#F59E0B"/>
+        <SolidColorBrush x:Key="BrushInfo" Color="#63D3FF"/>
+        <SolidColorBrush x:Key="BrushYellow" Color="#FACC15"/>
+        <FontFamily x:Key="AppFont">fonts:Inter#Inter, Segoe UI</FontFamily>
+    </Application.Resources>
+
     <Application.Styles>
         <FluentTheme />
-        <StyleInclude Source="avares://Avalonia.Fonts.Inter/Inter.axaml" />
+        <StyleInclude Source="avares://Avalonia.Controls.ColorPicker/Themes/Fluent/Fluent.xaml" />
+
+        <!-- every window: the site's colours and font -->
+        <Style Selector="Window">
+            <Setter Property="Background" Value="{StaticResource BrushBg}"/>
+            <Setter Property="Foreground" Value="{StaticResource BrushText}"/>
+            <Setter Property="FontFamily" Value="{StaticResource AppFont}"/>
+            <Setter Property="FontSize" Value="13"/>
+        </Style>
+
+        <!-- ===== text classes (were WPF styles Desc, FieldLabel, SelectableText, AutoHideText) ===== -->
+        <Style Selector="SelectableTextBlock.selectableText, TextBlock.selectableText">
+            <Setter Property="Foreground" Value="{StaticResource BrushText}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style Selector="SelectableTextBlock.desc, TextBlock.desc">
+            <Setter Property="Foreground" Value="{StaticResource BrushMuted}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
+        </Style>
+        <Style Selector="SelectableTextBlock.fieldLabel, TextBlock.fieldLabel">
+            <Setter Property="Foreground" Value="{StaticResource BrushText}"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Margin" Value="0,2,0,5"/>
+        </Style>
+        <Style Selector="SelectableTextBlock.autoHideText, TextBlock.autoHideText">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="FontSize" Value="12"/>
+        </Style>
+        <Style Selector="SelectableTextBlock">
+            <Setter Property="SelectionBrush" Value="{StaticResource BrushAccentLine}"/>
+        </Style>
+
+        <!-- ===== section cards (was the WPF Card style on Expander) ===== -->
+        <Style Selector="Expander.card">
+            <Setter Property="Background" Value="{StaticResource BrushCard}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BrushLine}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="3"/>
+            <Setter Property="Margin" Value="0,0,0,10"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="16,10,16,8"/>
+        </Style>
+        <Style Selector="Expander.card /template/ ToggleButton#ExpanderHeader">
+            <Setter Property="Foreground" Value="{StaticResource BrushAccent}"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Background" Value="{StaticResource BrushCard}"/>
+        </Style>
+        <Style Selector="Expander.card /template/ Border#ExpanderContent">
+            <Setter Property="Background" Value="{StaticResource BrushCard}"/>
+        </Style>
+        <!-- an Expander that is only a container (the About page) -->
+        <Style Selector="Expander.bare">
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"/>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+
+        <!-- ===== buttons: sharp corners, orange outline, brighten on hover ===== -->
+        <Style Selector="Button">
+            <Setter Property="Background" Value="{StaticResource BrushInput}"/>
+            <Setter Property="Foreground" Value="{StaticResource BrushText}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BrushAccentLine}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="2"/>
+            <Setter Property="Padding" Value="12,5"/>
+        </Style>
+        <Style Selector="Button:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource BrushHover}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BrushAccent}"/>
+            <Setter Property="Foreground" Value="White"/>
+        </Style>
+        <Style Selector="Button:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource BrushSelected}"/>
+        </Style>
+        <Style Selector="Button.primary">
+            <Setter Property="Background" Value="{StaticResource BrushAccent}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BrushAccent}"/>
+            <Setter Property="Foreground" Value="#0C0C0E"/>
+            <Setter Property="FontWeight" Value="Bold"/>
+        </Style>
+        <Style Selector="Button.primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource BrushAccentHover}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BrushAccentHover}"/>
+            <Setter Property="Foreground" Value="#0C0C0E"/>
+        </Style>
+        <Style Selector="Button.danger">
+            <Setter Property="Foreground" Value="{StaticResource BrushDanger}"/>
+            <Setter Property="BorderBrush" Value="#7A2A30"/>
+        </Style>
+        <Style Selector="Button.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{StaticResource BrushDanger}"/>
+            <Setter Property="Foreground" Value="{StaticResource BrushDanger}"/>
+        </Style>
+
+        <!-- ===== inputs ===== -->
+        <Style Selector="TextBox">
+            <Setter Property="Background" Value="{StaticResource BrushInput}"/>
+            <Setter Property="Foreground" Value="{StaticResource BrushText}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BrushLine}"/>
+            <Setter Property="CornerRadius" Value="2"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
+            <Setter Property="MinHeight" Value="28"/>
+            <Setter Property="Padding" Value="7,4"/>
+            <Setter Property="SelectionBrush" Value="{StaticResource BrushAccentLine}"/>
+        </Style>
+        <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
+            <Setter Property="BorderBrush" Value="{StaticResource BrushAccent}"/>
+            <Setter Property="Background" Value="{StaticResource BrushInput}"/>
+        </Style>
+        <Style Selector="TextBox:pointerover /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="{StaticResource BrushInput}"/>
+        </Style>
+        <Style Selector="ComboBox">
+            <Setter Property="Background" Value="{StaticResource BrushInput}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BrushLine}"/>
+            <Setter Property="CornerRadius" Value="2"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
+        </Style>
+        <Style Selector="CheckBox, RadioButton">
+            <Setter Property="Margin" Value="0,0,0,6"/>
+            <Setter Property="Foreground" Value="{StaticResource BrushText}"/>
+        </Style>
+        <Style Selector="CheckBox:checked /template/ Border#NormalRectangle">
+            <Setter Property="Background" Value="{StaticResource BrushAccent}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BrushAccent}"/>
+        </Style>
+        <Style Selector="Slider">
+            <Setter Property="Foreground" Value="{StaticResource BrushAccent}"/>
+        </Style>
+
+        <!-- ===== links ===== -->
+        <Style Selector="HyperlinkButton.creditLink">
+            <Setter Property="Foreground" Value="{StaticResource BrushMuted}"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="FontSize" Value="11"/>
+        </Style>
+        <Style Selector="HyperlinkButton.creditLink:pointerover">
+            <Setter Property="Foreground" Value="{StaticResource BrushAccentHover}"/>
+        </Style>
+        <Style Selector="TextBlock.link">
+            <Setter Property="Foreground" Value="DeepSkyBlue"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="TextDecorations" Value="Underline"/>
+        </Style>
     </Application.Styles>
 </Application>

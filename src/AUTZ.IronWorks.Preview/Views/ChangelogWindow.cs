@@ -2,9 +2,13 @@
 // Copyright (C) 2026 Mune-Su
 // SPDX-License-Identifier: GPL-3.0-only
 // This program is free software, licensed under the GNU GPL version 3. It comes with NO WARRANTY. See the LICENSE file.
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Media;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
 using AUTZ.IronWorks.Preview.Core;
 using AUTZ.IronWorks.Preview.Services;
 
@@ -15,13 +19,15 @@ public sealed class ChangelogWindow : Window
 {
     private readonly StackPanel _updatePanel = new();
     private readonly TextBlock _releaseNotes = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
-    private readonly Button _updateButton = new() { Content = "Update Now", MinWidth = 100, Margin = new Thickness(0, 0, 8, 0), Visibility = Visibility.Collapsed };
+    private readonly Button _updateButton = new() { Content = "Update Now", MinWidth = 100, Margin = new Thickness(0, 0, 8, 0), IsVisible = false };
     public void ShowUpdate(string version, string notes)
     {
         _releaseNotes.Text = "Update Available";
-        _updatePanel.Visibility = Visibility.Visible;
-        _updateButton.Visibility = Visibility.Visible;
+        _updatePanel.IsVisible = true;
+        _updateButton.IsVisible = true;
     }
+    private static IBrush Res(string key) => Theme.Get(key, Brushes.Gray);
+
     public ChangelogWindow(string version)
     {
         Title = "What's new - " + AppInfo.Name;
@@ -32,11 +38,10 @@ public sealed class ChangelogWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         ShowInTaskbar = false;
         Topmost = true;
-        Background = (Brush)FindResource("BrushBg");
-        Foreground = (Brush)FindResource("BrushText");
-        FontFamily = new FontFamily("Inter, Segoe UI");
+        Background = Res("BrushBg");
+        Foreground = Res("BrushText");
         FontSize = 13;
-        try { Icon = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/app.ico")); }
+        try { Icon = new WindowIcon(AssetLoader.Open(new Uri("avares://EVE-IW-Preview/Assets/app.ico"))); }
         catch { }
 
         var grid = new Grid();
@@ -47,8 +52,8 @@ public sealed class ChangelogWindow : Window
         // header: logo, name and version
         var header = new Border
         {
-            Background = (Brush)FindResource("BrushPanel"),
-            BorderBrush = (Brush)FindResource("BrushLine"),
+            Background = Res("BrushPanel"),
+            BorderBrush = Res("BrushLine"),
             BorderThickness = new Thickness(0, 0, 0, 1),
             Padding = new Thickness(20, 16, 20, 16)
         };
@@ -57,15 +62,15 @@ public sealed class ChangelogWindow : Window
         {
             head.Children.Add(new Image
             {
-                Source = new System.Windows.Media.Imaging.BitmapImage(new Uri("pack://application:,,,/Assets/logo.png")),
+                Source = new Bitmap(AssetLoader.Open(new Uri("avares://EVE-IW-Preview/Assets/logo.png"))),
                 Width = 44,
                 Height = 44
             });
         }
         catch { }
         var titles = new StackPanel { Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        titles.Children.Add(new TextBlock { Text = AppInfo.Name, FontSize = 18, FontWeight = FontWeights.Bold, Foreground = Brushes.White });
-        titles.Children.Add(new TextBlock { Text = "VERSION " + version, FontSize = 11, Foreground = (Brush)FindResource("BrushAccent"), FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 2, 0, 0) });
+        titles.Children.Add(new TextBlock { Text = AppInfo.Name, FontSize = 18, FontWeight = FontWeight.Bold, Foreground = Brushes.White });
+        titles.Children.Add(new TextBlock { Text = "VERSION " + version, FontSize = 11, Foreground = Res("BrushAccent"), FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 2, 0, 0) });
         head.Children.Add(titles);
         header.Child = head;
         Grid.SetRow(header, 0);
@@ -78,8 +83,8 @@ public sealed class ChangelogWindow : Window
         {
             var card = new Border
             {
-                Background = (Brush)FindResource("BrushCard"),
-                BorderBrush = first ? (Brush)FindResource("BrushAccent") : (Brush)FindResource("BrushLine"),
+                Background = Res("BrushCard"),
+                BorderBrush = first ? Res("BrushAccent") : Res("BrushLine"),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(3),
                 Padding = new Thickness(16, 12, 16, 8),
@@ -90,19 +95,19 @@ public sealed class ChangelogWindow : Window
             title.Children.Add(new TextBlock
             {
                 Text = "v" + entry.Version,
-                FontWeight = FontWeights.Bold,
-                Foreground = (Brush)FindResource("BrushAccent"),
+                FontWeight = FontWeight.Bold,
+                Foreground = Res("BrushAccent"),
                 Margin = new Thickness(0, 0, 10, 0)
             });
-            title.Children.Add(new TextBlock { Text = entry.Title, FontWeight = FontWeights.SemiBold });
+            title.Children.Add(new TextBlock { Text = entry.Title, FontWeight = FontWeight.SemiBold });
             if (first)
             {
                 title.Children.Add(new TextBlock
                 {
                     Text = "  LATEST",
                     FontSize = 10,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = (Brush)FindResource("BrushSuccess"),
+                    FontWeight = FontWeight.Bold,
+                    Foreground = Res("BrushSuccess"),
                     VerticalAlignment = VerticalAlignment.Center
                 });
             }
@@ -113,8 +118,8 @@ public sealed class ChangelogWindow : Window
                 var row = new Grid { Margin = new Thickness(0, 0, 0, 6) };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.Children.Add(new TextBlock { Text = "•", Foreground = (Brush)FindResource("BrushAccent") });
-                var text = new TextBlock { Text = item, TextWrapping = TextWrapping.Wrap, Foreground = first ? (Brush)FindResource("BrushText") : (Brush)FindResource("BrushMuted") };
+                row.Children.Add(new TextBlock { Text = "•", Foreground = Res("BrushAccent") });
+                var text = new TextBlock { Text = item, TextWrapping = TextWrapping.Wrap, Foreground = first ? Res("BrushText") : Res("BrushMuted") };
                 Grid.SetColumn(text, 1);
                 row.Children.Add(text);
                 inner.Children.Add(row);
@@ -130,27 +135,28 @@ public sealed class ChangelogWindow : Window
         // footer
         var footer = new Border
         {
-            Background = (Brush)FindResource("BrushPanel"),
-            BorderBrush = (Brush)FindResource("BrushLine"),
+            Background = Res("BrushPanel"),
+            BorderBrush = Res("BrushLine"),
             BorderThickness = new Thickness(0, 1, 0, 0),
             Padding = new Thickness(20, 12, 20, 12)
         };
-        var close = new Button { Content = "Close", MinWidth = 100, HorizontalAlignment = HorizontalAlignment.Right, IsDefault = true, IsCancel = true, Style = (Style)FindResource("PrimaryButton") };
+        var close = new Button { Content = "Close", MinWidth = 100, HorizontalAlignment = HorizontalAlignment.Right, HorizontalContentAlignment = HorizontalAlignment.Center, IsDefault = true, IsCancel = true };
+        close.Classes.Add("primary");
         close.Click += (_, _) => Close();
-        _updatePanel.Visibility = Visibility.Collapsed;
+        _updatePanel.IsVisible = false;
         _updatePanel.Children.Add(_releaseNotes);
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-        _updateButton.Style = (Style)FindResource("PrimaryButton");
+        _updateButton.Classes.Add("primary");
         _updateButton.Click += async (_, _) =>
         {
             _updateButton.IsEnabled = false;
               try
               {
                   var result = await UpdateService.InstallOnDemandAsync();
-                  if (result.Started) { System.Windows.Application.Current.Shutdown(); return; }
-                  Dialogs.Info(this, result.Message);
+                  if (result.Started) { App.Shutdown(); return; }
+                  await Dialogs.InfoAsync(this, result.Message);
               }
-              catch (Exception ex) { Dialogs.Info(this, "Update failed: " + ex.Message); }
+              catch (Exception ex) { await Dialogs.InfoAsync(this, "Update failed: " + ex.Message); }
               finally { _updateButton.IsEnabled = true; }
         };
         actions.Children.Add(_updateButton);
@@ -166,6 +172,7 @@ public sealed class ChangelogWindow : Window
         AutoHideScrollbars.Attach(this);
     }
 }
+
 
 
 

@@ -1,10 +1,10 @@
 using System;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Documents;
-using System.Windows.Media;
+using Avalonia.Controls;
+using Avalonia.Controls.Documents;
+using Avalonia.Input;
+using Avalonia.Media;
 using AUTZ.IronWorks.Preview.Services;
 
 namespace AUTZ.IronWorks.Preview.Views;
@@ -14,23 +14,34 @@ internal static class LinkUi
 {
     private static readonly Regex Urls = new(@"https?://[^\s<>]+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
-    public static Hyperlink Link(string text, Uri uri)
+    /// <summary>A clickable link (blue, underlined, hand cursor) that opens in the default browser. Add it with Inlines.Add.</summary>
+    public static Control Link(string text, Uri uri)
     {
-        var link = new Hyperlink(new Run(text)) { NavigateUri = uri, Foreground = Brushes.DeepSkyBlue };
-        link.RequestNavigate += (_, e) =>
+        var link = new TextBlock { Text = text, Foreground = Brushes.DeepSkyBlue, Cursor = new Cursor(StandardCursorType.Hand), TextDecorations = TextDecorations.Underline };
+        Avalonia.Controls.ToolTip.SetTip(link, uri.AbsoluteUri);
+        link.PointerPressed += (_, e) =>
         {
-            try
-            {
-                Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
-            }
-            catch (Exception ex)
-            {
-                Services.Log.Debug("LINK", "couldn't open " + e.Uri.AbsoluteUri + ": " + ex.GetType().Name);
-            }
+            if (!e.GetCurrentPoint(link).Properties.IsLeftButtonPressed) return;
+            Open(uri);
             e.Handled = true;
         };
         return link;
     }
+
+    /// <summary>Opens a web address in the default browser.</summary>
+    public static void Open(Uri uri)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            Services.Log.Debug("LINK", "couldn't open " + uri.AbsoluteUri + ": " + ex.GetType().Name);
+        }
+    }
+
+    private static InlineCollection Lines(TextBlock target) => target.Inlines ??= new InlineCollection();
 
     private static bool TryHttp(string value, out Uri uri)
     {
@@ -41,7 +52,7 @@ internal static class LinkUi
                (uri = parsed) is not null;
     }
 
-    public static void AddLinkedText(TextBlock target, string text) => AddLinkedText(target.Inlines, text);
+    public static void AddLinkedText(TextBlock target, string text) => AddLinkedText(Lines(target), text);
 
     /// <summary>Adds text to any inline collection (a TextBlock topic or a chat paragraph), making http(s) links clickable.</summary>
     public static void AddLinkedText(InlineCollection target, string text)
@@ -74,7 +85,7 @@ internal static class LinkUi
         var match = Urls.Match(text);
         if (!match.Success)
         {
-            target.Inlines.Add(new Run(text));
+            Lines(target).Add(new Run(text));
             return;
         }
         string url = match.Value.TrimEnd('.', ',', ')');
@@ -98,12 +109,12 @@ internal static class LinkUi
             string linkText = label[..^5].TrimEnd();
             if (linkText.Length > 0)
             {
-                target.Inlines.Add(Link(linkText, uri));
-                target.Inlines.Add(new Run(label[linkText.Length..]));
+                Lines(target).Add(Link(linkText, uri));
+                Lines(target).Add(new Run(label[linkText.Length..]));
                 return;
             }
         }
-        target.Inlines.Add(Link(label, uri));
+        Lines(target).Add(Link(label, uri));
     }
 
     /// <summary>Renders "Name (fitting ...)" with the mapped doctrine name clickable.</summary>
@@ -115,13 +126,14 @@ internal static class LinkUi
         string tail = open >= 0 ? value[open..] : "";
         if (name.Length == 0)
         {
-            target.Inlines.Add(new Run(value));
+            Lines(target).Add(new Run(value));
             return;
         }
         if (DoctrineLinks.ByName.TryGetValue(name, out string? url) && TryHttp(url, out var uri))
-            target.Inlines.Add(Link(name, uri));
+            Lines(target).Add(Link(name, uri));
         else
             AddLinkedText(target, name); // an unmapped doctrine may still be a bare URL
-        if (tail.Length > 0) target.Inlines.Add(new Run(tail));
+        if (tail.Length > 0) Lines(target).Add(new Run(tail));
     }
 }
+

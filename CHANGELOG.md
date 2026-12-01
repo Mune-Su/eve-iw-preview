@@ -1,5 +1,12 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.19.89 - Full Avalonia interface
+- The whole interface now runs on Avalonia: every window, the tray icon, dialogs, hotkey recording and the thumbnail overlays no longer use WPF or Windows Forms.
+- Dialogs, the profile/group/layout name prompts and the unsaved-changes question on closing Configuration work the same way, but no longer freeze the app while open.
+- Pick… on a colour opens a colour picker under the button instead of the Windows colour dialog. Folder, sound and profile-import pickers use the standard Windows file dialogs.
+- The tray menu is a native Windows menu with the same items; the icon comes back by itself if Windows Explorer restarts.
+- Alert sounds play through Windows' built-in player (.wav and .mp3; .m4a/.aac where Windows has the codec).
+- Jabber chat history shows one selectable line per message with clickable links.
 ## v0.19.88 - Jabber channel removal, links and connection status
 - Right-click a chat in the Jabber channel dropdown to leave a room, remove a contact or drop a saved tab. Leaving a room also tells the server, so it is not joined again on reconnect; removing the open chat falls back to the next tab, room or contact.
 - URLs in chat messages, room topics and doctrine fields are clickable links. Sentence punctuation after a link is kept as text instead of becoming part of the link.
@@ -647,3 +654,4 @@ Every version of EVE-IW-Preview, newest first. The app shows the same list under
 
 - AUTZ IronWorks emblem for the exe, tray and windows.
 - Drag the bottom-right corner to resize, colour pickers, and updates that never touch a running app.
+

@@ -2,10 +2,18 @@
 // Copyright (C) 2026 Mune-Su
 // SPDX-License-Identifier: GPL-3.0-only
 // This program is free software, licensed under the GNU GPL version 3. It comes with NO WARRANTY. See the LICENSE file.
-using System.Windows;
-using System.Windows.Interop;
-using System.Windows.Media;
-using System.Windows.Threading;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Documents;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using AUTZ.IronWorks.Preview.Core;
 using AUTZ.IronWorks.Preview.Models;
 using AUTZ.IronWorks.Preview.Views;
@@ -43,6 +51,7 @@ public sealed class PreviewManager : IDisposable
     private readonly RestoreWatch _restore = new();            // times clients coming back from minimised, and holds the cycle keys until they are back
     private readonly HotkeyService _toggleKeys = new();      // only the pause / resume hotkeys hotkey, so it still works while the others are paused
     private StatusBadgeWindow? _pausedBadge;
+    private MessageWindow? _displayWatch;
     private IReadOnlyList<EveClientWindow> _allClients = Array.Empty<EveClientWindow>();   // every client found, including ones the switcher leaves alone
     private readonly Dictionary<nint, ThumbnailWindow> _windows = new();
     private readonly Dictionary<ThumbnailWindow, Meta> _meta = new();
@@ -248,7 +257,13 @@ public sealed class PreviewManager : IDisposable
 
         _logs.EventRaised += OnLogEvent;
         _logs.SystemChanged += OnSystemChanged;
-        Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        // monitors added, removed or rearranged (Windows broadcasts WM_DISPLAYCHANGE to top-level windows)
+        _displayWatch = new MessageWindow("EVE-IW-Preview display", receivesBroadcasts: true);
+        _displayWatch.AddHook((nint h, int msg, nint w, nint l, ref bool handled) =>
+        {
+            if (msg == 0x007E) OnDisplaySettingsChanged(null, EventArgs.Empty);      // WM_DISPLAYCHANGE
+            return 0;
+        });
 
         StartupService.Refresh(_state.RunOnStartup);
         ApplySettings();
@@ -675,10 +690,37 @@ public sealed class PreviewManager : IDisposable
     }
 
     private static bool IsOnScreen(double left, double top) =>
-        left >= SystemParameters.VirtualScreenLeft - 50 &&
-        left <= SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth - 50 &&
-        top >= SystemParameters.VirtualScreenTop - 10 &&
-        top <= SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight - 50;
+        VirtualDip.Left - 50 <= left &&
+        left <= VirtualDip.Left + VirtualDip.Width - 50 &&
+        top >= VirtualDip.Top - 10 &&
+        top <= VirtualDip.Top + VirtualDip.Height - 50;
+
+    /// <summary>The whole desktop in DIPs of the main monitor (saved positions are DIPs, as in earlier versions).</summary>
+    private static (double Left, double Top, double Width, double Height) VirtualDip
+    {
+        get
+        {
+            var v = Win32Host.VirtualScreen();
+            double scale = PrimaryScale;
+            return (v.X / scale, v.Y / scale, v.Width / scale, v.Height / scale);
+        }
+    }
+
+    private static double PrimaryScale
+    {
+        get
+        {
+            try
+            {
+                var lifetime = Avalonia.Application.Current?.ApplicationLifetime as Avalonia.Controls.ApplicationLifetimes.IClassicDesktopStyleApplicationLifetime;
+                var any = lifetime?.Windows.FirstOrDefault();
+                double s = any?.Screens.Primary?.Scaling ?? 0;
+                if (s > 0) return s;
+            }
+            catch { }
+            return 1;
+        }
+    }
 
     private void ApplyStyle(ThumbnailWindow window)
     {
@@ -695,8 +737,8 @@ public sealed class PreviewManager : IDisposable
         string colourHex = !string.IsNullOrWhiteSpace(c?.LabelColourHex) && Ui.TryColour(c!.LabelColourHex, out _) ? c.LabelColourHex : _settings.DefaultLabelColourHex;
         int textOpacity = c is not null && c.LabelOpacityPercent > 0 ? c.LabelOpacityPercent : _settings.LabelOpacityPercent;
         int textSize = c is not null && c.LabelSize > 0 ? c.LabelSize : _settings.LabelFontSize;
-        Brush foreground = Ui.BrushWithOpacity(colourHex, Math.Clamp(textOpacity, 10, 100), Brushes.White);
-        Brush background = Ui.BrushWithOpacity(_settings.LabelBackgroundHex, _settings.LabelBackgroundOpacityPercent, Brushes.Transparent);
+        IBrush foreground = Ui.BrushWithOpacity(colourHex, Math.Clamp(textOpacity, 10, 100), Brushes.White);
+        IBrush background = Ui.BrushWithOpacity(_settings.LabelBackgroundHex, _settings.LabelBackgroundOpacityPercent, Brushes.Transparent);
 
         window.SetLabel(new LabelSpec(
             text, foreground, _settings.ShowLabels,
@@ -822,12 +864,12 @@ public sealed class PreviewManager : IDisposable
     /// <summary>Moves every thumbnail that isn't visibly on a monitor back onto the main one. Returns how many were moved.</summary>
     public int RecoverOffscreen(bool announce = true)
     {
-        var areas = System.Windows.Forms.Screen.AllScreens.Select(s => s.WorkingArea).ToList();
+        var areas = Win32Host.Monitors().Select(m => m.WorkArea).ToList();
         if (areas.Count == 0) return 0;
-        var primary = System.Windows.Forms.Screen.PrimaryScreen?.WorkingArea ?? areas[0];
+        var primary = Win32Host.PrimaryMonitor().WorkArea;
 
         int moved = 0;
-        int y = primary.Top + 24;
+        int y = primary.Y + 24;
         foreach (var client in _clients)
         {
             if (!_windows.TryGetValue(client.Handle, out var window)) continue;
@@ -836,13 +878,11 @@ public sealed class PreviewManager : IDisposable
             int width = b.Right - b.Left;
             int height = b.Bottom - b.Top;
             bool visible = areas.Any(a =>
-                Math.Min(b.Right, a.Right) - Math.Max(b.Left, a.Left) >= Math.Min(60, width) &&
-                Math.Min(b.Bottom, a.Bottom) - Math.Max(b.Top, a.Top) >= Math.Min(40, height));
+                Math.Min(b.Right, a.Right) - Math.Max(b.Left, a.X) >= Math.Min(60, width) &&
+                Math.Min(b.Bottom, a.Bottom) - Math.Max(b.Top, a.Y) >= Math.Min(40, height));
             if (visible) continue;
 
-            nint hwnd = new WindowInteropHelper(window).Handle;
-            NativeMethods.SetWindowPos(hwnd, 0, primary.Left + 24, y, 0, 0,
-                NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOZORDER | NativeMethods.SWP_NOACTIVATE);
+            window.Position = new PixelPoint(primary.X + 24, y);
             y += height + 8;
             OnMoved(window);
             moved++;
@@ -856,7 +896,7 @@ public sealed class PreviewManager : IDisposable
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
     {
         // raised on another thread: hop to the UI thread and wait a moment for Windows to settle
-        Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+        Dispatcher.UIThread.Post(new Action(() =>
         {
             _displayTimer.Stop();
             _displayTimer.Start();
@@ -1354,7 +1394,7 @@ public sealed class PreviewManager : IDisposable
                     if (string.IsNullOrEmpty(exe)) return;
                     if (AdminTaskService.Create(exe, out string error)) return;
                     Log.Write("Always start as administrator: couldn't set up the scheduled task (" + error + ").");
-                    Application.Current?.Dispatcher.BeginInvoke(new Action(() =>
+                    Dispatcher.UIThread.Post(new Action(() =>
                     {
                         _state.AlwaysAdmin = false;
                         ProfileStore.SaveState(_state);
@@ -2502,7 +2542,8 @@ public sealed class PreviewManager : IDisposable
         if (_perf.RestoreAll(_state.Performance)) ProfileStore.SaveState(_state);
         _pausedBadge?.Close();
         _toggleKeys.Dispose();
-        Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        _displayWatch?.Dispose();
+        _displayWatch = null;
         _scanTimer.Stop();
         _hideTimer.Stop();
         _minimiseTimer.Stop();
@@ -2521,3 +2562,4 @@ public sealed class PreviewManager : IDisposable
         _meta.Clear();
     }
 }
+

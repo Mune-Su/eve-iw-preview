@@ -8,10 +8,19 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Text.Json;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Media;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Documents;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using AUTZ.IronWorks.Preview.Core;
 using AUTZ.IronWorks.Preview.Models;
 using AUTZ.IronWorks.Preview.Services;
@@ -100,8 +109,8 @@ public partial class SettingsWindow : Window
     private readonly List<(ComboBox OnEnter, ComboBox OnLeave)> _slotSwitchFields = new();
     private HashSet<string> _running;
     private bool _fontsLoaded;
-    private readonly System.Windows.Threading.DispatcherTimer _memTimer = new() { Interval = TimeSpan.FromSeconds(2) };   // runs only while the Performance page is showing
-    private readonly System.Windows.Threading.DispatcherTimer _progTimer = new() { Interval = TimeSpan.FromSeconds(10) };  // Top Programs: only while the Performance page is showing and the window isn't minimised
+    private readonly DispatcherTimer _memTimer = new() { Interval = TimeSpan.FromSeconds(2) };   // runs only while the Performance page is showing
+    private readonly DispatcherTimer _progTimer = new() { Interval = TimeSpan.FromSeconds(10) };  // Top Programs: only while the Performance page is showing and the window isn't minimised
     private bool _progBusy;
     private TrimEstimate? _trimEstimate;
     private ClipboardInfo? _clipInfo;
@@ -139,8 +148,8 @@ public partial class SettingsWindow : Window
 
         // drop-down contents
         // the list of every installed font is only built when the font box is first used (it takes time and memory)
-        FontBox.PreviewMouseDown += (_, _) => EnsureFonts();
-        FontBox.GotKeyboardFocus += (_, _) => EnsureFonts();
+        FontBox.AddHandler(PointerPressedEvent, (_, _) => EnsureFonts(), RoutingStrategies.Tunnel);
+        FontBox.GotFocus += (_, _) => EnsureFonts();
         LabelPositionBox.ItemsSource = Positions;
         ActiveStyleBox.ItemsSource = BorderStyles;
         InactiveStyleBox.ItemsSource = BorderStyles;
@@ -160,12 +169,11 @@ public partial class SettingsWindow : Window
         CharColourBox.HexChanged += UpdatePreview;
         FontSizeBox.TextChanged += (_, _) => UpdatePreview();
 
-        PreviewMouseWheel += OnPreviewMouseWheel;
 
         _memTimer.Tick += (_, _) => RefreshMemory();
         _progTimer.Tick += (_, _) => RefreshPrograms();
         HotkeyField.RecordingChanged += OnHotkeyRecording;
-        StateChanged += (_, _) => UpdateMemoryTimers();
+        PropertyChanged += (_, e) => { if (e.Property == WindowStateProperty) UpdateMemoryTimers(); };
         MemExcludeBox.LostFocus += (_, _) => BuildProgramRows();
         MemTrack.SizeChanged += (_, _) => UpdateMemoryBar();
         LoadMemoryControls();
@@ -237,13 +245,13 @@ public partial class SettingsWindow : Window
 
     // Resolve newly introduced XAML controls by name, avoiding stale generated field references.
     private ScrollViewer NewPage(string name) =>
-        FindName(name) as ScrollViewer ?? throw new InvalidOperationException("Missing settings page: " + name);
+        this.FindControl<ScrollViewer>(name) ?? throw new InvalidOperationException("Missing settings page: " + name);
 
     private Control NewControl(string name) =>
-        FindName(name) as Control ?? throw new InvalidOperationException("Missing settings card: " + name);
+        this.FindControl<Control>(name) ?? throw new InvalidOperationException("Missing settings card: " + name);
 
     private CheckBox JabberCheck(string name) =>
-        FindName(name) as CheckBox ?? throw new InvalidOperationException("Missing Jabber checkbox: " + name);
+        this.FindControl<CheckBox>(name) ?? throw new InvalidOperationException("Missing Jabber checkbox: " + name);
 
     private void BuildNav()
     {
@@ -272,20 +280,20 @@ public partial class SettingsWindow : Window
     private void AddNavGroup(string title, int first, int last)
     {
         var holder = new StackPanel();
-        var head = new Grid { Cursor = Cursors.Hand, Margin = new Thickness(0, 2, 0, 4), Background = Brushes.Transparent };
+        var head = new Grid { Cursor = new Cursor(StandardCursorType.Hand), Margin = new Thickness(0, 2, 0, 4), Background = Brushes.Transparent };
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var label = new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeights.Bold,
+        var label = new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeight.Bold,
             Foreground = Theme.Text, Margin = new Thickness(12, 9, 0, 9) };
         var arrow = new TextBlock { Text = "▸", Foreground = Theme.Accent, Margin = new Thickness(0, 9, 10, 9) };
         Grid.SetColumn(arrow, 1);
         head.Children.Add(label);
         head.Children.Add(arrow);
-        var children = new StackPanel { Visibility = Visibility.Collapsed };
-        head.MouseLeftButtonUp += (_, _) =>
+        var children = new StackPanel { IsVisible = false };
+        head.PointerReleased += (_, _) =>
         {
-            bool open = children.Visibility != Visibility.Visible;
-            children.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            bool open = !children.IsVisible;
+            children.IsVisible = open;
             arrow.Text = open ? "▾" : "▸";
         };
         holder.Children.Add(head);
@@ -300,7 +308,7 @@ public partial class SettingsWindow : Window
     {
         var bar = new Border { Width = 3, CornerRadius = new CornerRadius(2, 0, 0, 2), Background = Brushes.Transparent };
         var text = new TextBlock { Text = _pages[index].Title, FontSize = 13.5,
-            FontWeight = FontWeights.Bold, Margin = new Thickness(nested ? 23 : 11, 9, 10, 9),
+            FontWeight = FontWeight.Bold, Margin = new Thickness(nested ? 23 : 11, 9, 10, 9),
             VerticalAlignment = VerticalAlignment.Center };
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -310,10 +318,10 @@ public partial class SettingsWindow : Window
         grid.Children.Add(text);
         var item = new Border { Child = grid, Background = Brushes.Transparent, BorderBrush = Brushes.Transparent,
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3),
-            Margin = new Thickness(0, 0, 0, 3), Cursor = Cursors.Hand };
-        item.MouseLeftButtonUp += (_, _) => SelectPage(index);
-        item.MouseEnter += (_, _) => { if (index != _pageIndex) { item.Background = Theme.Card; text.Foreground = Theme.Text; } };
-        item.MouseLeave += (_, _) => { if (index != _pageIndex) { item.Background = Brushes.Transparent; text.Foreground = Theme.Muted; } };
+            Margin = new Thickness(0, 0, 0, 3), Cursor = new Cursor(StandardCursorType.Hand) };
+        item.PointerReleased += (_, _) => SelectPage(index);
+        item.PointerEntered += (_, _) => { if (index != _pageIndex) { item.Background = Theme.Card; text.Foreground = Theme.Text; } };
+        item.PointerExited += (_, _) => { if (index != _pageIndex) { item.Background = Brushes.Transparent; text.Foreground = Theme.Muted; } };
         parent.Children.Add(item);
         _navItems.Add(item);
         _navBars.Add(bar);
@@ -323,7 +331,7 @@ public partial class SettingsWindow : Window
     private void AddNavAction(Panel parent, string title, Action action)
     {
         var bar = new Border { Width = 3, CornerRadius = new CornerRadius(2, 0, 0, 2), Background = Brushes.Transparent };
-        var text = new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeights.Bold,
+        var text = new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeight.Bold,
             Margin = new Thickness(23, 9, 10, 9), VerticalAlignment = VerticalAlignment.Center,
             Foreground = Theme.Muted };
         var grid = new Grid();
@@ -334,10 +342,10 @@ public partial class SettingsWindow : Window
         grid.Children.Add(text);
         var item = new Border { Child = grid, Background = Brushes.Transparent, BorderBrush = Brushes.Transparent,
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3),
-            Margin = new Thickness(0, 0, 0, 3), Cursor = Cursors.Hand };
-        item.MouseLeftButtonUp += (_, _) => action();
-        item.MouseEnter += (_, _) => { item.Background = Theme.Card; text.Foreground = Theme.Text; };
-        item.MouseLeave += (_, _) => { item.Background = Brushes.Transparent; text.Foreground = Theme.Muted; };
+            Margin = new Thickness(0, 0, 0, 3), Cursor = new Cursor(StandardCursorType.Hand) };
+        item.PointerReleased += (_, _) => action();
+        item.PointerEntered += (_, _) => { item.Background = Theme.Card; text.Foreground = Theme.Text; };
+        item.PointerExited += (_, _) => { item.Background = Brushes.Transparent; text.Foreground = Theme.Muted; };
         parent.Children.Add(item);
     }
     private void SelectPage(int index)
@@ -348,21 +356,21 @@ public partial class SettingsWindow : Window
         string? group = index >= 1 && index <= 5 ? "Switcher" : index == 6 ? "Intel" : null;
         if (group is not null && _navGroups.TryGetValue(group, out var children))
         {
-            children.Visibility = Visibility.Visible;
+            children.IsVisible = true;
             _navGroupArrows[group].Text = "▾";
         }
 
         for (int i = 0; i < _pages.Count; i++)
         {
             bool on = i == index;
-            _pages[i].Page.Visibility = on ? Visibility.Visible : Visibility.Collapsed;
+            _pages[i].Page.IsVisible = on;
             _navItems[i].Background = on ? Theme.Selected : Brushes.Transparent;       // accent-lo
             _navItems[i].BorderBrush = on ? Theme.AccentLine : Brushes.Transparent;    // accent-line
             _navBars[i].Background = on ? Theme.Accent : Brushes.Transparent;          // the orange left bar
             _navTexts[i].Foreground = on ? Brushes.White : Theme.Muted;
         }
         PageTitleText.Text = _pages[index].Title;
-        _pages[index].Page.ScrollToVerticalOffset(0);
+        _pages[index].Page.Offset = new Vector(0, 0);
         if (leavingThumbs) RefreshAfterThumbEdit();
 
         // the memory and program readings are only taken while the Performance page is showing
@@ -401,14 +409,15 @@ public partial class SettingsWindow : Window
         foreach (var card in _pages[page].Cards) ExpandCard(card);
     }
 
-    private static void ScrollToCard(ScrollViewer page, FrameworkElement card)
+    private static void ScrollToCard(ScrollViewer page, Control card)
     {
         try
         {
             page.UpdateLayout();
-            if (page.Content is not FrameworkElement content) return;
-            double y = card.TransformToAncestor(content).Transform(new Point(0, 0)).Y;
-            page.ScrollToVerticalOffset(Math.Max(0, y - 6));
+            if (page.Content is not Visual content) return;
+            var at = card.TranslatePoint(new Point(0, 0), content);
+            if (at is null) return;
+            page.Offset = new Vector(page.Offset.X, Math.Max(0, at.Value.Y - 6));
         }
         catch { }
     }
@@ -562,7 +571,7 @@ public partial class SettingsWindow : Window
         if (_fontsLoaded) return;
         _fontsLoaded = true;
         string? current = FontBox.SelectedItem as string;
-        var fonts = Fonts.SystemFontFamilies.Select(f => f.Source).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
+        var fonts = FontManager.Current.SystemFonts.Select(f => f.Name).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToList();
         FontBox.ItemsSource = fonts;
         FontBox.SelectedItem =
             fonts.FirstOrDefault(f => f.Equals(current, StringComparison.OrdinalIgnoreCase)) ??
@@ -578,20 +587,20 @@ public partial class SettingsWindow : Window
         BgOpacityLabel.Text = "Background Opacity: " + (int)Math.Round(LabelBgOpacitySlider.Value) + "%";
     }
 
-    private void OpacitySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateSliderLabels();
-    private void LabelOpacitySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void OpacitySlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e) => UpdateSliderLabels();
+    private void LabelOpacitySlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e)
     {
         UpdateSliderLabels();
         UpdatePreview();
     }
     private void CharLabelStyle_TextChanged(object sender, TextChangedEventArgs e) => UpdatePreview();
-    private void BgOpacitySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateSliderLabels();
+    private void BgOpacitySlider_ValueChanged(object sender, RangeBaseValueChangedEventArgs e) => UpdateSliderLabels();
 
     // ---------- client hotkey groups ----------
 
-    private string? AskGroupName(string title, string initial, IEnumerable<string> existing, string current = "")
+    private async Task<string?> AskGroupName(string title, string initial, IEnumerable<string> existing, string current = "")
     {
-        string? raw = PromptWindow.Ask(this, title, "Group name:", initial);
+        string? raw = await PromptWindow.AskAsync(this, title, "Group name:", initial);
         if (raw is null) return null;
         string name = raw.Trim();
         if (name.Length == 0)
@@ -659,7 +668,7 @@ public partial class SettingsWindow : Window
             row.Children.Add(new TextBlock
             {
                 Text = "Client " + slot,
-                FontWeight = FontWeights.SemiBold,
+                FontWeight = FontWeight.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 14, 8, 0)
             });
@@ -684,8 +693,8 @@ public partial class SettingsWindow : Window
             void AddSlotField(string title, Control control, int column)
             {
                 var stack = new StackPanel { Margin = new Thickness(0, 0, column < 3 ? 8 : 0, 0) };
-                var label = new TextBox { Style = (Style)FindResource("FieldLabel"), Text = title };
-                System.Windows.Automation.AutomationProperties.SetName(control, $"Client {slot}: {title}");
+                var label = new SelectableTextBlock { Classes = { "fieldLabel" }, Text = title };
+                Avalonia.Automation.AutomationProperties.SetName(control, $"Client {slot}: {title}");
                 stack.Children.Add(label);
                 stack.Children.Add(control);
                 Grid.SetColumn(stack, column);
@@ -753,9 +762,9 @@ public partial class SettingsWindow : Window
         BuildSlotRows();
     }
 
-    private void NewSlotGroup_Click(object sender, RoutedEventArgs e)
+    private async void NewSlotGroup_Click(object sender, RoutedEventArgs e)
     {
-        string? name = AskGroupName("New client hotkey group", "", _work.ClientHotkeyGroups.Select(g => g.Name));
+        string? name = await AskGroupName("New client hotkey group", "", _work.ClientHotkeyGroups.Select(g => g.Name));
         if (name is null) return;
         CommitSlotGroup();
         _work.ClientHotkeyGroups.Add(new SlotHotkeyGroup { Name = name });
@@ -764,11 +773,11 @@ public partial class SettingsWindow : Window
         SetStatus($"Group “{name}” created and in use. Press Apply or Save to use it.", false);
     }
 
-    private void RenameSlotGroup_Click(object sender, RoutedEventArgs e)
+    private async void RenameSlotGroup_Click(object sender, RoutedEventArgs e)
     {
         var group = _shownSlotGroup;
         if (group is null) return;
-        string? name = AskGroupName("Rename client hotkey group", group.Name, _work.ClientHotkeyGroups.Select(g => g.Name), group.Name);
+        string? name = await AskGroupName("Rename client hotkey group", group.Name, _work.ClientHotkeyGroups.Select(g => g.Name), group.Name);
         if (name is null) return;
         CommitSlotGroup();
         group.Name = name;
@@ -776,7 +785,7 @@ public partial class SettingsWindow : Window
         LoadSlotGroups();
     }
 
-    private void DeleteSlotGroup_Click(object sender, RoutedEventArgs e)
+    private async void DeleteSlotGroup_Click(object sender, RoutedEventArgs e)
     {
         var group = _shownSlotGroup;
         if (group is null) return;
@@ -785,7 +794,7 @@ public partial class SettingsWindow : Window
             Warn("There has to be at least one group.");
             return;
         }
-        if (Dialogs.Ask(this, "Delete group", "Delete the client hotkey group \"" + group.Name + "\" and its hotkeys?", "Delete", "Cancel") != 0) return;
+        if (await Dialogs.AskAsync(this, "Delete group", "Delete the client hotkey group \"" + group.Name + "\" and its hotkeys?", "Delete", "Cancel") != 0) return;
         CommitSlotGroup();
         _work.ClientHotkeyGroups.Remove(group);
         _work.ActiveClientHotkeyGroup = _work.ClientHotkeyGroups[0].Name;
@@ -813,10 +822,10 @@ public partial class SettingsWindow : Window
         BuildTickList(MinChecks, c => c.NeverMinimise, (c, v) => c.NeverMinimise = v);
 
         bool any = _characters.Count > 0;
-        NoSkipText.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
-        NoMinText.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
-        NoCharText.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
-        NoCharText2.Visibility = any ? Visibility.Collapsed : Visibility.Visible;
+        NoSkipText.IsVisible = !(any);
+        NoMinText.IsVisible = !(any);
+        NoCharText.IsVisible = !(any);
+        NoCharText2.IsVisible = !(any);
 
         _loading = true;
         _currentCharacter = null;
@@ -869,8 +878,7 @@ public partial class SettingsWindow : Window
     private void UpdateOrderNote()
     {
         if (OrderPositionNote is null || ModeClientRadio is null || OrderAutoRadio is null) return;
-        OrderPositionNote.Visibility = ModeClientRadio.IsChecked == true && OrderAutoRadio.IsChecked == true
-            ? Visibility.Visible : Visibility.Collapsed;
+        OrderPositionNote.IsVisible = ModeClientRadio.IsChecked == true && OrderAutoRadio.IsChecked == true;
     }
 
     /// <summary>Known characters that aren't in the order yet: the logged-in ones first (in client order), then the rest A-Z.</summary>
@@ -894,8 +902,8 @@ public partial class SettingsWindow : Window
     {
         if (OrderChecks is null || _work is null) return;
         OrderChecks.Children.Clear();
-        OrderListPanel.Visibility = _work.ClientOrderMode == AppSettings.OrderManual ? Visibility.Visible : Visibility.Collapsed;
-        OrderSavedPanel.Visibility = _work.ClientOrderMode == AppSettings.OrderSaved ? Visibility.Visible : Visibility.Collapsed;
+        OrderListPanel.IsVisible = _work.ClientOrderMode == AppSettings.OrderManual;
+        OrderSavedPanel.IsVisible = _work.ClientOrderMode == AppSettings.OrderSaved;
         UpdateCapturePanel();
         if (_work.ClientOrderMode == AppSettings.OrderSaved) UpdateSavedOrderPanel();
         if (_work.ClientOrderMode != AppSettings.OrderManual) return;
@@ -916,7 +924,7 @@ public partial class SettingsWindow : Window
                 IsChecked = true,
                 Margin = new Thickness(0),
                 VerticalAlignment = VerticalAlignment.Center,
-                ToolTip = "Untick to take this character out of the order"
+                [ToolTip.TipProperty] = "Untick to take this character out of the order"
             };
             box.Click += (_, _) =>
             {
@@ -924,9 +932,9 @@ public partial class SettingsWindow : Window
                 RebuildOrderList();
             };
 
-            var up = new Button { Content = "▲", FontSize = 11, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(8, 0, 0, 0), IsEnabled = index > 0, ToolTip = "Move up" };
+            var up = new Button { Content = "▲", FontSize = 11, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(8, 0, 0, 0), IsEnabled = index > 0, [ToolTip.TipProperty] = "Move up" };
             up.Click += (_, _) => MoveInOrder(index, -1);
-            var down = new Button { Content = "▼", FontSize = 11, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(4, 0, 0, 0), IsEnabled = index < order.Count - 1, ToolTip = "Move down" };
+            var down = new Button { Content = "▼", FontSize = 11, Padding = new Thickness(10, 3, 10, 3), Margin = new Thickness(4, 0, 0, 0), IsEnabled = index < order.Count - 1, [ToolTip.TipProperty] = "Move down" };
             down.Click += (_, _) => MoveInOrder(index, 1);
 
             Grid.SetColumn(up, 1);
@@ -946,7 +954,7 @@ public partial class SettingsWindow : Window
                 Content = Ui.SelectableLabel(name + (_running.Contains(name) ? "   (logged in)" : "") + "   (not in the order)"),
                 IsChecked = false,
                 Margin = new Thickness(0, 0, 0, 6),
-                ToolTip = "Tick to add this character to the end of the order"
+                [ToolTip.TipProperty] = "Tick to add this character to the end of the order"
             };
             box.Click += (_, _) =>
             {
@@ -956,7 +964,7 @@ public partial class SettingsWindow : Window
             OrderChecks.Children.Add(box);
         }
 
-        NoOrderText.Visibility = OrderChecks.Children.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        NoOrderText.IsVisible = OrderChecks.Children.Count == 0;
     }
 
     /// <summary>The "Saved" order as it is right now (it builds itself while the window is open), and the state of "Reset order".</summary>
@@ -969,7 +977,7 @@ public partial class SettingsWindow : Window
             : string.Join("\n", order.Select((n, i) => $"{i + 1}.  {n}" + (_running.Contains(n) ? "   (logged in)" : "")));
 
         ResetOrderBtn.IsEnabled = isActive;
-        OrderResetNote.Visibility = isActive ? Visibility.Collapsed : Visibility.Visible;
+        OrderResetNote.IsVisible = !(isActive);
         OrderResetNote.Text = "Switch to this profile first: Reset order works on the profile that is running.";
     }
 
@@ -994,7 +1002,7 @@ public partial class SettingsWindow : Window
     private void UpdateCapturePanel()
     {
         if (OrderCapturePanel is null || _work is null) return;
-        OrderCapturePanel.Visibility = _work.ClientOrderMode == AppSettings.OrderManual ? Visibility.Collapsed : Visibility.Visible;
+        OrderCapturePanel.IsVisible = !(_work.ClientOrderMode == AppSettings.OrderManual);
         bool isActive = _shownProfile.Equals(_activeProfile, StringComparison.OrdinalIgnoreCase);
         var stored = isActive ? _manager.Settings.ClientOrder : _work.ClientOrder;
         SaveOrderBtn.IsEnabled = isActive;
@@ -1020,9 +1028,9 @@ public partial class SettingsWindow : Window
             : $"Saved the order of {saved.Count} client(s). Choose Saved above and press Apply or Save to use it.", true);
     }
 
-    private void ResetOrder_Click(object sender, RoutedEventArgs e)
+    private async void ResetOrder_Click(object sender, RoutedEventArgs e)
     {
-        if (Dialogs.Ask(this, "Reset client order",
+        if (await Dialogs.AskAsync(this, "Reset client order",
                 "Clear the saved client order now?\n\nThe clients that are open right now are put back in the order they were opened. Any character that isn't open is forgotten.",
                 "Reset", "Cancel") != 0) return;
         int cleared = _manager.ClearClientOrder();
@@ -1140,9 +1148,9 @@ public partial class SettingsWindow : Window
             IsChecked = !(existing?.Hidden ?? false),
             Margin = new Thickness(0, 0, 10, 0),
             VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = "Show this character's thumbnail"
+            [ToolTip.TipProperty] = "Show this character's thumbnail"
         };
-        var box = new TextBox { Text = name, Margin = new Thickness(0), ToolTip = "Character name" };
+        var box = new TextBox { Text = name, Margin = new Thickness(0), [ToolTip.TipProperty] = "Character name" };
         var tag = new TextBlock
         {
             Text = name.Length > 0 && _running.Contains(name) ? "logged in" : "",
@@ -1156,7 +1164,7 @@ public partial class SettingsWindow : Window
             Content = "✕",
             Padding = new Thickness(10, 3, 10, 3),
             Margin = new Thickness(8, 0, 0, 0),
-            ToolTip = "Take this character out of the group"
+            [ToolTip.TipProperty] = "Take this character out of the group"
         };
 
         var row = new ThumbRow { Panel = panel, Show = show, Name = box };
@@ -1183,7 +1191,7 @@ public partial class SettingsWindow : Window
         var names = new List<string>();
         foreach (var row in _thumbRows)
         {
-            string name = row.Name.Text.Trim();
+            string name = (row.Name.Text ?? "").Trim();
             if (name.Length == 0) continue;
             if (name.Length > 60 || name.StartsWith('['))
             {
@@ -1246,9 +1254,9 @@ public partial class SettingsWindow : Window
         SetStatus($"Thumbnail group “{group.Name}” is in use. Press Apply or Save to use it.", false);
     }
 
-    private void NewThumbGroup_Click(object sender, RoutedEventArgs e)
+    private async void NewThumbGroup_Click(object sender, RoutedEventArgs e)
     {
-        string? name = AskGroupName("New thumbnail group", "", _work.ThumbnailGroups.Select(g => g.Name));
+        string? name = await AskGroupName("New thumbnail group", "", _work.ThumbnailGroups.Select(g => g.Name));
         if (name is null) return;
         CommitThumbRows(false);
         _work.ThumbnailGroups.Add(new ThumbnailGroup { Name = name });
@@ -1259,11 +1267,11 @@ public partial class SettingsWindow : Window
         SetStatus($"Group “{name}” created and in use. Add its characters, then press Apply or Save.", false);
     }
 
-    private void RenameThumbGroup_Click(object sender, RoutedEventArgs e)
+    private async void RenameThumbGroup_Click(object sender, RoutedEventArgs e)
     {
         var group = _shownThumbGroup;
         if (group is null) return;
-        string? name = AskGroupName("Rename thumbnail group", group.Name, _work.ThumbnailGroups.Select(g => g.Name), group.Name);
+        string? name = await AskGroupName("Rename thumbnail group", group.Name, _work.ThumbnailGroups.Select(g => g.Name), group.Name);
         if (name is null) return;
         CommitThumbRows(false);
         group.Name = name;
@@ -1273,7 +1281,7 @@ public partial class SettingsWindow : Window
         RebuildCharacterLists();
     }
 
-    private void DeleteThumbGroup_Click(object sender, RoutedEventArgs e)
+    private async void DeleteThumbGroup_Click(object sender, RoutedEventArgs e)
     {
         var group = _shownThumbGroup;
         if (group is null) return;
@@ -1282,7 +1290,7 @@ public partial class SettingsWindow : Window
             Warn("There has to be at least one group.");
             return;
         }
-        if (Dialogs.Ask(this, "Delete group", "Delete the thumbnail group \"" + group.Name + "\"? The characters' own settings are kept.", "Delete", "Cancel") != 0) return;
+        if (await Dialogs.AskAsync(this, "Delete group", "Delete the thumbnail group \"" + group.Name + "\"? The characters' own settings are kept.", "Delete", "Cancel") != 0) return;
         _work.ThumbnailGroups.Remove(group);
         _work.ActiveThumbnailGroup = _work.ThumbnailGroups[0].Name;
         LoadThumbGroups();
@@ -1382,15 +1390,15 @@ public partial class SettingsWindow : Window
     private void UpdatePreview()
     {
         if (LabelPreview is null || LabelBox is null || CharColourBox is null || LabelColourBox is null || CharLabelSizeBox is null || CharLabelOpacityBox is null || LabelOpacitySlider is null || FontSizeBox is null) return;
-        string text = LabelBox.Text.Trim();
+        string text = (LabelBox.Text ?? "").Trim();
         if (text.Length == 0) text = _currentCharacter ?? "Character name";
         LabelPreview.Text = text;
         string hex = CharColourBox.Hex.Length > 0 ? CharColourBox.Hex : LabelColourBox.Hex;
         // the size and opacity this character will really get: its own value if it has one, otherwise the default
-        int ownOpacity = int.TryParse(CharLabelOpacityBox.Text.Trim(), out int o) && o >= 10 && o <= 100 ? o : 0;
+        int ownOpacity = int.TryParse((CharLabelOpacityBox.Text ?? "").Trim(), out int o) && o >= 10 && o <= 100 ? o : 0;
         int opacity = ownOpacity > 0 ? ownOpacity : (int)Math.Round(LabelOpacitySlider.Value);
-        int ownSize = int.TryParse(CharLabelSizeBox.Text.Trim(), out int z) && z >= 6 && z <= 72 ? z : 0;
-        int size = ownSize > 0 ? ownSize : (int.TryParse(FontSizeBox.Text.Trim(), out int d) && d >= 6 && d <= 72 ? d : 13);
+        int ownSize = int.TryParse((CharLabelSizeBox.Text ?? "").Trim(), out int z) && z >= 6 && z <= 72 ? z : 0;
+        int size = ownSize > 0 ? ownSize : (int.TryParse((FontSizeBox.Text ?? "").Trim(), out int d) && d >= 6 && d <= 72 ? d : 13);
         LabelPreview.FontSize = Math.Min(size, 40);                // the preview box stays a sensible size for very large text
         LabelPreview.Foreground = ColourField.TryParse(hex, out var colour)
             ? Ui.BrushWithOpacity(hex, opacity, Brushes.White)
@@ -1443,25 +1451,25 @@ public partial class SettingsWindow : Window
         string who = _currentCharacter + ": ";
         _charFailPage = PageThumbs_;
 
-        if (!int.TryParse(string.IsNullOrWhiteSpace(CharWidthBox.Text) ? "0" : CharWidthBox.Text.Trim(), out int width) ||
+        if (!int.TryParse(string.IsNullOrWhiteSpace(CharWidthBox.Text) ? "0" : (CharWidthBox.Text ?? "").Trim(), out int width) ||
             (width != 0 && (width < 80 || width > 1600)))
         {
             Warn(who + "width must be 0 (default) or 80 to 1600.");
             return false;
         }
-        if (!int.TryParse(string.IsNullOrWhiteSpace(CharHeightBox.Text) ? "0" : CharHeightBox.Text.Trim(), out int height) ||
+        if (!int.TryParse(string.IsNullOrWhiteSpace(CharHeightBox.Text) ? "0" : (CharHeightBox.Text ?? "").Trim(), out int height) ||
             (height != 0 && (height < 45 || height > 1200)))
         {
             Warn(who + "height must be 0 (automatic) or 45 to 1200.");
             return false;
         }
-        if (!int.TryParse(string.IsNullOrWhiteSpace(CharLabelSizeBox.Text) ? "0" : CharLabelSizeBox.Text.Trim(), out int labelSize) ||
+        if (!int.TryParse(string.IsNullOrWhiteSpace(CharLabelSizeBox.Text) ? "0" : (CharLabelSizeBox.Text ?? "").Trim(), out int labelSize) ||
             (labelSize != 0 && (labelSize < 6 || labelSize > 72)))
         {
             Warn(who + "label size must be 0 (default) or 6 to 72.");
             return false;
         }
-        if (!int.TryParse(string.IsNullOrWhiteSpace(CharLabelOpacityBox.Text) ? "0" : CharLabelOpacityBox.Text.Trim(), out int labelOpacity) ||
+        if (!int.TryParse(string.IsNullOrWhiteSpace(CharLabelOpacityBox.Text) ? "0" : (CharLabelOpacityBox.Text ?? "").Trim(), out int labelOpacity) ||
             (labelOpacity != 0 && (labelOpacity < 10 || labelOpacity > 100)))
         {
             Warn(who + "label opacity must be 0 (default) or 10 to 100.");
@@ -1482,11 +1490,11 @@ public partial class SettingsWindow : Window
         var c = _work.GetOrAddCharacter(_currentCharacter);
         c.Width = width;
         c.Height = height;
-        c.Label = LabelBox.Text.Trim();
+        c.Label = (LabelBox.Text ?? "").Trim();
         c.LabelColourHex = CharColourBox.Hex;
         c.LabelSize = labelSize;
         c.LabelOpacityPercent = labelOpacity;
-        c.Hotkey = CharHotkeyBox.Text.Trim();
+        c.Hotkey = (CharHotkeyBox.Text ?? "").Trim();
         c.ActivateAction = CharActionBox.SelectedIndex is >= 0 and < 3 ? ActionValues[CharActionBox.SelectedIndex] : "None";
         c.MinimiseOnLeave = CharMinLeaveBox.IsChecked == true;
         return true;
@@ -1509,13 +1517,12 @@ public partial class SettingsWindow : Window
         ProfileBox.SelectedItem = ProfileBox.Items.Cast<string>()
             .FirstOrDefault(n => n.Equals(_shownProfile, StringComparison.OrdinalIgnoreCase));
         _loading = false;
-        ProfileNote.Visibility = _shownProfile.Equals(_activeProfile, StringComparison.OrdinalIgnoreCase)
-            ? Visibility.Collapsed : Visibility.Visible;
+        ProfileNote.IsVisible = !(_shownProfile.Equals(_activeProfile, StringComparison.OrdinalIgnoreCase));
     }
 
     private void StoreProfileHotkeyEdit()
     {
-        string text = ProfileHotkeyBox.Text.Trim();
+        string text = (ProfileHotkeyBox.Text ?? "").Trim();
         if (text.Length == 0) _profileHotkeys.Remove(_shownProfile);
         else _profileHotkeys[_shownProfile] = text;
     }
@@ -1567,9 +1574,9 @@ public partial class SettingsWindow : Window
         if (!SwitchShown(name)) RefreshProfileBox();   // invalid edits: stay on the current profile
     }
 
-    private string? AskProfileName(string title, string initial)
+    private async Task<string?> AskProfileName(string title, string initial)
     {
-        string? raw = PromptWindow.Ask(this, title, "Profile name:", initial);
+        string? raw = await PromptWindow.AskAsync(this, title, "Profile name:", initial);
         if (raw is null) return null;
         string name = ProfileStore.CleanName(raw);
         if (name.Length == 0)
@@ -1585,27 +1592,27 @@ public partial class SettingsWindow : Window
         return name;
     }
 
-    private void NewProfile_Click(object sender, RoutedEventArgs e)
+    private async void NewProfile_Click(object sender, RoutedEventArgs e)
     {
-        string? name = AskProfileName("New profile", "");
+        string? name = await AskProfileName("New profile", "");
         if (name is null) return;
         ProfileStore.Save(name, new AppSettings());
         if (!SwitchShown(name)) RefreshProfileBox();
     }
 
-    private void CopyProfile_Click(object sender, RoutedEventArgs e)
+    private async void CopyProfile_Click(object sender, RoutedEventArgs e)
     {
-        string? name = AskProfileName("Copy profile", _shownProfile + " copy");
+        string? name = await AskProfileName("Copy profile", _shownProfile + " copy");
         if (name is null) return;
         if (!TryApply()) return;                        // copy what's on screen now, not what was last saved
         ProfileStore.Save(name, _work.Clone());
         if (!SwitchShown(name)) RefreshProfileBox();
     }
 
-    private void RenameProfile_Click(object sender, RoutedEventArgs e)
+    private async void RenameProfile_Click(object sender, RoutedEventArgs e)
     {
         string old = _shownProfile;
-        string? name = AskProfileName("Rename profile", old);
+        string? name = await AskProfileName("Rename profile", old);
         if (name is null) return;
 
         if (!ProfileStore.Rename(old, name))
@@ -1622,7 +1629,7 @@ public partial class SettingsWindow : Window
         RefreshProfileBox();
     }
 
-    private void DeleteProfile_Click(object sender, RoutedEventArgs e)
+    private async void DeleteProfile_Click(object sender, RoutedEventArgs e)
     {
         string name = _shownProfile;
         if (name.Equals(_activeProfile, StringComparison.OrdinalIgnoreCase))
@@ -1630,7 +1637,7 @@ public partial class SettingsWindow : Window
             Warn("You can't delete the active profile. Switch to another profile and save first.");
             return;
         }
-        if (Dialogs.Ask(this, "Delete profile", "Delete the profile \"" + name + "\"? This can't be undone.", "Delete", "Cancel") != 0) return;
+        if (await Dialogs.AskAsync(this, "Delete profile", "Delete the profile \"" + name + "\"? This can't be undone.", "Delete", "Cancel") != 0) return;
 
         ProfileStore.Delete(name);
         _edited.Remove(name);
@@ -1639,15 +1646,17 @@ public partial class SettingsWindow : Window
         ShowProfile(_activeProfile);
     }
 
-    private void ImportProfile_Click(object sender, RoutedEventArgs e)
+    private async void ImportProfile_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new Microsoft.Win32.OpenFileDialog
+        var picked = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = "Import a profile",
-            Filter = "Profiles (*.json;*.ini)|*.json;*.ini"
-        };
-        if (dialog.ShowDialog(this) != true) return;
-        if (!ProfileImportService.TryImport(dialog.FileName, out var imported, out string error) || imported is null)
+            AllowMultiple = false,
+            FileTypeFilter = new[] { new FilePickerFileType("Profiles") { Patterns = new[] { "*.json", "*.ini" } } }
+        });
+        string? fileName = picked.Count > 0 ? picked[0].TryGetLocalPath() : null;
+        if (fileName is null) return;
+        if (!ProfileImportService.TryImport(fileName, out var imported, out string error) || imported is null)
         {
             Warn(error.Length > 0 ? error : "That profile format isn't supported.");
             return;
@@ -1657,8 +1666,8 @@ public partial class SettingsWindow : Window
                          $"Saved positions: {imported.Positions}\n" +
                          $"Groups: {imported.Groups}\n\n" +
                          "This makes a new profile. Nothing else changes.";
-        if (Dialogs.Ask(this, "Import profile", summary, "Import", "Cancel") != 0) return;
-        string? name = AskProfileName("Import profile", imported.SuggestedName);
+        if (await Dialogs.AskAsync(this, "Import profile", summary, "Import", "Cancel") != 0) return;
+        string? name = await AskProfileName("Import profile", imported.SuggestedName);
         if (name is null) return;
         ProfileStore.Save(name, imported.Settings);
         if (!SwitchShown(name)) RefreshProfileBox();
@@ -1673,9 +1682,9 @@ public partial class SettingsWindow : Window
         SetStatus(moved == 0 ? "No thumbnails were off-screen." : $"Moved {moved} thumbnail(s) back on screen.", true);
     }
 
-    private void ResetPositions_Click(object sender, RoutedEventArgs e)
+    private async void ResetPositions_Click(object sender, RoutedEventArgs e)
     {
-        if (Dialogs.Ask(this, "Reset positions", "Put every thumbnail back in a stack down the left edge of the screen? This is saved straight away.", "Reset", "Cancel") != 0) return;
+        if (await Dialogs.AskAsync(this, "Reset positions", "Put every thumbnail back in a stack down the left edge of the screen? This is saved straight away.", "Reset", "Cancel") != 0) return;
         _manager.ResetPositions();
         foreach (var c in _work.Characters.Values)
         {
@@ -1694,37 +1703,39 @@ public partial class SettingsWindow : Window
         SetStatus(sent ? "Test alert sent." : "Turn on Enable Alerts before sending a test.", false);
     }
 
-    private string? BrowseFolder(string current)
+    private async Task<string?> BrowseFolder(string current)
     {
-        using var dialog = new System.Windows.Forms.FolderBrowserDialog { SelectedPath = current, ShowNewFolderButton = false };
-        nint handle = new System.Windows.Interop.WindowInteropHelper(this).Handle;
-        return dialog.ShowDialog(new Win32Owner(handle)) == System.Windows.Forms.DialogResult.OK ? dialog.SelectedPath : null;
+        IStorageFolder? start = null;
+        try { if (Directory.Exists(current)) start = await StorageProvider.TryGetFolderFromPathAsync(current); }
+        catch { }
+        var picked = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { AllowMultiple = false, SuggestedStartLocation = start });
+        return picked.Count > 0 ? picked[0].TryGetLocalPath() : null;
     }
 
-    private void BrowseGame_Click(object sender, RoutedEventArgs e)
+    private async void BrowseGame_Click(object sender, RoutedEventArgs e)
     {
-        string? folder = BrowseFolder(string.IsNullOrWhiteSpace(GameFolderBox.Text) ? LogMonitorService.DefaultGameFolder : GameFolderBox.Text);
+        string? folder = await BrowseFolder(string.IsNullOrWhiteSpace(GameFolderBox.Text) ? LogMonitorService.DefaultGameFolder : GameFolderBox.Text);
         if (folder is not null) GameFolderBox.Text = folder;
     }
 
-    private void BrowseChat_Click(object sender, RoutedEventArgs e)
+    private async void BrowseChat_Click(object sender, RoutedEventArgs e)
     {
-        string? folder = BrowseFolder(string.IsNullOrWhiteSpace(ChatFolderBox.Text) ? LogMonitorService.DefaultChatFolder : ChatFolderBox.Text);
+        string? folder = await BrowseFolder(string.IsNullOrWhiteSpace(ChatFolderBox.Text) ? LogMonitorService.DefaultChatFolder : ChatFolderBox.Text);
         if (folder is not null) ChatFolderBox.Text = folder;
     }
 
-    private void OpenMap_Click(object sender, RoutedEventArgs e) => new NewEdenMapWindow(_manager) { Owner = this }.Show();
-    private void OpenIntel_Click(object sender, RoutedEventArgs e) => new IntelWindow(_work.Clone()) { Owner = this }.Show();
-    private void JabberChanged() => Dispatcher.BeginInvoke(new Action(() => SetJabberStatus()));
+    private void OpenMap_Click(object sender, RoutedEventArgs e) => new NewEdenMapWindow(_manager).Show();
+    private void OpenIntel_Click(object sender, RoutedEventArgs e) => new IntelWindow(_work.Clone()).Show();
+    private void JabberChanged() => Dispatcher.UIThread.Post(new Action(() => SetJabberStatus()));
     // Green tick or red cross for the live Jabber connection, followed by the status text.
     private void SetJabberStatus(string? text = null)
     {
         var jabber = JabberHub.Instance;
         bool ok = jabber.IsConnected;
-        JabberStatus.Inlines.Clear();
-        JabberStatus.Inlines.Add(new System.Windows.Documents.Run(jabber.StatusGlyph + " ")
-            { FontFamily = new FontFamily("Segoe UI Symbol"), Foreground = (Brush)FindResource(ok ? "BrushSuccess" : jabber.IsBusy ? "BrushMuted" : "BrushDanger") });
-        JabberStatus.Inlines.Add(new System.Windows.Documents.Run(text ?? jabber.Status));
+        JabberStatus.Lines().Clear();
+        JabberStatus.Lines().Add(new Run(jabber.StatusGlyph + " ")
+            { FontFamily = new FontFamily("Segoe UI Symbol"), Foreground = Theme.Get(ok ? "BrushSuccess" : jabber.IsBusy ? "BrushMuted" : "BrushDanger", Brushes.Gray) });
+        JabberStatus.Lines().Add(new Run(text ?? jabber.Status));
     }
     private void LoadJabberFrom()
     {
@@ -1742,8 +1753,8 @@ public partial class SettingsWindow : Window
         try
         {
             var existing = JabberHub.Instance.Config;
-            string username = JabberUsername.Text.Trim();
-            string domain = JabberDomain.Text.Trim();
+            string username = (JabberUsername.Text ?? "").Trim();
+            string domain = (JabberDomain.Text ?? "").Trim();
             string login;
             if (username.Length == 0 && domain.Length == 0 && existing.Login.Length == 0) login = "";
             else if (username.Length == 0 || domain.Length == 0 || username.Contains('@') || domain.Contains('@'))
@@ -1763,8 +1774,8 @@ public partial class SettingsWindow : Window
                 Notify = JabberCheck("JabberNotifyBox").IsChecked == true,
                 Tabs = existing.Tabs.ToList(),
                 PasswordProtected = existing.PasswordProtected
-            }, JabberPassword.Password);
-            JabberPassword.Clear();
+            }, JabberPassword.Text ?? "");
+            JabberPassword.Text = "";
             if (report) SetJabberStatus("Saved");
             return true;
         }
@@ -1790,7 +1801,7 @@ public partial class SettingsWindow : Window
     // ---------- about ----------
 
     private void ViewChangelog_Click(object sender, RoutedEventArgs e) =>
-        new ChangelogWindow(AppInfo.Version) { Owner = this, Topmost = false }.Show();
+        new ChangelogWindow(AppInfo.Version) { Topmost = false }.Show();
 
     private static void OpenPath(Window owner, string path)
     {
@@ -1804,14 +1815,8 @@ public partial class SettingsWindow : Window
         }
     }
 
-    /// <summary>The "by AUTZ IronWorks" line opens the website in the default browser.</summary>
-    private void Website_RequestNavigate(object sender, System.Windows.Navigation.RequestNavigateEventArgs e)
-    {
-        OpenPath(this, e.Uri.AbsoluteUri);
-        e.Handled = true;
-    }
 
-    private System.Windows.Controls.Button UpdateButton => NewControl("UpdateNowBtn") as System.Windows.Controls.Button ?? throw new InvalidOperationException("Update button missing");
+    private Button UpdateButton => NewControl("UpdateNowBtn") as Button ?? throw new InvalidOperationException("Update button missing");
       private async void UpdateNow_Click(object sender, RoutedEventArgs e)
       {
           var button = UpdateButton;
@@ -1822,7 +1827,7 @@ public partial class SettingsWindow : Window
               var status = await UpdateService.CheckLatestAsync();
               if (status.Error) { Dialogs.Info(this, "Unable to check for updates."); return; }
               if (!status.Available) { Dialogs.Info(this, "You're running the latest version."); return; }
-              var notes = new ChangelogWindow(AppInfo.Version) { Owner = this, Topmost = false };
+              var notes = new ChangelogWindow(AppInfo.Version) { Topmost = false };
               notes.ShowUpdate(status.Version, status.Notes);
               notes.Show();
           }
@@ -1877,35 +1882,9 @@ public partial class SettingsWindow : Window
 
     // ---------- selectable text ----------
 
-    private static DependencyObject? ParentOf(DependencyObject d) =>
-        d is Visual || d is System.Windows.Media.Media3D.Visual3D ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
-
-    /// <summary>Lets the mouse wheel scroll the page while the pointer is over selectable text.</summary>
-    private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
-    {
-        if (e.Handled || e.OriginalSource is not DependencyObject source) return;
-
-        TextBox? text = null;
-        for (DependencyObject? d = source; d is not null; d = ParentOf(d))
-        {
-            if (d is TextBox box) { text = box; break; }
-        }
-        if (text is null || text.Tag as string != "SelectableText") return;
-
-        for (DependencyObject? d = ParentOf(text); d is not null; d = ParentOf(d))
-        {
-            if (d is ScrollViewer page)
-            {
-                page.ScrollToVerticalOffset(page.VerticalOffset - e.Delta);
-                e.Handled = true;
-                return;
-            }
-        }
-    }
-
     // ---------- search ----------
 
-    private static string TextOf(DependencyObject root)
+    private static string TextOf(Avalonia.LogicalTree.ILogical root)
     {
         var sb = new StringBuilder();
 
@@ -1927,10 +1906,13 @@ public partial class SettingsWindow : Window
                 case HeaderedContentControl h when h.Header is string header:
                     sb.Append(header).Append(' ');
                     break;
+                case ContentControl c when c.Content is string content:      // check boxes, radio buttons, buttons
+                    sb.Append(content).Append(' ');
+                    break;
             }
-            if (node is DependencyObject d)
+            if (node is Avalonia.LogicalTree.ILogical d)
             {
-                foreach (object child in LogicalTreeHelper.GetChildren(d)) Walk(child);
+                foreach (var child in d.LogicalChildren) Walk(child);
             }
         }
 
@@ -1941,11 +1923,11 @@ public partial class SettingsWindow : Window
     /// <summary>Outlines every section that mentions the search text and jumps to the first one.</summary>
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        string query = SearchBox.Text.Trim();
-        SearchHint.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        string query = (SearchBox.Text ?? "").Trim();
+        SearchHint.IsVisible = (SearchBox.Text ?? "").Length == 0;
 
-        Brush accent = Theme.Accent;
-        Brush normal = Theme.Line;
+        IBrush accent = Theme.Accent;
+        IBrush normal = Theme.Line;
         int firstPage = -1;
         Control? firstCard = null;
 
@@ -1996,8 +1978,8 @@ public partial class SettingsWindow : Window
     private void ReadGlobalState()
     {
         var existing = new HashSet<string>(ProfileStore.List(), StringComparer.OrdinalIgnoreCase);
-        _state.NextProfileHotkey = NextProfileBox.Text.Trim();
-        _state.PreviousProfileHotkey = PrevProfileBox.Text.Trim();
+        _state.NextProfileHotkey = (NextProfileBox.Text ?? "").Trim();
+        _state.PreviousProfileHotkey = (PrevProfileBox.Text ?? "").Trim();
         _state.ProfileHotkeys = _profileHotkeys
             .Where(p => p.Value.Length > 0 && existing.Contains(p.Key))
             .ToDictionary(p => p.Key, p => p.Value);
@@ -2009,9 +1991,9 @@ public partial class SettingsWindow : Window
         _state.AlwaysAdmin = AlwaysAdminBox.IsChecked == true;
         _state.Memory = ReadMemorySettings();
         _state.WhatsNewMode = WhatsNewCombo.SelectedIndex switch { 1 => "Always", 2 => "Never", _ => "Update" };
-        _state.SuspendHotkey = SuspendKeyBox.Text.Trim();
-        _state.NextDesktopHotkey = NextDesktopBox.Text.Trim();
-        _state.PreviousDesktopHotkey = PrevDesktopBox.Text.Trim();
+        _state.SuspendHotkey = (SuspendKeyBox.Text ?? "").Trim();
+        _state.NextDesktopHotkey = (NextDesktopBox.Text ?? "").Trim();
+        _state.PreviousDesktopHotkey = (PrevDesktopBox.Text ?? "").Trim();
         _state.Performance.Enabled = PerfEnabledBox.IsChecked == true;
         _state.Performance.HighPerformancePlan = PerfPlanBox.IsChecked == true;
         _state.Performance.RaiseFrontClient = PerfRaiseBox.IsChecked == true;
@@ -2079,9 +2061,9 @@ public partial class SettingsWindow : Window
 
     private void Save_Click(object sender, RoutedEventArgs e) => Push(true);
 
-    private void Reset_Click(object sender, RoutedEventArgs e)
+    private async void Reset_Click(object sender, RoutedEventArgs e)
     {
-        if (Dialogs.Ask(this, "Reset settings",
+        if (await Dialogs.AskAsync(this, "Reset settings",
                 $"Put every setting in the profile “{_shownProfile}” back to its default? Your character list, positions and per-character settings are kept. Nothing changes until you press Apply or Save.",
                 "Reset", "Cancel") != 0) return;
 
@@ -2103,10 +2085,12 @@ public partial class SettingsWindow : Window
 
     private void Close_Click(object sender, RoutedEventArgs e) => Close();
 
-    protected override void OnClosing(CancelEventArgs e)
+    private bool _askingClose;
+
+    protected override void OnClosing(WindowClosingEventArgs e)
     {
         base.OnClosing(e);
-        if (_closing) return;
+        if (_closing || e.Cancel) return;
 
         if (!IsDirty())
         {
@@ -2114,30 +2098,36 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        int choice = Dialogs.Ask(this, "Unsaved changes",
-            "You have changes that aren't saved to the config file. Save them before closing?",
-            "Save", "Discard", "Cancel");
-
-        if (choice == 0)
+        // keep the window open, ask, then close it again if the answer allows
+        e.Cancel = true;
+        if (_askingClose) return;
+        _askingClose = true;
+        Dispatcher.UIThread.Post(async () =>
         {
-            if (Push(true)) _closing = true;
-            else e.Cancel = true;
-        }
-        else if (choice == 1)
-        {
-            _manager.RevertToSaved();
-            _closing = true;
-        }
-        else
-        {
-            e.Cancel = true;
-        }
+            try
+            {
+                int choice = await Dialogs.AskAsync(this, "Unsaved changes",
+                    "You have changes that aren't saved to the config file. Save them before closing?",
+                    "Save", "Discard", "Cancel");
+                if (choice == 0)
+                {
+                    if (Push(true)) { _closing = true; Close(); }
+                }
+                else if (choice == 1)
+                {
+                    _manager.RevertToSaved();
+                    _closing = true;
+                    Close();
+                }
+            }
+            finally { _askingClose = false; }
+        });
     }
 
     // ---------- memory page ----------
 
-    private static int ParseOr(string text, int min, int max, int fallback) =>
-        int.TryParse(text.Trim(), out int value) && value >= min && value <= max ? value : fallback;
+    private static int ParseOr(string? text, int min, int max, int fallback) =>
+        int.TryParse((text ?? "").Trim(), out int value) && value >= min && value <= max ? value : fallback;
 
     /// <summary>Puts the saved memory-cleaner settings on screen.</summary>
     private void LoadMemoryControls()
@@ -2166,8 +2156,8 @@ public partial class SettingsWindow : Window
         MemCacheMinutesBox.IsEnabled = admin;
         MemCacheAboveBox.IsEnabled = admin;
         MemCachePercentBox.IsEnabled = admin;
-        MemAdminNote.Visibility = admin ? Visibility.Collapsed : Visibility.Visible;
-        MemAdminPanel.Visibility = admin ? Visibility.Collapsed : Visibility.Visible;
+        MemAdminNote.IsVisible = !(admin);
+        MemAdminPanel.IsVisible = !(admin);
     }
 
     /// <summary>The memory-cleaner settings as they are on screen (a value that isn't a valid number keeps its saved value here; TryApply reports it).</summary>
@@ -2189,8 +2179,8 @@ public partial class SettingsWindow : Window
             EveIdleMinutes = ParseOr(MemEveIdleBox.Text, 1, 1440, old.EveIdleMinutes),
             MinTrimMb = ParseOr(MemMinMbBox.Text, 0, 4096, old.MinTrimMb),
             UseProgramLimits = MemLimitsBox.IsChecked == true,
-            ProgramLimits = string.Join("\n", MemLimitsText.Text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)),
-            ExcludedPrograms = MemExcludeBox.Text.Trim(),
+            ProgramLimits = string.Join("\n", (MemLimitsText.Text ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)),
+            ExcludedPrograms = (MemExcludeBox.Text ?? "").Trim(),
             ShowNotification = MemNotifyBox.IsChecked == true
         };
     }
@@ -2215,7 +2205,7 @@ public partial class SettingsWindow : Window
         if (_manager.LastMemoryResult.Length > 0) MemResultText.Text = _manager.LastMemoryResult;
         MemSessionText.Text = _manager.SessionSummary;
         MemAutoNote.Text = _manager.AutoCleanNote;
-        MemEveHint.Visibility = MemTrimAboveBox.IsChecked == true && MemEveNeverRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        MemEveHint.IsVisible = MemTrimAboveBox.IsChecked == true && MemEveNeverRadio.IsChecked == true;
 
         _memPercent = s.LoadPercent;
         UpdateMemoryBar();
@@ -2278,7 +2268,7 @@ public partial class SettingsWindow : Window
 
     private void UpdateMemoryBar()
     {
-        double room = Math.Max(0, MemTrack.ActualWidth - 2);
+        double room = Math.Max(0, MemTrack.Bounds.Width - 2);
         MemFill.Width = room * Math.Clamp(_memPercent, 0, 100) / 100.0;
     }
 
@@ -2330,7 +2320,7 @@ public partial class SettingsWindow : Window
             try
             {
                 long held = _clipInfo is { State: 1 } info ? info.Bytes : 0;
-                System.Windows.Clipboard.Clear();
+                _ = Clipboard?.ClearAsync();
                 MemResultText.Text = $"{DateTime.Now:HH:mm:ss}  Clipboard cleared" + (held > 0 ? $" ({MemoryCleaner.FormatSize(held)})." : ".");
                 RefreshClipboardEstimate();
                 return;
@@ -2345,7 +2335,7 @@ public partial class SettingsWindow : Window
 
     private async void RestartExplorer_Click(object sender, RoutedEventArgs e)
     {
-        if (Dialogs.Ask(this, "Restart Windows Explorer",
+        if (await Dialogs.AskAsync(this, "Restart Windows Explorer",
                 "Close and restart Windows Explorer?\n\nThe taskbar and desktop disappear for a moment, and any open File Explorer windows close. Your programs keep running.",
                 "Restart", "Cancel") != 0) return;
         MemExplorerBtn.IsEnabled = false;
@@ -2419,18 +2409,18 @@ public partial class SettingsWindow : Window
                 VerticalAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Right,
                 Margin = new Thickness(0, 0, 14, 0),
-                FontWeight = FontWeights.SemiBold
+                FontWeight = FontWeight.SemiBold
             };
             string trendText = program.Growing ? "▲ growing" : program.Trend;
             var trend = new TextBlock
             {
                 Text = trendText,
                 VerticalAlignment = VerticalAlignment.Center,
-                Foreground = program.Growing ? (Brush)FindResource("BrushWarn") : Theme.Muted,
-                FontWeight = program.Growing ? FontWeights.SemiBold : FontWeights.Normal,
-                ToolTip = program.Growing ? "This program's memory has kept rising for several minutes" : "Compared with about a minute ago"
+                Foreground = program.Growing ? Theme.Get("BrushWarn", Brushes.Gray) : Theme.Muted,
+                FontWeight = program.Growing ? FontWeight.SemiBold : FontWeight.Normal,
+                [ToolTip.TipProperty] = program.Growing ? "This program's memory has kept rising for several minutes" : "Compared with about a minute ago"
             };
-            var trim = new Button { Content = "Trim", Padding = new Thickness(10, 4, 10, 4), FontSize = 12, Margin = new Thickness(0, 0, 6, 0), ToolTip = "Trim this program's memory now" };
+            var trim = new Button { Content = "Trim", Padding = new Thickness(10, 4, 10, 4), FontSize = 12, Margin = new Thickness(0, 0, 6, 0), [ToolTip.TipProperty] = "Trim this program's memory now" };
             trim.Click += (_, _) => TrimOne(name, trim);
             var keep = new Button
             {
@@ -2438,7 +2428,7 @@ public partial class SettingsWindow : Window
                 Padding = new Thickness(10, 4, 10, 4),
                 FontSize = 12,
                 MinWidth = 78,
-                ToolTip = isNever ? "Let the automatic cleaning trim this program again" : "Put this program on the never-trim list"
+                [ToolTip.TipProperty] = isNever ? "Let the automatic cleaning trim this program again" : "Put this program on the never-trim list"
             };
             keep.Click += (_, _) => ToggleNeverTrim(name);
             Grid.SetColumn(size, 1);
@@ -2504,9 +2494,9 @@ public partial class SettingsWindow : Window
         SetStatus("Couldn't set up starting as administrator: " + reason, false);
     }
 
-    private void RestartAdmin_Click(object sender, RoutedEventArgs e)
+    private async void RestartAdmin_Click(object sender, RoutedEventArgs e)
     {
-        int choice = Dialogs.Ask(this, "Restart as administrator",
+        int choice = await Dialogs.AskAsync(this, "Restart as administrator",
             "Restart EVE-IronWorks-Preview with administrator rights?\n\nWindows will ask you to allow it.\n\nAlways: you only do this once. The app is set to start as administrator every time after that, without asking again (including with Windows). You can turn it off under General.\n\nJust this once: nothing is remembered.\n\nChanges in this window that you haven't saved are lost, so press Save first if you need them. Your EVE clients are not affected.",
             "Always", "Just this once", "Cancel");
         if (choice != 0 && choice != 1) return;
@@ -2516,7 +2506,7 @@ public partial class SettingsWindow : Window
             return;
         }
         _closing = true;                                    // the new copy is starting: close this one without the unsaved-changes question
-        Application.Current.Shutdown();
+        App.Shutdown();
     }
 
     private void OnHotkeyRecording(bool recording) => _manager.SetRecordingHotkey(recording);
@@ -2538,15 +2528,15 @@ public partial class SettingsWindow : Window
         static string? TipOf(object? item) =>
             item is SoundChoice sound ? sound.Tip : OptionTips.TryGetValue(item?.ToString() ?? "", out var tip) ? tip : null;
 
-        box.DropDownOpened += (_, _) => box.Dispatcher.BeginInvoke(new Action(() =>
+        box.DropDownOpened += (_, _) => Dispatcher.UIThread.Post(() =>
         {
             foreach (var item in box.Items)
             {
-                if (box.ItemContainerGenerator.ContainerFromItem(item) is ComboBoxItem container && TipOf(item) is string tip)
-                    container.ToolTip = tip;
+                if (box.ContainerFromItem(item) is ComboBoxItem container && TipOf(item) is string tip)
+                    ToolTip.SetTip(container, tip);
             }
-        }), System.Windows.Threading.DispatcherPriority.Loaded);
-        box.SelectionChanged += (_, _) => box.ToolTip = TipOf(box.SelectedItem);
+        }, DispatcherPriority.Loaded);
+        box.SelectionChanged += (_, _) => ToolTip.SetTip(box, TipOf(box.SelectedItem));
     }
 
     // ---------- alert sounds ----------
@@ -2640,14 +2630,14 @@ public partial class SettingsWindow : Window
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            FrameworkElement label;
+            Control label;
             if (kind == "keyword")
             {
-                label = new TextBlock { Text = text, ToolTip = tip, Foreground = Theme.Text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(27, 0, 0, 0) };
+                label = new TextBlock { Text = text, [ToolTip.TipProperty] = tip, Foreground = Theme.Text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(27, 0, 0, 0) };
             }
             else
             {
-                row.Enabled = new CheckBox { Content = text, ToolTip = tip, IsChecked = GetWatch(s, kind), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0) };
+                row.Enabled = new CheckBox { Content = text, [ToolTip.TipProperty] = tip, IsChecked = GetWatch(s, kind), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0) };
                 label = row.Enabled;
             }
 
@@ -2658,7 +2648,7 @@ public partial class SettingsWindow : Window
             row.Volume = new Slider
             {
                 Minimum = 0, Maximum = 100, Width = 90, IsSnapToTickEnabled = true, TickFrequency = 5,
-                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0), ToolTip = "Volume",
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0), [ToolTip.TipProperty] = "Volume",
                 Value = Math.Clamp(s.AlertVolumes.TryGetValue(kind, out int volume) ? volume : s.NotifyVolume, 0, 100)
             };
             var volumeText = new TextBlock { Width = 38, Margin = new Thickness(6, 0, 0, 0), Foreground = Theme.Muted, VerticalAlignment = VerticalAlignment.Center, Text = $"{(int)row.Volume.Value}%" };
@@ -2668,7 +2658,7 @@ public partial class SettingsWindow : Window
             volumePanel.Children.Add(row.Volume);
             volumePanel.Children.Add(volumeText);
 
-            var test = new Button { Content = "Test", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(6, 0, 0, 0), ToolTip = "Play this alert's sound" };
+            var test = new Button { Content = "Test", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(6, 0, 0, 0), [ToolTip.TipProperty] = "Play this alert's sound" };
             test.Click += (_, _) => TestRowSound(row);
 
             bool mining = kind == "mining";
@@ -2678,7 +2668,7 @@ public partial class SettingsWindow : Window
                 Margin = new Thickness(8, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 Text = (mining ? s.LogMiningIdleSeconds : s.CooldownFor(kind)).ToString(),
-                ToolTip = mining ? "0 = automatic: alerts as soon as a mining cycle is missed." : "Cooldown (s). 0 = every time."
+                [ToolTip.TipProperty] = mining ? "0 = automatic: alerts as soon as a mining cycle is missed." : "Cooldown (s). 0 = every time."
             };
             var unit = new TextBlock { Text = mining ? "s idle" : "s", Width = 34, Margin = new Thickness(5, 0, 0, 0), Foreground = Theme.Muted, VerticalAlignment = VerticalAlignment.Center };
             var cooldownPanel = new StackPanel { Orientation = Orientation.Horizontal };
@@ -2713,7 +2703,7 @@ public partial class SettingsWindow : Window
             if (id.Length > 0) s.AlertSounds[row.Kind] = id;
             int volume = (int)Math.Round(row.Volume.Value);
             if (volume != main) s.AlertVolumes[row.Kind] = volume;
-            if (!int.TryParse(row.Cooldown.Text.Trim(), out int seconds)) continue;
+            if (!int.TryParse((row.Cooldown.Text ?? "").Trim(), out int seconds)) continue;
             if (row.Kind == "mining") s.LogMiningIdleSeconds = seconds;
             else s.AlertCooldowns[row.Kind] = seconds;
         }
@@ -2745,19 +2735,24 @@ public partial class SettingsWindow : Window
     private void TestMainSound_Click(object sender, RoutedEventArgs e) =>
         _manager.TestSound(MainSoundId(), (int)Math.Round(NotifyVolumeSlider.Value));
 
-    private void AddSound_Click(object sender, RoutedEventArgs e)
+    private async void AddSound_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new Microsoft.Win32.OpenFileDialog
+        var picked = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = "Add sounds",
-            Multiselect = true,
-            Filter = "Sounds (*.wav;*.mp3;*.m4a;*.wma;*.aac)|*.wav;*.mp3;*.m4a;*.wma;*.aac|All files (*.*)|*.*"
-        };
-        if (dialog.ShowDialog(this) != true) return;
+            AllowMultiple = true,
+            FileTypeFilter = new[]
+            {
+                new FilePickerFileType("Sounds") { Patterns = new[] { "*.wav", "*.mp3", "*.m4a", "*.wma", "*.aac" } },
+                new FilePickerFileType("All files") { Patterns = new[] { "*.*" } }
+            }
+        });
+        var fileNames = picked.Select(f => f.TryGetLocalPath()).Where(f => f is not null).Select(f => f!).ToList();
+        if (fileNames.Count == 0) return;
 
         var added = new List<string>();
         var skipped = new List<string>();
-        foreach (string file in dialog.FileNames)
+        foreach (string file in fileNames)
         {
             if (SoundLibrary.TryAdd(file, out string id, out string error)) added.Add(id);
             else skipped.Add(Path.GetFileName(file) + ": " + error);
@@ -2803,7 +2798,7 @@ public partial class SettingsWindow : Window
                 Content = client.Text,
                 IsChecked = client.Disabled,
                 IsEnabled = key.Length > 0 && _manager.SwitcherEnabled,
-                ToolTip = client.Disabled ? "Off for this client." : "On for this client."
+                [ToolTip.TipProperty] = client.Disabled ? "Off for this client." : "On for this client."
             };
             box.Click += (_, _) => _manager.SetClientDisabled(key, box.IsChecked == true);
             SwitcherClientRows.Children.Add(box);
@@ -2814,7 +2809,7 @@ public partial class SettingsWindow : Window
     internal void FollowDisabledClients(List<string> disabled)
     {
         _state.DisabledClients = new List<string>(disabled);
-        Dispatcher.BeginInvoke(new Action(BuildSwitcherClientRows));
+        Dispatcher.UIThread.Post(new Action(BuildSwitcherClientRows));
     }
 
     // ---------- performance ----------
@@ -2866,9 +2861,9 @@ public partial class SettingsWindow : Window
         if (clean) _baseline[_shownProfile] = ToJson(_work);
     }
 
-    private string? AskLayoutName(string title, string initial, string current = "")
+    private async Task<string?> AskLayoutName(string title, string initial, string current = "")
     {
-        string? raw = PromptWindow.Ask(this, title, "Layout name:", initial);
+        string? raw = await PromptWindow.AskAsync(this, title, "Layout name:", initial);
         if (raw is null) return null;
         string name = raw.Trim();
         if (name.Length == 0 || name.Length > 40)
@@ -2884,10 +2879,10 @@ public partial class SettingsWindow : Window
         return name;
     }
 
-    private void SaveLayout_Click(object sender, RoutedEventArgs e)
+    private async void SaveLayout_Click(object sender, RoutedEventArgs e)
     {
         if (!LayoutsAllowed()) return;
-        string? name = AskLayoutName("Save layout", $"Layout {_work.Layouts.Count + 1}");
+        string? name = await AskLayoutName("Save layout", $"Layout {_work.Layouts.Count + 1}");
         if (name is null) return;
         SavedStraightAway(() =>
         {
@@ -2898,11 +2893,11 @@ public partial class SettingsWindow : Window
         SetStatus($"Layout “{name}” saved.", true);
     }
 
-    private void UpdateLayout_Click(object sender, RoutedEventArgs e)
+    private async void UpdateLayout_Click(object sender, RoutedEventArgs e)
     {
         var layout = SelectedLayout();
         if (layout is null || !LayoutsAllowed()) return;
-        if (Dialogs.Ask(this, "Update layout", $"Replace “{layout.Name}” with the current order and positions?", "Replace", "Cancel") != 0) return;
+        if (await Dialogs.AskAsync(this, "Update layout", $"Replace “{layout.Name}” with the current order and positions?", "Replace", "Cancel") != 0) return;
         SavedStraightAway(() =>
         {
             int index = _work.Layouts.IndexOf(layout);
@@ -2913,11 +2908,11 @@ public partial class SettingsWindow : Window
         SetStatus($"Layout “{layout.Name}” updated.", true);
     }
 
-    private void DeleteLayout_Click(object sender, RoutedEventArgs e)
+    private async void DeleteLayout_Click(object sender, RoutedEventArgs e)
     {
         var layout = SelectedLayout();
         if (layout is null) return;
-        if (Dialogs.Ask(this, "Delete layout", $"Delete “{layout.Name}”?", "Delete", "Cancel") != 0) return;
+        if (await Dialogs.AskAsync(this, "Delete layout", $"Delete “{layout.Name}”?", "Delete", "Cancel") != 0) return;
         SavedStraightAway(() =>
         {
             _work.Layouts.Remove(layout);
@@ -3059,7 +3054,7 @@ public partial class SettingsWindow : Window
             return Fail(PageAlerts_, alertError);
         if (!InRange(NotifySecondsBox.Text, 1, 120, out int flashSeconds))
             return Fail(PageAlerts_, "The flash time must be 1 to 120 seconds.");
-        if (!double.TryParse(SoundGapBox.Text.Trim().Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double soundGap) ||
+        if (!double.TryParse((SoundGapBox.Text ?? "").Trim().Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double soundGap) ||
             soundGap < 0 || soundGap > 30)
             return Fail(PageAlerts_, "The same-alert sound gap must be 0 to 30 seconds.");
         if (!NotifyColourBox.IsValid)
@@ -3147,12 +3142,12 @@ public partial class SettingsWindow : Window
         _work.LogMonitoringEnabled = NotifyEnabledBox.IsChecked == true || LogSystemBox.IsChecked == true;   // alerts on = log monitoring on
         _work.LogPollMilliseconds = 250;
         _work.LogMiningManualStop = MiningManualBox.IsChecked == true;
-        _work.GameLogFolder = GameFolderBox.Text.Trim();
-        _work.ChatLogFolder = ChatFolderBox.Text.Trim();
+        _work.GameLogFolder = (GameFolderBox.Text ?? "").Trim();
+        _work.ChatLogFolder = (ChatFolderBox.Text ?? "").Trim();
         ReadAlertRows(_work);
         _work.LogKeywords = string.Join("\n", LogKeywordsBox.Text
             .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-        var channels = IntelChannelsBox.Text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        var channels = (IntelChannelsBox.Text ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
         if (channels.Any(c => c.Length > 100 || c.Contains('/') || c.Contains('\\')))
             return Fail(PageIntelSettings_, "Each Intel channel must be 1 to 100 characters and can't contain a path separator.");
         _work.IntelChannels = channels.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -3172,3 +3167,4 @@ public partial class SettingsWindow : Window
         return true;
     }
 }
+

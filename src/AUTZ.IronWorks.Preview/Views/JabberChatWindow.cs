@@ -1,12 +1,18 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Documents;
-using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Threading;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Documents;
+using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using AUTZ.IronWorks.Preview.Core;
 using AUTZ.IronWorks.Preview.Services;
 namespace AUTZ.IronWorks.Preview.Views;
@@ -22,15 +28,11 @@ internal sealed class JabberChatWindow : Window
     }
     private const int HistoryLimit = 400;
     private readonly JabberService _service;
-    // A RichTextBox, not a TextBox: chat bodies can contain http(s) links, and only rich text can host Hyperlinks.
-    private readonly RichTextBox _history = new()
+    // One selectable text block per message: chat bodies can contain http(s) links, which sit inline as clickable text.
+    private readonly StackPanel _historyLines = new();
+    private readonly ScrollViewer _history = new()
     {
-        IsReadOnly = true,
-        IsDocumentEnabled = true,
-        IsReadOnlyCaretVisible = false,
-        AllowDrop = false,
         Background = Brushes.Transparent,
-        BorderThickness = new Thickness(0),
         Padding = new Thickness(0),
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
@@ -44,7 +46,7 @@ internal sealed class JabberChatWindow : Window
     };
     private readonly TextBox _message = new() { AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MinHeight = 30, MaxHeight = 85, Margin = new Thickness(0,0,6,0) };
     private readonly TextBlock _connection = new() { FontFamily = new FontFamily("Segoe UI Symbol"), FontSize = 12,
-        Foreground = Theme.Muted, VerticalAlignment = VerticalAlignment.Center, Cursor = Cursors.Help, Margin = new Thickness(2, 0, 0, 0) };
+        Foreground = Theme.Muted, VerticalAlignment = VerticalAlignment.Center, Cursor = new Cursor(StandardCursorType.Help), Margin = new Thickness(2, 0, 0, 0) };
     private readonly DispatcherTimer _noticeTimer = new() { Interval = TimeSpan.FromSeconds(4) };
     // Reconnect/replay can fire many service events in a row. Coalesce them into one UI pass.
     private readonly DispatcherTimer _refreshTimer = new() { Interval = TimeSpan.FromMilliseconds(180) };
@@ -56,7 +58,7 @@ internal sealed class JabberChatWindow : Window
     private string? _conversationSignature;
     private bool _noticeActive;
     private readonly ComboBox _channelBox = new() { Width = 170, Height = 22, FontSize = 11, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
-    private readonly TextBox _newAddress = new() { Width = 112, Height = 22, FontSize = 11, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0), ToolTip = "Full Jabber address or room" };
+    private readonly TextBox _newAddress = new() { Width = 112, Height = 22, FontSize = 11, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0), [ToolTip.TipProperty] = "Full Jabber address or room" };
     private readonly StackPanel _tabPanel = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     private readonly ScrollViewer _tabScroll = new() { Content = null, Height = 22, MinWidth = 0, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
     private readonly List<string> _tabJids = new();
@@ -74,19 +76,19 @@ internal sealed class JabberChatWindow : Window
     public JabberChatWindow(JabberService service)
     {
         _service = service; Title = "Jabber"; Width = 560; Height = 550; MinWidth = 400; MinHeight = 330;
-        Background = (Brush)FindResource("BrushBg"); Foreground = Brushes.White;
+        Background = Theme.Get("BrushBg", Brushes.Gray); Foreground = Brushes.White;
         _topicHost.Content = _topic;
         _tabScroll.Content = _tabPanel;
 
         // Header: dropdown, saved tabs, and a compact add-address control. No separate contacts pane.
         var headerSlot = new DockPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
-        var addButton = new Button { Content = "+", Width = 22, Height = 22, Padding = new Thickness(0), FontSize = 12, ToolTip = "Add full Jabber address" };
+        var addButton = new Button { Content = "+", Width = 22, Height = 22, Padding = new Thickness(0), FontSize = 12, [ToolTip.TipProperty] = "Add full Jabber address" };
         addButton.Click += async (_, _) => await AddAddressAsync();
-        _newAddress.PreviewKeyDown += async (_, e) =>
+        _newAddress.AddHandler(KeyDownEvent, async (_, e) =>
         {
             if (e.Key == Key.Enter) { e.Handled = true; await AddAddressAsync(); }
-        };
-        _connection.MouseLeftButtonUp += (_, _) => MessageBox.Show(this, _service.Status, "Jabber connection", MessageBoxButton.OK, MessageBoxImage.Information);
+        }, RoutingStrategies.Tunnel);
+        _connection.PointerReleased += (_, _) => Dialogs.Info(this, _service.Status, "Jabber connection");
         var addRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         addRow.Children.Add(_newAddress);
         addRow.Children.Add(addButton);
@@ -102,11 +104,8 @@ internal sealed class JabberChatWindow : Window
             SelectConversation(choice.Jid, true);
         };
         // Right-click a dropdown row to leave a room, remove a contact or drop a saved tab.
-        var channelItemStyle = new Style(typeof(ComboBoxItem));
-        if (TryFindResource(typeof(ComboBoxItem)) is Style baseItemStyle) channelItemStyle.BasedOn = baseItemStyle;
-        channelItemStyle.Setters.Add(new EventSetter(UIElement.PreviewMouseRightButtonDownEvent,
-            new MouseButtonEventHandler(ChannelRightClick)));
-        _channelBox.ItemContainerStyle = channelItemStyle;
+        // (the dropdown's rows route their pointer events through the combo box, so one tunnel handler sees them all)
+        _channelBox.AddHandler(PointerPressedEvent, ChannelRightClick, RoutingStrategies.Tunnel);
 
         var root = new DockPanel { Margin = new Thickness(7,3,7,7) };
         DockPanel.SetDock(_topicHost, Dock.Top); root.Children.Add(_topicHost);
@@ -119,18 +118,19 @@ internal sealed class JabberChatWindow : Window
             {
                 if (_roomJids.Contains(_selected)) await _service.SendRoom(_selected, _message.Text);
                 else await _service.SendChat(_selected, _message.Text);
-                _message.Clear(); ShowConversation(true);
+                _message.Text = ""; ShowConversation(true);
             }
             catch (Exception ex) { ShowNotice(ex.Message); }
         }
         send.Click += async (_, _) => await Send();
-        _message.PreviewKeyDown += async (_, e) =>
+        _message.AddHandler(KeyDownEvent, async (_, e) =>
         {
-            if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Shift) == 0)
+            if (e.Key == Key.Enter && (e.KeyModifiers & KeyModifiers.Shift) == 0)
             { e.Handled = true; await Send(); }
-        };
+        }, RoutingStrategies.Tunnel);
         DockPanel.SetDock(send, Dock.Right); composer.Children.Add(send); composer.Children.Add(_message);
         DockPanel.SetDock(composer, Dock.Bottom); root.Children.Add(composer);
+        _history.Content = _historyLines;
         root.Children.Add(_history);
         Content = root;
         IronWindowChrome.Attach(this, "Jabber", headerSlot); PopoutLayout.Track("Chat",this);
@@ -162,7 +162,7 @@ internal sealed class JabberChatWindow : Window
     }
     private async Task AddAddressAsync()
     {
-        string jid = _newAddress.Text.Trim();
+        string jid = (_newAddress.Text ?? "").Trim();
         if (jid.Length == 0) return;
         try
         {
@@ -170,7 +170,7 @@ internal sealed class JabberChatWindow : Window
                 await _service.JoinRoom(jid);
             else _service.AddContact(jid);
             SelectConversation(jid, true);
-            _newAddress.Clear();
+            _newAddress.Text = "";
             _newAddress.Focus();
         }
         catch (Exception ex) { ShowNotice(ex.Message); }
@@ -178,8 +178,8 @@ internal sealed class JabberChatWindow : Window
     private void RefreshSafe()
     {
         // Service events can arrive on the XMPP thread; touch the DispatcherTimer only on the UI thread.
-        if (Dispatcher.CheckAccess()) QueueRefresh();
-        else Dispatcher.BeginInvoke(new Action(QueueRefresh), DispatcherPriority.Background);
+        if (Dispatcher.UIThread.CheckAccess()) QueueRefresh();
+        else Dispatcher.UIThread.Post(new Action(QueueRefresh), DispatcherPriority.Background);
     }
     private void QueueRefresh()
     {
@@ -191,7 +191,7 @@ internal sealed class JabberChatWindow : Window
         bool linked = _service.IsConnected;
         _connection.Text = _service.StatusGlyph;
         _connection.Foreground = linked ? Theme.Success : _service.IsBusy ? Theme.Muted : Theme.Danger;
-        _connection.ToolTip = _service.Status;
+        ToolTip.SetTip(_connection, _service.Status);
         _roomJids.Clear();
         foreach (string room in _service.Rooms) _roomJids.Add(room);
         RefreshChannels();
@@ -280,10 +280,10 @@ internal sealed class JabberChatWindow : Window
         foreach (string jid in _tabJids.ToList())
         {
             var button = new Button { Content = TabLabel(jid), Tag = jid, FontSize = 11, Padding = new Thickness(7, 2, 7, 2),
-                Margin = new Thickness(0, 0, 4, 0), ToolTip = jid + "  (right-click to remove)",
+                Margin = new Thickness(0, 0, 4, 0), [ToolTip.TipProperty] = jid + "  (right-click to remove)",
                 Background = jid.Equals(_selected, StringComparison.OrdinalIgnoreCase) ? Theme.Selected : Theme.Card };
             button.Click += (_,_) => SelectConversation(jid, false);
-            button.MouseRightButtonUp += (_,_) => RemoveTab(jid);
+            button.PointerReleased += (_, e) => { if (e.InitialPressMouseButton == MouseButton.Right) RemoveTab(jid); };
             _tabPanel.Children.Add(button);
         }
     }
@@ -342,13 +342,7 @@ internal sealed class JabberChatWindow : Window
         if (!force && signature == _conversationSignature) return;
         _conversationSignature = signature;
 
-        var document = new FlowDocument
-        {
-            PagePadding = new Thickness(0),
-            FontFamily = new FontFamily("Segoe UI"),
-            FontSize = 12,
-            Foreground = Theme.Text
-        };
+        _historyLines.Children.Clear();
         var messages = _service.Chats
             .Where(x => x.Peer.Equals(_selected, StringComparison.OrdinalIgnoreCase))
             .OrderBy(x => x.Time)
@@ -360,35 +354,39 @@ internal sealed class JabberChatWindow : Window
             string speaker = message.Outgoing ? "You"
                 : !string.IsNullOrWhiteSpace(message.Author) ? AuthorName(message.Author.Trim())
                 : IsRoom(message.Peer) ? "unknown" : FriendlyName(message.Peer.Split('@')[0], message.Peer);
-            var paragraph = new Paragraph
+            var paragraph = new SelectableTextBlock
             {
                 Margin = new Thickness(0, 0, 0, 2),
+                TextWrapping = TextWrapping.Wrap,
+                FontFamily = new FontFamily("Segoe UI"),
+                FontSize = 12,
+                Foreground = Theme.Text,
                 // The equivalent of the old TextBox line tooltip: the full date and time of this message.
-                ToolTip = message.Time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
+                [ToolTip.TipProperty] = message.Time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)
             };
-            paragraph.Inlines.Add(new Run(TimeStamp(message.Time) + " ") { Foreground = Theme.Muted });
-            paragraph.Inlines.Add(new Run(speaker + ": ")
-                { FontWeight = FontWeights.Bold, Foreground = message.Outgoing ? Theme.Accent : Brushes.LightGray });
+            paragraph.Lines().Add(new Run(TimeStamp(message.Time) + " ") { Foreground = Theme.Muted });
+            paragraph.Lines().Add(new Run(speaker + ": ")
+                { FontWeight = FontWeight.Bold, Foreground = message.Outgoing ? Theme.Accent : Brushes.LightGray });
             AddBody(paragraph, message.Body);
-            document.Blocks.Add(paragraph);
+            _historyLines.Children.Add(paragraph);
         }
-        _history.Document = document;
-        _history.ToolTip = null;
-        Dispatcher.BeginInvoke(new Action(() => _history.ScrollToEnd()), DispatcherPriority.Background);
+        Dispatcher.UIThread.Post(new Action(() => _history.ScrollToEnd()), DispatcherPriority.Background);
     }
-    // Chat bodies can span lines; FlowDocument needs explicit breaks, and each segment still linkifies URLs.
-    private static void AddBody(Paragraph paragraph, string body)
+    // Chat bodies can span lines: explicit breaks, and each segment still linkifies URLs.
+    private static void AddBody(TextBlock paragraph, string body)
     {
         string[] lines = body.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
         for (int i = 0; i < lines.Length; i++)
         {
-            if (i > 0) paragraph.Inlines.Add(new LineBreak());
-            LinkUi.AddLinkedText(paragraph.Inlines, lines[i]);
+            if (i > 0) paragraph.Lines().Add(new LineBreak());
+            LinkUi.AddLinkedText(paragraph.Lines(), lines[i]);
         }
     }
-    private void ChannelRightClick(object sender, MouseButtonEventArgs e)
+    private void ChannelRightClick(object? sender, PointerPressedEventArgs e)
     {
-        if (sender is not ComboBoxItem item || item.Content is not ChannelChoice choice) return;
+        if (!e.GetCurrentPoint(_channelBox).Properties.IsRightButtonPressed) return;
+        var item = (e.Source as Visual)?.FindAncestorOfType<ComboBoxItem>(true);
+        if (item is null || item.DataContext is not ChannelChoice choice) return;
         e.Handled = true;
         _channelBox.IsDropDownOpen = false;
         string header = choice.Kind switch
@@ -399,17 +397,16 @@ internal sealed class JabberChatWindow : Window
         };
         var menu = new ContextMenu
         {
-            PlacementTarget = this,
-            Placement = System.Windows.Controls.Primitives.PlacementMode.MousePoint,
-            Background = (Brush)FindResource("BrushCard"),
-            Foreground = (Brush)FindResource("BrushText"),
-            BorderBrush = (Brush)FindResource("BrushLine")
+            Placement = PlacementMode.Pointer,
+            Background = Theme.Get("BrushCard", Brushes.Gray),
+            Foreground = Theme.Get("BrushText", Brushes.Gray),
+            BorderBrush = Theme.Get("BrushLine", Brushes.Gray)
         };
-        var remove = new MenuItem { Header = header, Foreground = (Brush)FindResource("BrushText") };
+        var remove = new MenuItem { Header = header, Foreground = Theme.Get("BrushText", Brushes.Gray) };
         remove.Click += async (_, _) => await RemoveChannelAsync(choice);
         menu.Items.Add(remove);
         // Open after the dropdown has closed, so its own click handling can't dismiss the menu.
-        Dispatcher.BeginInvoke(new Action(() => menu.IsOpen = true), DispatcherPriority.Input);
+        Dispatcher.UIThread.Post(() => menu.Open(_channelBox), DispatcherPriority.Input);
     }
     private async Task RemoveChannelAsync(ChannelChoice choice)
     {
@@ -450,21 +447,21 @@ internal sealed class JabberChatWindow : Window
     private void ShowNotice(string message)
     {
         _noticeActive = true;
-        _topicHost.Visibility = Visibility.Visible;
-        _topic.Inlines.Clear();
-        _topic.Inlines.Add(new Run(message) { Foreground = Theme.Danger });
+        _topicHost.IsVisible = true;
+        _topic.Lines().Clear();
+        _topic.Lines().Add(new Run(message) { Foreground = Theme.Danger });
         _noticeTimer.Stop();
         _noticeTimer.Start();
     }
     private void ShowTopic(string topic)
     {
-        _topic.Inlines.Clear();
+        _topic.Lines().Clear();
         if (string.IsNullOrWhiteSpace(topic))
         {
-            _topicHost.Visibility = Visibility.Collapsed;
+            _topicHost.IsVisible = false;
             return;
         }
-        _topicHost.Visibility = Visibility.Visible;
+        _topicHost.IsVisible = true;
         var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (Match match in TopicFields.Matches(topic))
             fields[match.Groups["key"].Value] = match.Groups["value"].Value.Trim();
@@ -478,13 +475,13 @@ internal sealed class JabberChatWindow : Window
         foreach (string key in new[] { "FC", "Status", "Doctrine" })
         {
             if (!fields.TryGetValue(key, out string? value) || value.Length == 0) continue;
-            if (!first) _topic.Inlines.Add(new Run("   "));
+            if (!first) _topic.Lines().Add(new Run("   "));
             first = false;
-            _topic.Inlines.Add(new Run(key + ": ") { Foreground = Theme.Muted });
+            _topic.Lines().Add(new Run(key + ": ") { Foreground = Theme.Muted });
             if (key.Equals("Doctrine", StringComparison.OrdinalIgnoreCase)) LinkUi.AddDoctrine(_topic, value);
             else if (key.Equals("FC", StringComparison.OrdinalIgnoreCase))
-                _topic.Inlines.Add(new Run(value) { FontWeight = FontWeights.Bold, Foreground = Theme.Accent });
-            else _topic.Inlines.Add(new Run(value) { Foreground = StatusBrush(value) });
+                _topic.Lines().Add(new Run(value) { FontWeight = FontWeight.Bold, Foreground = Theme.Accent });
+            else _topic.Lines().Add(new Run(value) { Foreground = StatusBrush(value) });
         }
     }
     private void AddTopicText(string text)
@@ -492,13 +489,13 @@ internal sealed class JabberChatWindow : Window
         int cursor = 0;
         foreach (Match match in StatusWords.Matches(text))
         {
-            if (match.Index > cursor) LinkUi.AddLinkedText(_topic.Inlines, text[cursor..match.Index]);
-            _topic.Inlines.Add(new Run(match.Value) { Foreground = StatusBrush(match.Value) });
+            if (match.Index > cursor) LinkUi.AddLinkedText(_topic.Lines(), text[cursor..match.Index]);
+            _topic.Lines().Add(new Run(match.Value) { Foreground = StatusBrush(match.Value) });
             cursor = match.Index + match.Length;
         }
-        if (cursor < text.Length) LinkUi.AddLinkedText(_topic.Inlines, text[cursor..]);
+        if (cursor < text.Length) LinkUi.AddLinkedText(_topic.Lines(), text[cursor..]);
     }
-    private static Brush StatusBrush(string value) => value.Trim().ToUpperInvariant() switch
+    private static IBrush StatusBrush(string value) => value.Trim().ToUpperInvariant() switch
     {
         "GREEN" => Theme.Success,
         "THREATS INCOMING" or "BLUE" => Theme.Info,
@@ -508,3 +505,4 @@ internal sealed class JabberChatWindow : Window
         _ => Brushes.LightGray
     };
 }
+

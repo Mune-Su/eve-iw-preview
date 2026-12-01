@@ -2,10 +2,9 @@
 // Copyright (C) 2026 Mune-Su
 // SPDX-License-Identifier: GPL-3.0-only
 // This program is free software, licensed under the GNU GPL version 3. It comes with NO WARRANTY. See the LICENSE file.
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Interop;
-using System.Windows.Media;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Media;
 using AUTZ.IronWorks.Preview.Core;
 
 namespace AUTZ.IronWorks.Preview.Views;
@@ -16,15 +15,15 @@ public sealed class StatusBadgeWindow : Window
     private readonly TextBlock _text = new()
     {
         FontSize = 12,
-        FontWeight = FontWeights.Bold,
+        FontWeight = FontWeight.Bold,
         Foreground = Brushes.White
     };
 
     public StatusBadgeWindow(string text)
     {
-        WindowStyle = WindowStyle.None;
-        ResizeMode = ResizeMode.NoResize;
-        AllowsTransparency = true;
+        SystemDecorations = SystemDecorations.None;
+        CanResize = false;
+        TransparencyLevelHint = new[] { WindowTransparencyLevel.Transparent };
         Background = Brushes.Transparent;
         ShowInTaskbar = false;
         ShowActivated = false;
@@ -42,20 +41,20 @@ public sealed class StatusBadgeWindow : Window
             Padding = new Thickness(12, 5, 12, 5),
             Child = _text
         };
-        SourceInitialized += (_, _) =>
+        Opened += (_, _) =>
         {
-            nint hwnd = new WindowInteropHelper(this).Handle;
-            int style = NativeMethods.GetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE);
-            NativeMethods.SetWindowLong(hwnd, NativeMethods.GWL_EXSTYLE,
-                style | NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE);
+            Win32Host.AddExStyle(this, NativeMethods.WS_EX_TRANSPARENT | NativeMethods.WS_EX_TOOLWINDOW | NativeMethods.WS_EX_NOACTIVATE);
+            PlaceTopCentre();
         };
-        Loaded += (_, _) => PlaceTopCentre();
+        SizeChanged += (_, _) => PlaceTopCentre();
     }
 
     private void PlaceTopCentre()
     {
-        var area = SystemParameters.WorkArea;
-        Left = area.Left + (area.Width - ActualWidth) / 2;
-        Top = area.Top + 6;
+        // physical pixels: the work area from Windows, the badge's size scaled by this monitor's DPI
+        var area = Win32Host.PrimaryMonitor().WorkArea;
+        double scale = RenderScaling;
+        int width = (int)Math.Round(Bounds.Width * scale);
+        Position = new PixelPoint(area.X + (area.Width - width) / 2, area.Y + (int)Math.Round(6 * scale));
     }
 }
