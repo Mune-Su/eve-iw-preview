@@ -1,5 +1,7 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.19.90 - Build fix for the HISA map renderer
+- Fixed the build: the app no longer compiles the bundled HISA map renderer's files a second time ("Duplicate attribute" errors). HISA is built only as its own project.
 ## v0.19.89 - Full Avalonia interface
 - The whole interface now runs on Avalonia: every window, the tray icon, dialogs, hotkey recording and the thumbnail overlays no longer use WPF or Windows Forms.
 - Dialogs, the profile/group/layout name prompts and the unsaved-changes question on closing Configuration work the same way, but no longer freeze the app while open.

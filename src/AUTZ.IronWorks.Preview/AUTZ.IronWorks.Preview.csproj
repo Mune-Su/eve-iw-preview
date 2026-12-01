@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>EVE-IW-Preview</AssemblyName>
     <RootNamespace>AUTZ.IronWorks.Preview</RootNamespace>
-    <Version>0.19.89</Version>
+    <Version>0.19.90</Version>
     <Product>EVE-IW-Preview</Product>
     <Company>AUTZ IronWorks</Company>
     <Authors>AUTZ IronWorks</Authors>
@@ -31,6 +31,15 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.7" />
     <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.7" />
     <PackageReference Include="Avalonia.Controls.ColorPicker" Version="11.3.7" />
+  </ItemGroup>
+  <!-- HISA sits inside this folder but is its own project (referenced below): never compile its sources or its obj\ output here,
+       or the app gets HISA's code and assembly attributes twice ("Duplicate ... attribute"). -->
+  <ItemGroup>
+    <Compile Remove="ThirdParty\**" />
+    <None Remove="ThirdParty\**" />
+    <EmbeddedResource Remove="ThirdParty\**" />
+    <AvaloniaXaml Remove="ThirdParty\**" />
+    <AvaloniaResource Remove="ThirdParty\**" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="ThirdParty\HISA\Hisa.Rendering\Hisa.Rendering.csproj" />
