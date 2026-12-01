@@ -1,5 +1,8 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.19.94 - HISA map layouts
+- The HISA map styles now place systems the way HISA does: the universe and region overview use CCP's flat 2D map, and each region uses HISA's hand-made region layout (with the neighbouring systems around it). Wormhole systems, which have no 2D position, are left off the universe view as in HISA.
+- HISA's map positions and region layouts ship inside the app (MIT, credited in THIRD-PARTY-NOTICES.md).
 ## v0.19.93 - Build warning clean-up
 - Cleaned up the build warnings: empty text boxes, the Jabber message box and the map status line are handled safely, and the map search no longer runs as an empty async task.
 ## v0.19.92 - Window outline, Jabber drop-down and map fixes
