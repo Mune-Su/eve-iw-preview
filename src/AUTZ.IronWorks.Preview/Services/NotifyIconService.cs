@@ -131,16 +131,18 @@ public sealed class NotifyIconService : IDisposable
         _icon.DoubleClick += (_, _) => manager.OpenSettings();
 
         // alerts and confirmations appear as Windows notifications from the tray icon
-        manager.Toast += (title, text) => _icon.ShowBalloonTip(4000, title, text, Forms.ToolTipIcon.Info);
+        manager.Toast += (title, text) => Balloon(title, text, 4000);
 
         JabberHub.Instance.Received += ping =>
         {
             if (!JabberHub.Instance.Config.Notify) { Log.Debug("JABBER", "notification skipped: disabled"); return; }
             Log.Debug("JABBER", "notification queued");
             Application.Current.Dispatcher.BeginInvoke(new Action(() =>
-                _icon.ShowBalloonTip(6000, "Jabber Ping", ping.Body.Length > 160 ? ping.Body[..160] : ping.Body, Forms.ToolTipIcon.Info)));
+                Balloon("Jabber Ping", ping.Body.Length > 160 ? ping.Body[..160] : ping.Body, 6000)));
         };
-        _icon.BalloonTipClicked += (_, _) => JabberHub.OpenWindow();
+        _icon.BalloonTipShown += (_, _) => Log.Debug("TRAY", "balloon shown by Windows");
+        _icon.BalloonTipClosed += (_, _) => Log.Debug("TRAY", "balloon closed");
+        _icon.BalloonTipClicked += (_, _) => { Log.Debug("TRAY", "balloon clicked"); JabberHub.OpenWindow(); };
         // Windows only lists the icon (so it can be pinned to the taskbar) a moment after it first appears: keep trying for a few seconds
         if (manager.State.PinTrayIcon)
         {
@@ -151,6 +153,24 @@ public sealed class NotifyIconService : IDisposable
             };
             _pinTimer.Start();
         }
+    }
+
+    /// <summary>
+    /// Shows a tray balloon and, while Detailed logging is on, records where it was shown and watches
+    /// for any window that appears at the same moment (a brief white flash, for example).
+    /// </summary>
+    private void Balloon(string title, string text, int milliseconds)
+    {
+        try
+        {
+            NativeMethods.GetCursorPos(out var cursor);
+            Log.Debug("TRAY", $"balloon '{title}' ({text.Length} chars) on {FlashWatch.ScreenName(cursor.X, cursor.Y)}; " +
+                              $"cursor {cursor.X},{cursor.Y}; foreground={Log.Win(NativeMethods.GetForegroundWindow())}");
+        }
+        catch (Exception ex) { Log.Debug("TRAY", "balloon description failed: " + ex.GetType().Name); }
+        // Snapshot the screen before Windows shows anything, then log whatever new window appears.
+        FlashWatch.Start("a tray balloon");
+        _icon.ShowBalloonTip(milliseconds, title, text, Forms.ToolTipIcon.Info);
     }
 
     /// <summary>The Disable Switcher submenu: all clients at once, then one line per client (ticked = the switcher leaves it alone).</summary>

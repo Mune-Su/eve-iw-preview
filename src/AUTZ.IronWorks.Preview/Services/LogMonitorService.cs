@@ -31,6 +31,7 @@ public sealed record LogConfig(
     int MiningIdleSeconds,
     string[] Keywords,
     bool SystemName,
+    bool TrackCharacters,
     bool MiningManualStop);
 
 /// <summary>Kind is one of LogMonitorService.Kinds, or "keyword".</summary>
@@ -69,7 +70,7 @@ public sealed class LogMonitorService : IDisposable
     private const int MaxLogFiles = 80;                                                    // per kind (game / chat)
     private readonly Dictionary<string, Queue<double>> _miningGaps = new(StringComparer.OrdinalIgnoreCase);   // recent seconds between mining lines, per character
     private Timer? _timer;
-    private LogConfig _config = new(false, "", "", 1000, true, false, false, false, false, false, false, false, false, false, false, false, 60, Array.Empty<string>(), false, true);
+    private LogConfig _config = new(false, "", "", 1000, true, false, false, false, false, false, false, false, false, false, false, false, 60, Array.Empty<string>(), false, false, true);
 
     /// <summary>Every alert kind, in the order they are listed in Configuration.</summary>
     public static readonly string[] Kinds =
@@ -99,7 +100,7 @@ public sealed class LogMonitorService : IDisposable
         {
             bool restart = config.Enabled != _config.Enabled || config.PollMs != _config.PollMs ||
                            config.GameFolder != _config.GameFolder || config.ChatFolder != _config.ChatFolder ||
-                           config.SystemName != _config.SystemName;
+                           config.SystemName != _config.SystemName || config.TrackCharacters != _config.TrackCharacters;
             _config = config;
             if (!restart) return;
 
@@ -138,7 +139,8 @@ public sealed class LogMonitorService : IDisposable
             {
                 _lastScan = DateTime.UtcNow;
                 ScanFolder(string.IsNullOrWhiteSpace(config.GameFolder) ? DefaultGameFolder : config.GameFolder, false);
-                if (config.SystemName)
+                bool watchChat = config.SystemName || config.TrackCharacters;   // map tracking must not depend on thumbnail labels
+                if (watchChat)
                     ScanFolder(string.IsNullOrWhiteSpace(config.ChatFolder) ? DefaultChatFolder : config.ChatFolder, true);
                 _initialScanDone = true;
 
@@ -146,7 +148,8 @@ public sealed class LogMonitorService : IDisposable
                 int chats = _tails.Values.Count(t => t.IsChat);
                 Status = games == 0 && chats == 0
                     ? "No recent log files found. Check the folders below and that EVE is writing logs."
-                    : $"Watching {games} game log(s)" + (config.SystemName ? $" and {chats} chat log(s)." : ".");
+                    : $"Watching {games} game log(s)" + (watchChat ? $" and {chats} chat log(s)" +
+                        (!config.SystemName && config.TrackCharacters ? " for character positions" : "") + "." : ".");
             }
 
             foreach (var tail in _tails.Values.ToList()) ReadNew(tail, config);

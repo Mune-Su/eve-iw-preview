@@ -27,6 +27,10 @@ internal static class DoctrineLinks
         ["Siegefleet"] = "https://goonfleet.com/index.php/topic/344458-active-strat-siegefleet-40-torp-bombers/",
         ["Torp Bombers"] = "https://goonfleet.com/index.php/topic/344458-active-strat-siegefleet-40-torp-bombers/",
         ["CONTRACEPTORS"] = "https://goonfleet.com/index.php/topic/372184-active-strat-contraceptors/",
-        ["Crusader"] = "https://goonfleet.com/index.php/topic/372184-active-strat-contraceptors/"
+        ["Crusader"] = "https://goonfleet.com/index.php/topic/372184-active-strat-contraceptors/",
+        ["Crusaders"] = "https://goonfleet.com/index.php/topic/372184-active-strat-contraceptors/",
+        ["Thrasher Fleet Issue"] = "https://goonfleet.com/index.php/topic/349435-active-peacetime-tfis/",
+        ["Thrasher"] = "https://goonfleet.com/index.php/topic/349435-active-peacetime-tfis/",
+        ["TFI"] = "https://goonfleet.com/index.php/topic/349435-active-peacetime-tfis/"
     };
 }

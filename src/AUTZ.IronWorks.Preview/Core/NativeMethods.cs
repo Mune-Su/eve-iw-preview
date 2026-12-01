@@ -19,6 +19,7 @@ internal static class NativeMethods
     [DllImport("user32.dll")] internal static extern bool IsHungAppWindow(nint hWnd);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern int GetWindowText(nint hWnd, StringBuilder text, int count);
     [DllImport("user32.dll")] internal static extern int GetWindowTextLength(nint hWnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern int GetClassName(nint hWnd, StringBuilder text, int count);
     [DllImport("user32.dll")] internal static extern nint GetForegroundWindow();
     [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(nint hWnd);
     [DllImport("user32.dll")] internal static extern void SwitchToThisWindow(nint hWnd, bool altTab);

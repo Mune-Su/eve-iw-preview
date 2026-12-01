@@ -27,7 +27,8 @@ public partial class SettingsWindow : Window
     private const int PageGroups_ = 3;          // the character groups and Find Running Clients
     private const int PageHotkeys_ = 4;
     private const int PageAlerts_ = 5;          // notifications and log monitoring
-    private const int PageMemory_ = 9;          // the Performance page: features, memory, client speed, top programs, exclusions
+    private const int PageIntelSettings_ = 6;   // Intel: Jabber login and chat-log channels
+    private const int PageMemory_ = 7;          // the Performance page: features, memory, client speed, top programs, exclusions
 
     private const int MaxSlotRows = 20;
     private const int MaxThumbRows = 60;
@@ -199,10 +200,8 @@ public partial class SettingsWindow : Window
         CaptureBaseline(_shownProfile);
         _stateBaseline = StateSnapshot();
         var jabber = JabberHub.Instance;
-        var jidParts = jabber.Config.Login.Split('@', 2);
-        JabberUsername.Text = jidParts[0];
-        JabberDomain.Text = jidParts.Length == 2 ? jidParts[1] : "";
         SetJabberStatus();
+        LoadJabberFrom();
         jabber.Changed += JabberChanged;
         SelectPage(0);
         
@@ -243,6 +242,9 @@ public partial class SettingsWindow : Window
     private Control NewControl(string name) =>
         FindName(name) as Control ?? throw new InvalidOperationException("Missing settings card: " + name);
 
+    private CheckBox JabberCheck(string name) =>
+        FindName(name) as CheckBox ?? throw new InvalidOperationException("Missing Jabber checkbox: " + name);
+
     private void BuildNav()
     {
         _pages.Add(new PageDef("General", PageGeneral, new Control[] { CardStartup, CardComponents, CardWhatsNew }));
@@ -251,17 +253,20 @@ public partial class SettingsWindow : Window
         _pages.Add(new PageDef("Grouping", PageGroups, new Control[] { CardRoster, CardScan, CardClientOrder }));
         _pages.Add(new PageDef("Hotkeys", PageHotkeys, new Control[] { CardCycling, CardHotkeyOptions, CardSlotKeys, CardCharActions, CardSkipped, CardProfileKeys, CardOtherKeys }));
         _pages.Add(new PageDef("Alerts", PageAlerts, new Control[] { CardNotifyMain, CardLogEvents, CardLogMain }));
-        _pages.Add(new PageDef("Map", NewPage("PageMap"), new Control[] { NewControl("CardMapSetup") }));
-        _pages.Add(new PageDef("Intel", NewPage("PageIntel"), new Control[] { NewControl("CardIntelSetup") }));
-        _pages.Add(new PageDef("Jabber", NewPage("PagePings"), Array.Empty<Control>()));
+        _pages.Add(new PageDef("Settings", NewPage("PageIntelSettings"), new Control[] { NewControl("CardIntelSettings") }));
         _pages.Add(new PageDef("Performance", PageMemory, new Control[] { CardMemoryNow, CardPerformance, CardMemoryTop, CardMemoryKeep }));
         _pages.Add(new PageDef("Diagnostics", PageDiagnostics, new Control[] { CardFiles, CardDiagnostics }));
         if (AdminAccess.IsOwner) _pages.Add(new PageDef("Admin", PageAdmin, new Control[] { NewControl("CardOwnerTrace") }));
         _pages.Add(new PageDef("About", PageAbout, new Control[] { CardAbout }));
         AddNavPage(0, NavPanel, false);
         AddNavGroup("Switcher", 1, 5);
-        AddNavGroup("Intel", 6, 8);
-        for (int i = 9; i < _pages.Count; i++) AddNavPage(i, NavPanel, false);
+        AddNavGroup("Intel", 6, 6);
+        var intel = _navGroups["Intel"];
+        AddNavAction(intel, "Scanner", () => OpenIntel_Click(this, new RoutedEventArgs()));
+        AddNavAction(intel, "Map", () => OpenMap_Click(this, new RoutedEventArgs()));
+        AddNavAction(intel, "Pings", () => JabberOpen_Click(this, new RoutedEventArgs()));
+        AddNavAction(intel, "Jabber", () => JabberChat_Click(this, new RoutedEventArgs()));
+        for (int i = 7; i < _pages.Count; i++) AddNavPage(i, NavPanel, false);
     }
 
     private void AddNavGroup(string title, int first, int last)
@@ -314,12 +319,33 @@ public partial class SettingsWindow : Window
         _navBars.Add(bar);
         _navTexts.Add(text);
     }
+    /// <summary>A left-pane item that opens a popout instead of selecting a settings page.</summary>
+    private void AddNavAction(Panel parent, string title, Action action)
+    {
+        var bar = new Border { Width = 3, CornerRadius = new CornerRadius(2, 0, 0, 2), Background = Brushes.Transparent };
+        var text = new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeights.Bold,
+            Margin = new Thickness(23, 9, 10, 9), VerticalAlignment = VerticalAlignment.Center,
+            Foreground = Theme.Muted };
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(text, 1);
+        grid.Children.Add(bar);
+        grid.Children.Add(text);
+        var item = new Border { Child = grid, Background = Brushes.Transparent, BorderBrush = Brushes.Transparent,
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3),
+            Margin = new Thickness(0, 0, 0, 3), Cursor = Cursors.Hand };
+        item.MouseLeftButtonUp += (_, _) => action();
+        item.MouseEnter += (_, _) => { item.Background = Theme.Card; text.Foreground = Theme.Text; };
+        item.MouseLeave += (_, _) => { item.Background = Brushes.Transparent; text.Foreground = Theme.Muted; };
+        parent.Children.Add(item);
+    }
     private void SelectPage(int index)
     {
         if (index < 0 || index >= _pages.Count) return;
         bool leavingThumbs = _pageIndex == PageGroups_ && index != PageGroups_;     // the character list is on this page
         _pageIndex = index;
-        string? group = index >= 1 && index <= 5 ? "Switcher" : null;
+        string? group = index >= 1 && index <= 5 ? "Switcher" : index == 6 ? "Intel" : null;
         if (group is not null && _navGroups.TryGetValue(group, out var children))
         {
             children.Visibility = Visibility.Visible;
@@ -521,6 +547,7 @@ public partial class SettingsWindow : Window
         BuildAlertRows(s);
         UpdateMiningRow();
         LogKeywordsBox.Text = (s.LogKeywords ?? "").Replace("\r", "").Replace("\n", Environment.NewLine);
+        IntelChannelsBox.Text = string.Join(Environment.NewLine, s.IntelChannels ?? new List<string>());
         LogSystemBox.IsChecked = s.ShowSystemName;
         LogStatusText.Text = _manager.LogStatus;
 
@@ -1663,8 +1690,8 @@ public partial class SettingsWindow : Window
     private void TestNotify_Click(object sender, RoutedEventArgs e)
     {
         if (!TryApply()) return;
-        _manager.TestNotification(_work.Clone());
-        SetStatus("Test alert sent.", false);
+        bool sent = _manager.TestNotification(_work.Clone());
+        SetStatus(sent ? "Test alert sent." : "Turn on Enable Alerts before sending a test.", false);
     }
 
     private string? BrowseFolder(string current)
@@ -1686,8 +1713,8 @@ public partial class SettingsWindow : Window
         if (folder is not null) ChatFolderBox.Text = folder;
     }
 
-    private void OpenMap_Click(object sender, RoutedEventArgs e) => new NewEdenMapWindow { Owner = this }.Show();
-    private void OpenIntel_Click(object sender, RoutedEventArgs e) => new IntelWindow { Owner = this }.Show();
+    private void OpenMap_Click(object sender, RoutedEventArgs e) => new NewEdenMapWindow(_manager) { Owner = this }.Show();
+    private void OpenIntel_Click(object sender, RoutedEventArgs e) => new IntelWindow(_work.Clone()) { Owner = this }.Show();
     private void JabberChanged() => Dispatcher.BeginInvoke(new Action(() => SetJabberStatus()));
     // Green tick or red cross for the live Jabber connection, followed by the status text.
     private void SetJabberStatus(string? text = null)
@@ -1695,41 +1722,68 @@ public partial class SettingsWindow : Window
         var jabber = JabberHub.Instance;
         bool ok = jabber.IsConnected;
         JabberStatus.Inlines.Clear();
-        JabberStatus.Inlines.Add(new System.Windows.Documents.Run(ok ? "\u2714 " : "\u2716 ")
-            { FontFamily = new FontFamily("Segoe UI Symbol"), Foreground = (Brush)FindResource(ok ? "BrushSuccess" : "BrushDanger") });
+        JabberStatus.Inlines.Add(new System.Windows.Documents.Run(jabber.StatusGlyph + " ")
+            { FontFamily = new FontFamily("Segoe UI Symbol"), Foreground = (Brush)FindResource(ok ? "BrushSuccess" : jabber.IsBusy ? "BrushMuted" : "BrushDanger") });
         JabberStatus.Inlines.Add(new System.Windows.Documents.Run(text ?? jabber.Status));
     }
-    private void JabberSave_Click(object sender, RoutedEventArgs e)
+    private void LoadJabberFrom()
+    {
+        var config = JabberHub.Instance.Config;
+        string[] parts = config.Login.Split('@', 2);
+        JabberUsername.Text = parts[0];
+        JabberDomain.Text = parts.Length == 2 ? parts[1] : "";
+        JabberCheck("JabberRememberBox").IsChecked = config.RememberPassword;
+        JabberCheck("JabberAutoConnectBox").IsChecked = config.AutoConnect;
+        JabberCheck("JabberNotifyBox").IsChecked = config.Notify;
+    }
+    /// <summary>Saves the Jabber form. Quiet mode is used by the main Apply / Save buttons.</summary>
+    private bool SaveJabberSettings(bool report)
     {
         try
         {
             var existing = JabberHub.Instance.Config;
-            var username = JabberUsername.Text.Trim();
-            var domain = JabberDomain.Text.Trim();
-            if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(domain) || username.Contains('@') || domain.Contains('@'))
+            string username = JabberUsername.Text.Trim();
+            string domain = JabberDomain.Text.Trim();
+            string login;
+            if (username.Length == 0 && domain.Length == 0 && existing.Login.Length == 0) login = "";
+            else if (username.Length == 0 || domain.Length == 0 || username.Contains('@') || domain.Contains('@'))
             {
-                Dialogs.Info(this, "Enter a username and domain separately.");
-                return;
+                if (report) Dialogs.Info(this, "Enter a username and domain separately.");
+                return false;
             }
-            JabberHub.Instance.Save(new JabberConfig { Login = username + "@" + domain,
-                Resource = existing.Resource, RememberPassword = true,
-                AutoConnect = existing.AutoConnect, Notify = existing.Notify }, JabberPassword.Password);
+            else login = username + "@" + domain;
+
+            bool remember = JabberCheck("JabberRememberBox").IsChecked == true;
+            JabberHub.Instance.Save(new JabberConfig
+            {
+                Login = login,
+                Resource = existing.Resource,
+                RememberPassword = remember,
+                AutoConnect = JabberCheck("JabberAutoConnectBox").IsChecked == true,
+                Notify = JabberCheck("JabberNotifyBox").IsChecked == true,
+                Tabs = existing.Tabs.ToList(),
+                PasswordProtected = existing.PasswordProtected
+            }, JabberPassword.Password);
             JabberPassword.Clear();
-            SetJabberStatus("Saved");
+            if (report) SetJabberStatus("Saved");
+            return true;
         }
-        catch (Exception ex) { Dialogs.Info(this, "Jabber settings could not be saved: " + ex.Message); }
+        catch (Exception ex)
+        {
+            if (report) Dialogs.Info(this, "Jabber settings could not be saved: " + ex.Message);
+            return false;
+        }
     }
+    private void JabberSave_Click(object sender, RoutedEventArgs e) => SaveJabberSettings(true);
     private void JabberConnect_Click(object sender, RoutedEventArgs e)
-      {
-          if (string.IsNullOrWhiteSpace(JabberUsername.Text) || string.IsNullOrWhiteSpace(JabberDomain.Text) ||
-              JabberUsername.Text.Contains('@') || JabberDomain.Text.Contains('@'))
-          {
-              Dialogs.Info(this, "Enter a username and domain separately.");
-              return;
-          }
-          JabberSave_Click(sender, e);
-          JabberHub.Instance.Connect();
-      }
+    {
+        if (!SaveJabberSettings(false))
+        {
+            Dialogs.Info(this, "Enter a username and domain separately.");
+            return;
+        }
+        JabberHub.Instance.Connect();
+    }
     private void JabberDisconnect_Click(object sender, RoutedEventArgs e) => JabberHub.Instance.Disconnect();
     private void JabberChat_Click(object sender, RoutedEventArgs e) => JabberHub.OpenChat();
     private void JabberOpen_Click(object sender, RoutedEventArgs e) => JabberHub.OpenWindow();
@@ -1996,6 +2050,7 @@ public partial class SettingsWindow : Window
     private bool Push(bool save)
     {
         if (!TryApply()) return false;
+        if (!SaveJabberSettings(false)) return false;
         StoreProfileHotkeyEdit();
         ReadGlobalState();
         _edited[_shownProfile] = _work;
@@ -3097,6 +3152,11 @@ public partial class SettingsWindow : Window
         ReadAlertRows(_work);
         _work.LogKeywords = string.Join("\n", LogKeywordsBox.Text
             .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+        var channels = IntelChannelsBox.Text.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        if (channels.Any(c => c.Length > 100 || c.Contains('/') || c.Contains('\\')))
+            return Fail(PageIntelSettings_, "Each Intel channel must be 1 to 100 characters and can't contain a path separator.");
+        _work.IntelChannels = channels.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        _work.IntelChannelsMigrated = true;
         _work.ShowSystemName = LogSystemBox.IsChecked == true;
 
         // drop per-character entries that hold nothing (saved positions of "[client N]" entries are kept)

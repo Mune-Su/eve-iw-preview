@@ -120,13 +120,17 @@ public static class ProfileStore
 
     public static AppSettings Load(string name)
     {
+        AppSettings settings;
         try
         {
-            if (File.Exists(PathFor(name)))
-                return Migrate(JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(PathFor(name))) ?? new AppSettings());
+            settings = File.Exists(PathFor(name))
+                ? JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(PathFor(name))) ?? new AppSettings()
+                : new AppSettings();
         }
-        catch { }
-        return Migrate(new AppSettings());
+        catch { settings = new AppSettings(); }
+        Migrate(settings);
+        Save(name, settings);   // persist one-time migrations (including the default intel channel)
+        return settings;
     }
 
     /// <summary>Moves colours that were still an older default (navy / amber, or the charcoal / burnt-orange of v0.8.0) over to the website's palette.</summary>
@@ -134,6 +138,27 @@ public static class ProfileStore
     {
         static bool Is(string value, params string[] olds) => olds.Any(o => value.Equals(o, StringComparison.OrdinalIgnoreCase));
         s.EnsureGroups();      // profiles from before the groups existed get a "Default" group built from what they had
+        s.IntelChannels ??= new List<string>();
+        if (!s.IntelChannelsMigrated)
+        {
+            // Intel channels used to live in one global file. Copy them once into the profile that opens them.
+            try
+            {
+                string old = Path.Combine(Folder, "intel-channels.json");
+                if (File.Exists(old))
+                    foreach (string channel in JsonSerializer.Deserialize<List<string>>(File.ReadAllText(old)) ?? new())
+                        if (!string.IsNullOrWhiteSpace(channel) && !s.IntelChannels.Contains(channel, StringComparer.OrdinalIgnoreCase))
+                            s.IntelChannels.Add(channel.Trim());
+            }
+            catch { }
+            s.IntelChannelsMigrated = true;
+        }
+        if (!s.DefaultIntelChannelSeeded)
+        {
+            // Give existing profiles the alliance intel channel once. It stays editable/removable in Settings.
+            if (s.IntelChannels.Count == 0) s.IntelChannels.Add("fareast.imperium");
+            s.DefaultIntelChannelSeeded = true;
+        }
         if (!s.ClickOptionsSplit)
         {
             // login screens used to be clickable only while character thumbnails were too: keep that behaviour for old profiles

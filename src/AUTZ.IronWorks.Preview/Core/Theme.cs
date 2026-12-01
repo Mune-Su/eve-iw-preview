@@ -36,6 +36,8 @@ internal static class Theme
     public static Brush Selected => Get("BrushSelected", Brushes.Transparent);
     public static Brush Success => Get("BrushSuccess", Brushes.LimeGreen);
     public static Brush Danger => Get("BrushDanger", Brushes.IndianRed);
+    public static Brush Info => Get("BrushInfo", Brushes.DeepSkyBlue);
+    public static Brush Yellow => Get("BrushYellow", Brushes.Gold);
 }
 
 internal static class AppInfo

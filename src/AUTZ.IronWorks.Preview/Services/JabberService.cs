@@ -28,7 +28,14 @@ internal sealed class JabberConfig
     public string Resource { get; set; } = "";
     public bool RememberPassword { get; set; } = true;
     public bool AutoConnect { get; set; }
-    public bool Notify { get; set; } = true;
+    /// <summary>Windows balloons for incoming Jabber pings. Off until the user asks for them.</summary>
+    public bool Notify { get; set; } = false;
+    /// <summary>Jabber rooms shown as tabs when the chat window opens.</summary>
+    public List<string> Tabs { get; set; } = new();
+    /// <summary>Friendly room names, so channel labels never show a full JID.</summary>
+    public Dictionary<string, string> RoomNames { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Contacts removed from the dropdown; the server roster must not add them back.</summary>
+    public List<string> HiddenContacts { get; set; } = new();
     public string PasswordProtected { get; set; } = "";
 }
 internal sealed class JabberService : IDisposable
@@ -40,6 +47,10 @@ internal sealed class JabberService : IDisposable
     public ParticipationStats? Participation { get; private set; }
     public DateTime ParticipationAt => _participationAt;
     public bool IsConnected => Status == "Connected";
+    /// <summary>True while the first connection or an automatic reconnect is still in progress.</summary>
+    public bool IsBusy => Status is "Connecting..." or "Reconnecting...";
+    /// <summary>✔ connected, … while connecting or reconnecting, ✖ when the connection is really down.</summary>
+    public string StatusGlyph => IsConnected ? "\u2714" : IsBusy ? "\u2026" : "\u2716";
     private static readonly System.Text.RegularExpressions.Regex MonthPattern = new(
         @"(?im)^[ \t]*(?:->[ \t]*)?This\s+Month\s*:(?<v>[^\r\n]*)$");
     private static readonly System.Text.RegularExpressions.Regex StrCount = new(@"(?i)(\d+)\s*STR\b");
@@ -138,7 +149,7 @@ internal sealed class JabberService : IDisposable
     public async Task<bool> RequestParticipationAsync()
     {
         RefreshParticipation();
-        if (Status != "Connected") return false;
+        if (!IsConnected) return false;
         DateTime sentAt = DateTime.UtcNow;
         lock (_gate)
         {
@@ -160,6 +171,7 @@ internal sealed class JabberService : IDisposable
 
     private CancellationTokenSource _stop = new();
     private Task? _runner;
+    private int _generation;      // identifies the current session, so an old runner can't change the live status
     private string _sessionPassword = "";
     private readonly object _gate = new();
     private List<JabberPing> _history = new();
@@ -188,6 +200,7 @@ internal sealed class JabberService : IDisposable
             {
                 string jid = ((string?)item.Attribute("jid") ?? "").Trim();
                 if (!jid.Contains('@') || (string?)item.Attribute("subscription") == "remove") continue;
+                if (Config.HiddenContacts.Any(x => x.Equals(jid, StringComparison.OrdinalIgnoreCase))) continue;
                 string name = ((string?)item.Attribute("name") ?? "").Trim();
                 if (name.Length == 0) name = jid.Split('@')[0];
                 string group = item.Elements().FirstOrDefault(x => x.Name.LocalName == "group")?.Value?.Trim() ?? "Contacts";
@@ -222,6 +235,29 @@ internal sealed class JabberService : IDisposable
     private readonly Dictionary<string,string> _roomTopics = new(StringComparer.OrdinalIgnoreCase);
     private static readonly string TopicsFile = Path.Combine(Folder, "topics.json");
     public string RoomTopic(string room) { lock (_gate) return _roomTopics.TryGetValue(room, out var topic) ? topic : ""; }
+    public string RoomName(string jid)
+    {
+        lock (_gate)
+        {
+            foreach (var pair in Config.RoomNames)
+                if (pair.Key.Equals(jid, StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(pair.Value))
+                    return pair.Value.Trim();
+        }
+        return "";
+    }
+    /// <summary>Remembers a friendly room name quietly: this must not re-trigger a chat refresh.</summary>
+    public void RememberRoomName(string jid, string name)
+    {
+        if (string.IsNullOrWhiteSpace(jid) || string.IsNullOrWhiteSpace(name)) return;
+        lock (_gate)
+        {
+            if (Config.RoomNames.TryGetValue(jid, out var old) &&
+                old.Equals(name.Trim(), StringComparison.OrdinalIgnoreCase)) return;
+            Config.RoomNames[jid] = name.Trim();
+        }
+        try { SaveConfigFile(); }
+        catch (Exception ex) { Log.Debug("JABBER", "room name save failed: " + ex.GetType().Name); }
+    }
     private void ReadRoomTopic(System.Xml.Linq.XElement message)
     {
         string room = ((string?)message.Attribute("from") ?? "").Split('/')[0];
@@ -251,7 +287,9 @@ internal sealed class JabberService : IDisposable
     public void AddContact(string jid)
     {
         jid = jid.Trim(); if (!jid.Contains('@')) throw new InvalidOperationException("Enter a full Jabber address.");
+        bool unhidden = Config.HiddenContacts.RemoveAll(x => x.Equals(jid, StringComparison.OrdinalIgnoreCase)) > 0;
         lock (_gate) _contacts.TryAdd(jid, new JabberContact(jid, jid.Split('@')[0], false));
+        if (unhidden) { try { SaveConfigFile(); } catch { } }
         SaveChatData(); ChatChanged?.Invoke();
     }
     public async Task JoinRoom(string room)
@@ -264,20 +302,52 @@ internal sealed class JabberService : IDisposable
     private async Task JoinRoomPresence(string room)
     {
         XmppDotNet.XmppClient? client; lock (_connectionGate) client = _client;
-        if (client is null || Status != "Connected") return;
+        if (client is null || !IsConnected) return;
         string nickname = Config.Login.Split('@')[0];
         await client.SendAsync(new XmppDotNet.Xmpp.Client.Presence { To = room + "/" + nickname });
     }
-    public void LeaveRoom(string room)
+    /// <summary>Removes a room locally and tells the server, so it is not re-joined after the next reconnect.</summary>
+    public async Task LeaveRoom(string room)
     {
-        lock (_gate) _rooms.Remove(room);
+        room = room.Trim();
+        if (room.Length == 0) return;
+        XmppDotNet.XmppClient? client; lock (_connectionGate) client = _client;
+        if (client is not null && IsConnected)
+        {
+            try
+            {
+                string nickname = Config.Login.Split('@')[0];
+                await client.SendAsync(new XmppDotNet.Xmpp.Client.Presence
+                {
+                    To = room + "/" + nickname,
+                    Type = PresenceType.Unavailable
+                });
+            }
+            catch (Exception ex) { Log.Debug("JABBER", "leave room presence failed: " + ex.GetType().Name); }
+        }
+        lock (_gate) { _rooms.Remove(room); _roomTopics.Remove(room); }
         SaveChatData(); ChatChanged?.Invoke();
+        Log.Debug("JABBER", "room removed; " + _rooms.Count + " rooms remain");
+    }
+    /// <summary>Removes a contact from the dropdown and remembers it, so the server roster doesn't add it back.</summary>
+    public void RemoveContact(string jid)
+    {
+        jid = jid.Trim();
+        if (jid.Length == 0) return;
+        bool removed;
+        lock (_gate) removed = _contacts.Remove(jid);
+        if (!Config.HiddenContacts.Any(x => x.Equals(jid, StringComparison.OrdinalIgnoreCase)))
+            Config.HiddenContacts.Add(jid);
+        try { SaveConfigFile(); } catch (Exception ex) { Log.Debug("JABBER", "hidden contact save failed: " + ex.GetType().Name); }
+        if (!removed) return;
+        SaveChatData(); ChatChanged?.Invoke();
+        Log.Debug("JABBER", "contact removed");
     }
     public async Task SendRoom(string room, string body)
     {
         if (string.IsNullOrWhiteSpace(body)) return;
         XmppDotNet.XmppClient? client; lock (_connectionGate) client = _client;
-        if (client is null || Status != "Connected") throw new InvalidOperationException("Jabber is disconnected.");
+        if (client is null || !IsConnected) throw new InvalidOperationException("Jabber is disconnected.");
         await client.SendAsync(new XmppDotNet.Xmpp.Client.Message { To = room, Type = MessageType.GroupChat, Body = body });
         lock (_gate) { _chats.Add(new JabberChatMessage(DateTime.Now, room, body, true)); TrimChats(); }
         SaveChatData(); ChatChanged?.Invoke();
@@ -293,7 +363,7 @@ internal sealed class JabberService : IDisposable
         if (string.IsNullOrWhiteSpace(body)) return;
         XmppDotNet.XmppClient? client;
         lock (_connectionGate) client = _client;
-        if (client is null || Status != "Connected") throw new InvalidOperationException("Jabber is disconnected.");
+        if (client is null || !IsConnected) throw new InvalidOperationException("Jabber is disconnected.");
         await client.SendAsync(new XmppDotNet.Xmpp.Client.Message
         {
             To = peer,
@@ -305,7 +375,9 @@ internal sealed class JabberService : IDisposable
     }
     private void TrimChats() { if (_chats.Count > 1000) _chats.RemoveRange(0, _chats.Count - 1000); }
     public JabberConfig Config { get; private set; } = new();
-    public string Status { get; private set; } = "Disconnected";
+    private readonly object _statusGate = new();
+    private string _status = "Disconnected";
+    public string Status { get { lock (_statusGate) return _status; } }
     public event Action? Changed;
     public event Action<JabberPing>? Received;
     public IReadOnlyList<JabberPing> History { get { lock (_gate) return _history.ToArray(); } }
@@ -316,6 +388,8 @@ internal sealed class JabberService : IDisposable
         try { if (File.Exists(RoomsFile)) foreach (var room in JsonSerializer.Deserialize<List<string>>(File.ReadAllText(RoomsFile)) ?? new()) _rooms.Add(room); } catch { }
         try { if (File.Exists(TopicsFile)) foreach (var pair in JsonSerializer.Deserialize<Dictionary<string,string>>(File.ReadAllText(TopicsFile)) ?? new()) _roomTopics[pair.Key] = pair.Value; } catch { }
         try { if (File.Exists(ConfigFile)) Config = JsonSerializer.Deserialize<JabberConfig>(File.ReadAllText(ConfigFile)) ?? new(); } catch { }
+        Config.RoomNames ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Config.HiddenContacts ??= new List<string>();
         try { if (File.Exists(HistoryFile)) _history = JsonSerializer.Deserialize<List<JabberPing>>(File.ReadAllText(HistoryFile)) ?? new(); } catch { }
         PruneChats();
         PruneHistory();
@@ -333,6 +407,11 @@ internal sealed class JabberService : IDisposable
 
         if (Config.AutoConnect) Connect();
     }
+    private void SaveConfigFile()
+    {
+        Directory.CreateDirectory(Folder);
+        File.WriteAllText(ConfigFile, JsonSerializer.Serialize(Config));
+    }
     public void Save(JabberConfig config, string? password)
     {
         if (password is { Length: > 0 }) _sessionPassword = password;
@@ -341,10 +420,22 @@ internal sealed class JabberService : IDisposable
                 ? Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(password), null, DataProtectionScope.CurrentUser))
                 : Config.PasswordProtected)
             : "";
-        Directory.CreateDirectory(Folder);
-        File.WriteAllText(ConfigFile, JsonSerializer.Serialize(config));
+        config.RoomNames ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pair in Config.RoomNames) config.RoomNames.TryAdd(pair.Key, pair.Value);
+        // The settings form doesn't edit the hidden-contact list; keep what the dropdown removal saved.
+        config.HiddenContacts ??= new List<string>();
+        if (config.HiddenContacts.Count == 0) config.HiddenContacts = Config.HiddenContacts.ToList();
         Config = config;
+        SaveConfigFile();
         Changed?.Invoke();
+    }
+    /// <summary>Saves just the chat tabs, leaving the saved login and password untouched.</summary>
+    public void SaveTabs(IEnumerable<string> tabs)
+    {
+        Config.Tabs = tabs.Where(x => !string.IsNullOrWhiteSpace(x))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Take(12).ToList();
+        try { SaveConfigFile(); }
+        catch (Exception ex) { Log.Debug("JABBER", "tab settings save failed: " + ex.GetType().Name); }
     }
     private string Password()
     {
@@ -354,11 +445,43 @@ internal sealed class JabberService : IDisposable
     }
     public void Connect()
     {
-        if (_runner is { IsCompleted: false }) { SetStatus("Already connecting or connected"); return; }
-        if (_stop.IsCancellationRequested) { _stop.Dispose(); _stop = new CancellationTokenSource(); }
-        _runner = Task.Run(() => Run(_stop.Token));
+        int generation;
+        CancellationTokenSource source;
+        lock (_connectionGate)
+        {
+            if (_runner is { IsCompleted: false })
+            {
+                // While connected or still coming up, a second click must not replace the live session.
+                // A session that is stuck reconnecting is replaced by a fresh one instead.
+                if (!_stop.IsCancellationRequested && Status != "Reconnecting...")
+                {
+                    Log.Debug("JABBER", "connect ignored: a session is already running");
+                    return;
+                }
+                // The old runner keeps its own cancelled token, so give the new one its own source.
+                if (!_stop.IsCancellationRequested) { _client = null; _stop.Cancel(); }
+                source = new CancellationTokenSource();
+                _stop = source;
+            }
+            else
+            {
+                if (_stop.IsCancellationRequested) _stop = new CancellationTokenSource();
+                source = _stop;
+            }
+            generation = ++_generation;
+            _runner = Task.Run(() => Run(source.Token, generation));
+        }
     }
-    public void Disconnect() { _stop.Cancel(); Status = "Disconnected"; Changed?.Invoke(); }
+    public void Disconnect()
+    {
+        // Make the in-flight session stale first, so no late "Binded" event can turn the tick green again,
+        // then cancel it and report the user's intent straight away.
+        CancellationTokenSource source;
+        lock (_connectionGate) { _client = null; source = _stop; }
+        source.Cancel();
+        SetStatus("Disconnected");
+        Log.Debug("JABBER", "disconnect requested");
+    }
     public void MarkRead(bool all, int index = -1)
     {
         lock (_gate)
@@ -376,8 +499,12 @@ internal sealed class JabberService : IDisposable
     }
     private void SetStatus(string value)
     {
-        Status = value;
-        Log.Debug("JABBER", "state=" + (value.StartsWith("Disconnected:") ? "connection failed" : value));
+        lock (_statusGate)
+        {
+            if (_status == value) return;
+            _status = value;
+        }
+        Log.Debug("JABBER", "state=" + (value.StartsWith("Disconnected:", StringComparison.Ordinal) ? "connection failed" : value));
         if (value.StartsWith("Disconnected:", StringComparison.Ordinal)) Log.Write("Jabber connection failed (see connection status).");
         Changed?.Invoke();
     }
@@ -385,13 +512,15 @@ internal sealed class JabberService : IDisposable
       // Never replace XmlReader instances on the live XMPP socket.
       private XmppDotNet.XmppClient? _client;
       private readonly object _connectionGate = new();
-      private async Task Run(CancellationToken token)
+      private async Task Run(CancellationToken token, int generation)
       {
           XmppDotNet.XmppClient? client = null;
           IDisposable? messageSubscription = null;
           IDisposable? stateSubscription = null;
           try
           {
+              // Disconnect or a replacement Connect may have happened before this task got to run.
+              if (token.IsCancellationRequested) return;
               string login = Config.Login.Trim();
               if (login.Split('@').Length != 2) throw new InvalidOperationException("Enter a Jabber login (name@domain).");
               string password = Password();
@@ -410,12 +539,17 @@ internal sealed class JabberService : IDisposable
               };
               var session = client;
               lock (_connectionGate) _client = session;
+              bool bound = false;
               stateSubscription = session.StateChanged.Subscribe(state =>
               {
+                  // A superseded session (Disconnect, or Connect again) must never change the live status.
+                  if (token.IsCancellationRequested) return;
+                  lock (_connectionGate) if (generation != _generation || !ReferenceEquals(_client, session)) return;
                   string name = state.ToString();
                   Log.Debug("JABBER", "session=" + name);
                   if (name.Equals("Binded", StringComparison.OrdinalIgnoreCase))
                   {
+                      bound = true;
                       SetStatus("Connected");
                       _ = Task.Run(async () =>
                       {
@@ -442,13 +576,23 @@ internal sealed class JabberService : IDisposable
                           catch (Exception ex) { Log.Debug("JABBER", "presence error=" + ex.GetType().Name); }
                       });
                   }
-                  else if (name.Contains("Disconnect", StringComparison.OrdinalIgnoreCase)) SetStatus("Disconnected");
+                  else if (name.Contains("Disconnect", StringComparison.OrdinalIgnoreCase))
+                  {
+                      // Before the first bind this is the library's initial state or a failed attempt;
+                      // Run's catch reports real failures. After a bind it is a drop the library reconnects from.
+                      if (!bound || Status == "Reconnecting...") return;
+                      Log.Write("Jabber connection dropped; reconnecting in the background.");
+                      SetStatus("Reconnecting...");
+                  }
               });
               // Subscribe before ConnectAsync. All message types arrive here, including normal and headline.
               messageSubscription = session.XmppXElementReceived
                   .Where(element => element is Message)
                   .Subscribe(element =>
                   {
+                      // Messages from a connection that is being replaced must not be stored twice.
+                      if (token.IsCancellationRequested) return;
+                      lock (_connectionGate) if (generation != _generation) return;
                       try { ProcessIncoming(System.Xml.Linq.XElement.Parse(element.ToString())); }
                       catch (Exception ex) { Log.Debug("JABBER", "message processing error=" + ex.GetType().Name); }
                   });
@@ -461,7 +605,9 @@ internal sealed class JabberService : IDisposable
           catch (Exception ex)
           {
               Log.Debug("JABBER", "connection error=" + ex.GetType().Name);
-              SetStatus("Disconnected: " + ex.Message);
+              bool current;
+              lock (_connectionGate) current = generation == _generation;
+              if (current) SetStatus("Disconnected: " + ex.Message);
           }
           finally
           {
@@ -472,7 +618,10 @@ internal sealed class JabberService : IDisposable
               {
                   try { await client.DisconnectAsync(); } catch { }
               }
-              if (token.IsCancellationRequested) SetStatus("Disconnected");
+              // An old, cancelled runner must not report Disconnected over a newer session.
+              bool current;
+              lock (_connectionGate) current = generation == _generation;
+              if (current && token.IsCancellationRequested) SetStatus("Disconnected");
           }
       }
       private static string DelayStamp(System.Xml.Linq.XElement message) =>
@@ -543,23 +692,78 @@ internal sealed class JabberService : IDisposable
           SaveHistory();
           Log.Debug("JABBER", "duplicate broadcasts pruned from saved ping history");
       }
-      private static string ChatKey(JabberChatMessage chat) =>
-          Fingerprint(chat.Time.Ticks.ToString(CultureInfo.InvariantCulture) + "\0" + chat.Peer + "\0" +
-                      chat.Author + "\0" + (chat.Outgoing ? "out" : "in") + "\0" + chat.Body);
+      // An exact replay copy can differ only by Author (real sender vs empty replayed copy).
+      private static string ChatMergeKey(JabberChatMessage chat) =>
+          Fingerprint(chat.Peer + "\0" + chat.Time.Ticks.ToString(CultureInfo.InvariantCulture) + "\0" + chat.Body);
+      private static bool HasAuthor(JabberChatMessage chat) => !string.IsNullOrWhiteSpace(chat.Author);
+      private static JabberChatMessage PreferAuthored(JabberChatMessage a, JabberChatMessage b)
+      {
+          if (HasAuthor(a) == HasAuthor(b)) return a;
+          return HasAuthor(a) ? a : b;
+      }
+      // Server replays can store the same room line again with the receive time and no author.
+      // Peer+body matches those rows to the original message even when the replay time differs.
+      private static string ReplayKey(string peer, string body) =>
+          Fingerprint(peer.Trim().ToLowerInvariant() + "\0" + body);
+      private static string ReplayKey(JabberChatMessage chat) => ReplayKey(chat.Peer, chat.Body);
       private void PruneChats()
       {
+          bool changed = MergeExactChatCopies();
+          changed |= RepairReplayedChatAuthors();
+          if (!changed) return;
+          SaveChatData();
+          Log.Debug("JABBER", "saved chat history repaired: exact duplicates merged and replayed authors recovered");
+      }
+      private bool MergeExactChatCopies()
+      {
           var kept = new List<JabberChatMessage>(_chats.Count);
-          var seen = new HashSet<string>(StringComparer.Ordinal);
+          var positions = new Dictionary<string, int>(StringComparer.Ordinal);
           bool changed = false;
           foreach (JabberChatMessage chat in _chats)
           {
-              if (!seen.Add(ChatKey(chat))) { changed = true; continue; }
+              string key = ChatMergeKey(chat);
+              if (positions.TryGetValue(key, out int position))
+              {
+                  // Drop the duplicate and, when only one copy carries the sender, keep that one.
+                  changed = true;
+                  kept[position] = PreferAuthored(kept[position], chat);
+                  continue;
+              }
+              positions[key] = kept.Count;
               kept.Add(chat);
           }
-          if (!changed) return;
+          if (!changed) return false;
           _chats = kept;
-          SaveChatData();
-          Log.Debug("JABBER", "duplicate chat messages pruned from saved history");
+          return true;
+      }
+      /// <summary>
+      /// Consumes authored rows in order so repeated bodies such as "x" are paired with the
+      /// correct replay copy. The authored row keeps its original timestamp and sender.
+      /// </summary>
+      private bool RepairReplayedChatAuthors()
+      {
+          var authored = new Dictionary<string, Queue<int>>(StringComparer.Ordinal);
+          for (int i = 0; i < _chats.Count; i++)
+          {
+              var chat = _chats[i];
+              if (chat.Outgoing || !HasAuthor(chat) || string.IsNullOrWhiteSpace(chat.Body)) continue;
+              string key = ReplayKey(chat);
+              if (!authored.TryGetValue(key, out var queue)) authored[key] = queue = new Queue<int>();
+              queue.Enqueue(i);
+          }
+          var remove = new HashSet<int>();
+          for (int i = 0; i < _chats.Count; i++)
+          {
+              var chat = _chats[i];
+              if (chat.Outgoing || HasAuthor(chat) || string.IsNullOrWhiteSpace(chat.Body)) continue;
+              if (!authored.TryGetValue(ReplayKey(chat), out var queue) || queue.Count == 0) continue;
+              queue.Dequeue();
+              remove.Add(i);
+          }
+          if (remove.Count == 0) return false;
+          _chats = _chats.Where((_, i) => !remove.Contains(i)).ToList();
+          Log.Debug("JABBER", "replayed chat rows merged into authored messages: " + remove.Count);
+          return true;
       }
       private bool TryAddChat(DateTime when, string peer, string author, string body, bool groupChat,
                               string stanzaId, string stamp, DateTime now)
@@ -568,14 +772,36 @@ internal sealed class JabberService : IDisposable
           {
               // Delayed stanzas are MUC history. The server replays them with their original
               // timestamp each time the room is joined, so they must only be stored once.
-              if (!string.IsNullOrWhiteSpace(stamp) &&
-                  _chats.Any(x => !x.Outgoing && x.Time == when &&
-                      x.Peer.Equals(peer, StringComparison.OrdinalIgnoreCase) &&
-                      x.Author.Equals(author, StringComparison.Ordinal) && x.Body == body))
+              // Author is deliberately ignored: replayed copies can arrive with an empty sender.
+              int duplicate = -1;
+              if (!string.IsNullOrWhiteSpace(stamp))
+                  for (int i = 0; i < _chats.Count; i++)
+                  {
+                      var saved = _chats[i];
+                      if (!saved.Outgoing && saved.Time == when &&
+                          saved.Peer.Equals(peer, StringComparison.OrdinalIgnoreCase) && saved.Body == body)
+                      { duplicate = i; break; }
+                  }
+              if (duplicate >= 0)
+              {
+                  var saved = _chats[duplicate];
+                  if (string.IsNullOrWhiteSpace(saved.Author) && !string.IsNullOrWhiteSpace(author))
+                  {
+                      _chats[duplicate] = saved with { Author = author };
+                      return true; // the caller saves and notifies, so the history shows the real name
+                  }
                   return false;
+              }
+              if (groupChat && string.IsNullOrWhiteSpace(author))
+              {
+                  // An unattributed room replay must not become a second "unknown" row when
+                  // the authored original is already saved.
+                  string replay = ReplayKey(peer, body);
+                  if (_chats.Any(x => !x.Outgoing && HasAuthor(x) && ReplayKey(x) == replay)) return false;
+              }
               string key = (string.IsNullOrWhiteSpace(stamp) ? "" : "stamp=" + stamp + "\0") +
                   (string.IsNullOrWhiteSpace(stanzaId)
-                      ? "body=" + Fingerprint(peer + "\0" + author + "\0" + body)
+                      ? "body=" + Fingerprint(peer + "\0" + body)
                       : "id=" + stanzaId);
               if (_recentChats.TryGetValue(key, out DateTime seen) && now - seen <= ChatDedupeWindow) return false;
               _recentChats[key] = now;

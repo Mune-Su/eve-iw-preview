@@ -2,14 +2,12 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>
-    <UseWPF>true</UseWPF>
-    <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>EVE-IW-Preview</AssemblyName>
     <RootNamespace>AUTZ.IronWorks.Preview</RootNamespace>
-    <Version>0.19.86</Version>
-    <Product>EVE-IronWorks-Preview</Product>
+    <Version>0.19.88</Version>
+    <Product>EVE-IW-Preview</Product>
     <Company>AUTZ IronWorks</Company>
     <Authors>AUTZ IronWorks</Authors>
     <Description>EVE-IW-Preview (EVE-IronWorks-Preview): live previews and instant switching for your EVE Online clients, by AUTZ IronWorks. Windows only.</Description>
@@ -17,6 +15,7 @@
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <NoWarn>$(NoWarn);WFAC010</NoWarn>
+    <AvaloniaDisableTelemetry>true</AvaloniaDisableTelemetry>
     <!-- lighter on resources: no extra background GC thread, and no profiling code in the JIT'd methods (a tray app is idle almost all the time) -->
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
     <TieredPGO>false</TieredPGO>
@@ -26,12 +25,22 @@
     <PackageReference Include="XmppDotNet.Transport.Socket" Version="3.3.0" />
     <PackageReference Include="XmppDotNet.Extensions" Version="3.3.0" />
   </ItemGroup>
-
-
-  <!-- The AUTZ IronWorks emblem (lava icon): used for the exe/tray icon and shown inside the app windows. -->
   <ItemGroup>
-    <Resource Include="Assets\app.ico" />
-    <Resource Include="Assets\logo.png" />
+    <PackageReference Include="Avalonia" Version="11.3.7" />
+    <PackageReference Include="Avalonia.Desktop" Version="11.3.7" />
+    <PackageReference Include="Avalonia.Themes.Fluent" Version="11.3.7" />
+    <PackageReference Include="Avalonia.Fonts.Inter" Version="11.3.7" />
+    <PackageReference Include="Avalonia.Controls.ColorPicker" Version="11.3.7" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="ThirdParty\HISA\Hisa.Rendering\Hisa.Rendering.csproj" />
+  </ItemGroup>
+
+  <!-- Avalonia assets. HISA map icons keep their original names and are exposed under avares://EVE-IW-Preview/Assets/Icons. -->
+  <ItemGroup>
+    <AvaloniaResource Include="Assets\app.ico" />
+    <AvaloniaResource Include="Assets\logo.png" />
+    <AvaloniaResource Include="Assets\Icons\**\*" />
   </ItemGroup>
 
   <!-- Alert sounds that ship inside the exe. They are copied to the settings folder the first time they are played. -->
@@ -39,10 +48,9 @@
     <EmbeddedResource Include="Assets\Sounds\*.wav" LogicalName="IWSound.%(Filename).wav" />
   </ItemGroup>
 
-  <!-- WPF + WinForms in one project: stop WinForms/Drawing being global usings,
-       otherwise Application, MessageBox, Color, Brushes, ColorConverter etc. become ambiguous. -->
+  <!-- Offline New Eden snapshots, regenerated only when preparing an app update. -->
   <ItemGroup>
-    <Using Remove="System.Windows.Forms" />
-    <Using Remove="System.Drawing" />
+    <EmbeddedResource Include="Assets\Universe\universe.json" LogicalName="IWUniverse.json" />
+    <EmbeddedResource Include="Assets\Universe\universe-nexus.json" LogicalName="IWNexusUniverse.json" />
   </ItemGroup>
 </Project>

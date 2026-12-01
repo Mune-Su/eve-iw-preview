@@ -1,5 +1,23 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.19.88 - Jabber channel removal, links and connection status
+- Right-click a chat in the Jabber channel dropdown to leave a room, remove a contact or drop a saved tab. Leaving a room also tells the server, so it is not joined again on reconnect; removing the open chat falls back to the next tab, room or contact.
+- URLs in chat messages, room topics and doctrine fields are clickable links. Sentence punctuation after a link is kept as text instead of becoming part of the link.
+- Added doctrine links for Thrasher Fleet Issue / TFI / Thrasher and Crusaders.
+- The Jabber indicator no longer flips to disconnected while a connection is still being established or reconnected. It shows … while connecting or reconnecting, ✔ when connected, and ✖ only when the connection is really down; events from a replaced session are ignored.
+- Detailed logging now records every window this app shows plus any new top-level window (class, process, monitor) for a few seconds around a tray notification, so the brief white flash can be identified from the debug log. Window titles of other programs are not written.
+## v0.19.87 - Intel settings and Jabber chat polish
+- Windows notifications now stay off when saved: alert toasts have a safe default, the Test button respects the master switch, and Jabber ping balloons have their own saved checkbox (off by default).
+- Configuration > Intel has a Settings page plus Scanner, Map, Pings and Jabber buttons in the left pane that open the windows directly. Settings holds the Jabber login, Remember password / Connect automatically controls and a free-text list of chat-log channels per profile. The chat-log folder remains under Alerts > Log Files, and the scanner uses the saved folder without a textbox at the top of its window.
+- Settings content stretches with the window instead of being capped at a fixed width.
+- The Intel scanner resolves names through ESI, caches them locally, links them to zKillboard and shows how long ago each line was received. The New Eden map now reads regions through their constellations, so the universe view loads instead of showing "Universe data unavailable".
+- Jabber chat uses only the header channel dropdown and saved inline tabs to switch one conversation view; the old contacts pane and splitter were removed. Names replace full JIDs, the connection tick sits in the header, and the top Connected/JID line is gone. The topic scrolls up to four lines, FC is bold orange, and status words are coloured by exact value: GREEN, THREATS INCOMING/BLUE, NO NEW BEACONS, YELLOW, RED and OFFLINE, including in plain room topics.
+- Framed windows have a thin orange border; buttons keep an orange outline and brighten on hover.
+- Every Jabber channel now gets a readable name in the dropdown, tabs and history. Friendly names are remembered, so full `@conference.goonfleet.com` JIDs are only kept as tooltips.
+- The New Eden map ships with an offline universe snapshot, so it opens without pulling fresh ESI data. Online thumbnail characters get orange rings on their current systems, with a green ring for the active character after a short delay; offline/saved characters are not shown. Local chat logs are watched for positions even when Show System Name is off, and the map status reports how many characters are tracked.
+- The Intel window is now titled "Intel Scanner" with no channel/status header. It reads EVE chat-log lines with the real `[ 2026.11.30 10:05:41 ]` timestamp format, shows each report chronologically with system, intel, sender and age, and keeps zKillboard links. `fareast.imperium` is added once as a default channel and remains editable in Settings.
+- Jabber history now shows a time-only prefix for today and a dated prefix such as `[Nov 29 18:46]` for older rows; the full date and time is in each line's tooltip. Replayed room copies stored later with an empty author are matched to the authored message by peer and body, keeping its original timestamp and real sender instead of showing `unknown`.
+- The New Eden map has four bundled styles: MapV1 IronWorks, MapV2 DOTLAN-like, MapV3 EVE Nexus and MapV4 circuit neon. The selected style is saved per profile. The map pans with a left-click drag and zooms with the mouse wheel around the pointer while region clicks still work.
 ## v0.19.86 - Jabber chat deduplication
 - Chat history no longer shows the same message many times: replayed room history and duplicate stanza deliveries are stored once.
 - Existing saved chat entries are cleaned up on startup, so current histories stop showing copies.

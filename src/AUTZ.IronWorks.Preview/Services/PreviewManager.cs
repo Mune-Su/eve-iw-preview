@@ -12,6 +12,9 @@ using AUTZ.IronWorks.Preview.Views;
 
 namespace AUTZ.IronWorks.Preview.Services;
 
+/// <summary>Online thumbnail characters and their current systems, for the New Eden map.</summary>
+public sealed record MapSnapshot(IReadOnlyDictionary<string, string> Characters, string ActiveCharacter);
+
 /// <summary>
 /// Runs the app: thumbnails, hotkeys, profiles, alerts, memory cleaner and the Configuration window.
 /// Apply changes the running settings. Save writes them to the profile file.
@@ -122,6 +125,35 @@ public sealed class PreviewManager : IDisposable
     public AppSettings Settings => _settings;
     public AppState State => _state;
     public string LogStatus => _logs.Status;
+
+    /// <summary>Saves the selected New Eden map style on the active profile.</summary>
+    public void SaveMapVersion(int version) =>
+        Persist(s => s.MapVersion = Math.Clamp(version, (int)MapVersion.V1, (int)MapVersion.V5_1));
+
+    /// <summary>
+    /// Only characters with a live thumbnail are returned. Offline/saved characters never get a map ring,
+    /// even when an old Local log still remembers where they were.
+    /// </summary>
+    public MapSnapshot MapCharacters()
+    {
+        var characters = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var window in _windows.Values)
+        {
+            if (window.Client.IsLoginScreen) continue;
+            string character = window.Client.CharacterName;
+            if (string.IsNullOrWhiteSpace(character)) continue;
+            if (_settings.TryGetCharacter(character)?.Hidden == true) continue;
+            if (_systems.TryGetValue(character, out string? system) && !string.IsNullOrWhiteSpace(system))
+                characters[character] = system.Trim();
+        }
+
+        nint handle = _activeClient != 0 ? _activeClient : _lastActive;
+        string active = _windows.Values
+            .Where(w => !w.Client.IsLoginScreen && w.Client.Handle == handle)
+            .Select(w => w.Client.CharacterName)
+            .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)) ?? "";
+        return new MapSnapshot(characters, active);
+    }
 
     /// <summary>Raised when something should be shown as a Windows notification (title, text).</summary>
     public event Action<string, string>? Toast;
@@ -1512,6 +1544,7 @@ public sealed class PreviewManager : IDisposable
             _settings.LogMiningIdleSeconds,
             keywords,
             _settings.ShowSystemName,
+            true,                                                               // always read Local chat logs for map character tracking
             _settings.LogMiningManualStop));
     }
 
@@ -2167,13 +2200,19 @@ public sealed class PreviewManager : IDisposable
         Deliver(_settings, message, client.Handle, e.Kind);
     }
 
-    /// <summary>Sends a test alert using the given settings (so unsaved changes can be tried out).</summary>
-    public void TestNotification(AppSettings s)
+    /// <summary>Sends a test alert using the given settings (so unsaved changes can be tried out). Returns false when alerts are off.</summary>
+    public bool TestNotification(AppSettings s)
     {
+        if (!s.NotificationsEnabled)
+        {
+            Log.Debug("ALERT", "test skipped: alerts disabled");
+            return false;
+        }
         var client = _clients.FirstOrDefault(c => !c.IsLoginScreen) ?? _clients.FirstOrDefault();
         string name = client?.CharacterName ?? "Test";
         _alertHex = s.NotifyBorderHex;
         Deliver(s, $"{name}: this is a test notification", client?.Handle ?? 0, "");
+        return true;
     }
 
     /// <summary>The Test button next to a sound.</summary>

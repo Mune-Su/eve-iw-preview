@@ -342,7 +342,7 @@ public static class ProfileImportService
         if (hex.Length > 0) return hex;
         try
         {
-            if (System.Windows.Media.ColorConverter.ConvertFromString(text.Trim()) is System.Windows.Media.Color c)
+            if (Avalonia.Media.Color.TryParse(text.Trim(), out var c))
                 return $"#{c.R:X2}{c.G:X2}{c.B:X2}";
         }
         catch { }

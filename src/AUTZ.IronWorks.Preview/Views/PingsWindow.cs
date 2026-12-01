@@ -126,8 +126,8 @@ Loaded += (_,_) => _clock.Start();
     private void UpdateLink()
     {
         bool ok = _service.IsConnected;
-        _link.Text = ok ? "\u2714" : "\u2716";
-        _link.Foreground = (Brush)FindResource(ok ? "BrushSuccess" : "BrushDanger");
+        _link.Text = _service.StatusGlyph;
+        _link.Foreground = (Brush)FindResource(ok ? "BrushSuccess" : _service.IsBusy ? "BrushMuted" : "BrushDanger");
         _link.ToolTip = "Jabber: " + _service.Status;
         UpdateRefreshVisual();
     }

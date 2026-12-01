@@ -1,127 +1,345 @@
+using System.Globalization;
 using System.IO;
+using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Media;
-using System.Windows.Threading;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Documents;
+using Avalonia.Media;
+using Avalonia.Threading;
 using AUTZ.IronWorks.Preview.Core;
+using AUTZ.IronWorks.Preview.Models;
 using AUTZ.IronWorks.Preview.Services;
 namespace AUTZ.IronWorks.Preview.Views;
 internal sealed class IntelWindow : Window
 {
-    private static readonly string SettingsFile = Path.Combine(AppInfo.DataFolder, "intel-channels.json");
-    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private sealed class IdLink
+    {
+        public string Category { get; set; } = "";
+        public int Id { get; set; }
+    }
+    private sealed class FeedEntry
+    {
+        public TextBlock Block { get; init; } = new();
+    }
+    private static readonly string CacheFile = Path.Combine(AppInfo.DataFolder, "intel-id-cache.json");
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(25) };
+    // EVE writes "[ 2026.11.30 10:05:41 ] Sender > ..." into chat logs.
+    private static readonly Regex LogTime = new(@"^[^\w\[]*\[\s*(?<t>\d{4}\.\d{2}\.\d{2}\s+\d{2}:\d{2}:\d{2})\s*\]");
+    private static readonly Regex Tokens = new(@"[A-Za-z0-9][A-Za-z0-9'’._-]*");
+    private static readonly Regex Urls = new(@"https?://[^\s<>]+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex CodeSystem = new(@"(?<system>[A-Z0-9]{2,8}-[A-Z0-9]{1,4}\*?)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly HashSet<string> StopWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "the", "and", "for", "with", "from", "this", "that", "has", "have", "was", "were", "are", "not", "new", "no",
+        "green", "blue", "yellow", "red", "intel", "local", "beacons", "beacon", "threats", "incoming", "system",
+        "systems", "jump", "jumps", "gate", "gates", "hip", "fleet", "ping", "pings", "fc", "pap", "status",
+        "doctrine", "formup", "location", "current", "comm", "comms", "message", "broadcast", "report", "clr", "clear"
+    };
+    private readonly AppSettings _settings;
+    private readonly SemaphoreSlim _limit = new(8);
     private readonly Dictionary<string, long> _offsets = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
     private readonly Queue<string> _seenOrder = new();
     private readonly List<string> _channels = new();
-    private readonly StackPanel _channelRows = new();
+    private readonly Dictionary<string, IdLink?> _ids = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<FeedEntry> _entries = new();
+    private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly ListBox _feed = new();
-    private readonly TextBlock _status = new() { Foreground = Brushes.LightGray };
-    private readonly TextBox _folder = new() { MinWidth = 350 };
-    private readonly TextBox _entry = new() { Width = 260, Margin = new Thickness(0,0,8,0) };
-    public IntelWindow()
+    private bool _polling;
+    public IntelWindow(AppSettings? settings = null)
     {
-        Title = "Intel - Local Chat Logs"; Width = 850; Height = 650;
-        Background = new SolidColorBrush(Color.FromRgb(13,15,22)); Foreground = Brushes.White;
-        try { if (File.Exists(SettingsFile)) _channels.AddRange(JsonSerializer.Deserialize<List<string>>(File.ReadAllText(SettingsFile)) ?? new()); } catch { }
-        var root = new DockPanel { Margin = new Thickness(12) }; var top = new StackPanel();
-        top.Children.Add(new TextBlock { Text = "CHAT LOG FOLDER", Foreground = Brushes.Orange });
-        _folder.Text = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "EVE", "logs", "Chatlogs");
-        top.Children.Add(_folder);
-        top.Children.Add(new TextBlock { Text = "INTEL CHANNELS", Foreground = Brushes.Orange, Margin = new Thickness(0,8,0,4) });
-        var addRow = new StackPanel { Orientation = Orientation.Horizontal };
-        addRow.Children.Add(_entry);
-        var add = new Button { Content = "Add Channel" }; add.Click += (_,_) => AddChannel(); addRow.Children.Add(add);
-        _entry.KeyDown += (_, e) => { if (e.Key == System.Windows.Input.Key.Enter) { AddChannel(); e.Handled = true; } };
-        top.Children.Add(addRow); top.Children.Add(_channelRows);
-        top.Children.Add(_status); DockPanel.SetDock(top, Dock.Top); root.Children.Add(top);
-        _feed.Foreground = Brushes.White; _feed.Background = new SolidColorBrush(Color.FromRgb(20,23,32));
-        root.Children.Add(_feed); Content = root;
-                  Loaded += (_,_) => { if (Tag as string == "iron-chrome") return; Tag = "iron-chrome"; IronWindowChrome.Attach(this, "Intel"); };
-          PopoutLayout.Track("Intel", this);
-DrawChannels(); _timer.Tick += (_,_) => Poll();
-        Loaded += (_,_) => { Poll(); _timer.Start(); }; Closed += (_,_) => _timer.Stop();
-    }
-    private void SaveChannels()
-    {
-        try { Directory.CreateDirectory(AppInfo.DataFolder); File.WriteAllText(SettingsFile, JsonSerializer.Serialize(_channels)); }
-        catch { Log.Debug("INTEL", "channel settings save failed"); }
-    }
-    private void AddChannel()
-    {
-        string channel = _entry.Text.Trim();
-        if (channel.Length is < 1 or > 100 || channel.Contains(Path.DirectorySeparatorChar) || channel.Contains(Path.AltDirectorySeparatorChar))
-        { _status.Text = "Enter a valid channel name"; return; }
-        if (!_channels.Contains(channel, StringComparer.OrdinalIgnoreCase)) { _channels.Add(channel); SaveChannels(); }
-        _entry.Clear(); DrawChannels();
-    }
-    private void DrawChannels()
-    {
-        _channelRows.Children.Clear();
-        foreach (string channel in _channels.ToArray())
+        _settings = settings ?? ProfileStore.LoadActive().Settings;
+        Title = "Intel Scanner"; Width = 850; Height = 650;
+        Background = Theme.Get("BrushBg", Brushes.Black); Foreground = Theme.Text;
+        _channels.AddRange((_settings.IntelChannels ?? new List<string>()).Where(x => !string.IsNullOrWhiteSpace(x)));
+        try
         {
-            var row = new DockPanel { Margin = new Thickness(0,0,0,4) };
-            var remove = new Button { Content = "×", Padding = new Thickness(8,2,8,2) };
-            remove.Click += (_,_) => { _channels.Remove(channel); SaveChannels(); DrawChannels(); };
-            DockPanel.SetDock(remove, Dock.Right); row.Children.Add(remove);
-            row.Children.Add(new TextBlock { Text = channel, VerticalAlignment = VerticalAlignment.Center, Foreground = Brushes.LightGray });
-            _channelRows.Children.Add(row);
+            if (File.Exists(CacheFile))
+                foreach (var pair in JsonSerializer.Deserialize<Dictionary<string, IdLink?>>(File.ReadAllText(CacheFile)) ?? new())
+                    _ids[pair.Key] = pair.Value;
         }
+        catch { }
+        var root = new DockPanel { Margin = new Thickness(12) };
+        _feed.Foreground = Theme.Text;
+        _feed.Background = Theme.Get("BrushInput", Brushes.Black);
+        _feed.BorderThickness = new Thickness(0);
+        root.Children.Add(_feed); Content = root;
+        Loaded += (_, _) => { if (Tag as string != "iron-chrome") { Tag = "iron-chrome"; IronWindowChrome.Attach(this, "Intel Scanner"); } };
+        PopoutLayout.Track("Intel", this);
+        _timer.Tick += async (_, _) => await Poll();
+        Loaded += (_, _) => { _ = Poll(); _timer.Start(); };
+        Closed += (_, _) => { _timer.Stop(); SaveCache(); };
+    }
+    private void SaveCache()
+    {
+        try
+        {
+            Directory.CreateDirectory(AppInfo.DataFolder);
+            File.WriteAllText(CacheFile, JsonSerializer.Serialize(_ids.ToDictionary(x => x.Key, x => x.Value)));
+        }
+        catch (Exception ex) { Log.Debug("INTEL", "ID cache save failed: " + ex.GetType().Name); }
     }
     private bool Selected(string filename)
     {
         string stem = Path.GetFileNameWithoutExtension(filename);
         return _channels.Any(c => stem.Equals(c, StringComparison.OrdinalIgnoreCase) || stem.StartsWith(c + "_", StringComparison.OrdinalIgnoreCase));
     }
-    private void Poll()
+    private static DateTime ParseTime(string line)
     {
+        var match = LogTime.Match(line);
+        // EVE chat logs write UTC timestamps. Convert to local time before display.
+        return match.Success && DateTime.TryParseExact(match.Groups["t"].Value, "yyyy.MM.dd HH:mm:ss",
+            CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+            out DateTime time) ? time.ToLocalTime() : DateTime.Now;
+    }
+    private static string Body(string line)
+    {
+        int at = line.IndexOf('>');
+        return at < 0 ? line : line[(at + 1)..].Trim();
+    }
+    private static string Sender(string line)
+    {
+        int at = line.IndexOf('>');
+        if (at < 0) return "?";
+        string left = line[..at].Trim();
+        int close = left.LastIndexOf(']');
+        if (close >= 0) left = left[(close + 1)..].Trim();
+        return left.Length == 0 ? "?" : left;
+    }
+    private static string? FindSystem(string body)
+    {
+        string cleaned = Urls.Replace(body, " ");
+        var code = CodeSystem.Match(cleaned);
+        if (code.Success) return code.Value.TrimEnd('*');
+        foreach (Match token in Tokens.Matches(cleaned))
+            if (UniverseData.SystemsByName.TryGetValue(token.Value.TrimEnd('*'), out var known))
+                return known.Name;
+        return null;
+    }
+    private static IEnumerable<string> Candidates(string body)
+    {
+        string cleaned = Urls.Replace(body, " ");
+        var tokens = Tokens.Matches(cleaned);
+        for (int i = 0; i < tokens.Count; i++)
+        {
+            for (int length = Math.Min(4, tokens.Count - i); length >= 1; length--)
+            {
+                var group = tokens.Skip(i).Take(length).ToArray();
+                if (group.Any(x => StopWords.Contains(x.Value))) continue;
+                string candidate = string.Join(" ", group.Select(x => x.Value));
+                if (candidate.Length >= 2) yield return candidate;
+            }
+        }
+    }
+    private async Task ResolveAsync(IEnumerable<string> names)
+    {
+        var pending = names.Where(x => !string.IsNullOrWhiteSpace(x))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(x => !_ids.ContainsKey(x)).ToList();
+        foreach (var chunk in pending.Chunk(40))
+        {
+            try
+            {
+                await _limit.WaitAsync();
+                string json;
+                try
+                {
+                    using var response = await Http.PostAsync("https://esi.evetech.net/latest/universe/ids/?datasource=tranquility",
+                        new StringContent(JsonSerializer.Serialize(chunk), Encoding.UTF8, "application/json"));
+                    if (!response.IsSuccessStatusCode) continue;
+                    json = await response.Content.ReadAsStringAsync();
+                }
+                finally { _limit.Release(); }
+                using var doc = JsonDocument.Parse(json);
+                var wanted = new HashSet<string>(chunk, StringComparer.OrdinalIgnoreCase);
+                // Character names win over ships; then systems, corporations and alliances.
+                foreach (var (property, category) in new[]
+                {
+                    ("characters", "character"), ("systems", "system"), ("corporations", "corporation"),
+                    ("alliances", "alliance"), ("inventory_types", "ship")
+                })
+                {
+                    if (!doc.RootElement.TryGetProperty(property, out var rows)) continue;
+                    foreach (var row in rows.EnumerateArray())
+                    {
+                        string name = row.TryGetProperty("name", out var nameElement) ? nameElement.GetString() ?? "" : "";
+                        if (!wanted.Contains(name) || _ids.ContainsKey(name)) continue;
+                        int id = row.TryGetProperty("id", out var idElement) ? idElement.GetInt32() : 0;
+                        if (id > 0) _ids[name] = new IdLink { Category = category, Id = id };
+                    }
+                }
+                foreach (string name in chunk.Where(x => !_ids.ContainsKey(x))) _ids[name] = null;
+            }
+            catch (Exception ex) { Log.Debug("INTEL", "ESI name lookup failed: " + ex.GetType().Name); }
+        }
+    }
+    private static Uri KillUri(IdLink link) => link.Category switch
+    {
+        "character" => new Uri($"https://zkillboard.com/character/{link.Id}/"),
+        "corporation" => new Uri($"https://zkillboard.com/corporation/{link.Id}/"),
+        "alliance" => new Uri($"https://zkillboard.com/alliance/{link.Id}/"),
+        "system" => new Uri($"https://zkillboard.com/system/{link.Id}/"),
+        "ship" => new Uri($"https://zkillboard.com/ship/{link.Id}/"),
+        _ => new Uri("https://zkillboard.com/")
+    };
+    private static Run TextRun(string text, IBrush? brush = null, FontWeight weight = default)
+    {
+        var run = new Run { Text = text };
+        if (brush is not null) TextElement.SetForeground(run, brush);
+        if (weight != default) TextElement.SetFontWeight(run, weight);
+        return run;
+    }
+    // LinkUi.Link returns a clickable Avalonia Control (HyperlinkButton/TextBlock). If it ever
+    // returns an Inline instead, Inline also derives from Control, so InlineCollection.Add works.
+    private static void AddLink(InlineCollection inlines, string text, Uri uri)
+    {
+        object link = LinkUi.Link(text, uri);
+        if (link is Control control) inlines.Add(control);
+        else inlines.Add(TextRun(text, Theme.Info));
+    }
+    private void AddLinkedText(TextBlock target, string text)
+    {
+        var inlines = target.Inlines;
+        var tokens = Tokens.Matches(Urls.Replace(text, " "));
+        int position = 0;
+        for (int i = 0; i < tokens.Count;)
+        {
+            int start = tokens[i].Index;
+            if (start > position) inlines.Add(TextRun(text[position..start]));
+            int end = tokens[i].Index + tokens[i].Length;
+            IdLink? found = null;
+            int used = 0;
+            for (int length = Math.Min(4, tokens.Count - i); length >= 1; length--)
+            {
+                var group = tokens.Skip(i).Take(length).ToArray();
+                if (group.Any(x => StopWords.Contains(x.Value))) continue;
+                string candidate = string.Join(" ", group.Select(x => x.Value));
+                if (candidate.Length < 2 || !_ids.TryGetValue(candidate, out var link) || link is null) continue;
+                found = link; used = length;
+                end = tokens[i + length - 1].Index + tokens[i + length - 1].Length;
+                break;
+            }
+            if (found is not null)
+            {
+                AddLink(inlines, text[start..end], KillUri(found));
+                i += used; position = end;
+            }
+            else
+            {
+                inlines.Add(TextRun(text[start..end]));
+                i++; position = end;
+            }
+        }
+        if (position < text.Length) inlines.Add(TextRun(text[position..]));
+    }
+    private IdLink? SystemLink(string? system)
+    {
+        if (string.IsNullOrWhiteSpace(system)) return null;
+        if (_ids.TryGetValue(system, out var resolved) && resolved is not null &&
+            resolved.Category.Equals("system", StringComparison.OrdinalIgnoreCase))
+            return resolved;
+        return UniverseData.SystemsByName.TryGetValue(system, out var known)
+            ? new IdLink { Category = "system", Id = known.Id }
+            : null;
+    }
+    private void InsertEntry(string channel, string line, DateTime time)
+    {
+        string body = Body(line);
+        string? system = FindSystem(body);
+        string intel = system is null ? body
+            : Regex.Replace(body, Regex.Escape(system), " ", RegexOptions.IgnoreCase).Replace("*", " ").Trim();
+        if (intel.EndsWith("clr", StringComparison.OrdinalIgnoreCase) || intel.Length == 0) intel = "clear";
+
+        var block = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Theme.Text, Margin = new Thickness(0, 0, 0, 5) };
+        var entry = new FeedEntry { Block = block };
+        block.Inlines.Add(TextRun($"[{time:HH:mm:ss}] {Sender(line)}  ", Theme.Muted));
+        block.Inlines.Add(TextRun(channel, Theme.Accent, FontWeight.SemiBold));
+        if (system is not null)
+        {
+            block.Inlines.Add(TextRun("  SYSTEM: ", Theme.Info, FontWeight.SemiBold));
+            var systemLink = SystemLink(system);
+            if (systemLink is not null)
+                AddLink(block.Inlines, system, KillUri(systemLink));
+            else
+                block.Inlines.Add(TextRun(system, Theme.Info, FontWeight.SemiBold));
+        }
+        block.Inlines.Add(TextRun("  INTEL: ", Theme.Muted));
+        AddLinkedText(block, intel);
+        _entries.Add(entry);
+        _feed.Items.Add(block);          // oldest first: the feed reads in the same order as the log
+        while (_entries.Count > 500)
+        {
+            var old = _entries[0];
+            _entries.RemoveAt(0);
+            _feed.Items.Remove(old.Block);
+        }
+        _feed.ScrollIntoView(block);
+    }
+    private async Task Poll()
+    {
+        if (_polling) return;
+        _polling = true;
         try
         {
-            string folder = _folder.Text.Trim();
-            if (!Directory.Exists(folder)) { _status.Text = "Chat log folder not found"; return; }
-            if (_channels.Count == 0) { _status.Text = "Add an intel channel to monitor"; return; }
+            string folder = string.IsNullOrWhiteSpace(_settings.ChatLogFolder)
+                ? LogMonitorService.DefaultChatFolder
+                : _settings.ChatLogFolder.Trim();
+            if (!Directory.Exists(folder) || _channels.Count == 0) return;
             var files = Directory.EnumerateFiles(folder, "*.txt").Select(x => new FileInfo(x))
                 .Where(x => x.LastWriteTimeUtc > DateTime.UtcNow.AddDays(-2) && Selected(x.Name))
                 .OrderByDescending(x => x.LastWriteTimeUtc).Take(250);
-            int count = 0;
+            var pending = new List<(string Channel, string Line, DateTime Time)>();
             foreach (var file in files)
             {
-                if (!_offsets.TryGetValue(file.FullName, out long offset)) { _offsets[file.FullName] = file.Length; continue; }
+                long offset = _offsets.TryGetValue(file.FullName, out long saved) ? saved : 0;
                 if (file.Length < offset) offset = 0;
                 long available = file.Length - offset;
                 if (available < 2) continue;
                 using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
                 stream.Seek(offset, SeekOrigin.Begin);
-                int readSize = (int)Math.Min(available, 256 * 1024);
+                int readSize = (int)Math.Min(available, 512 * 1024);
                 if (readSize % 2 != 0) readSize--;
                 if (readSize <= 0) continue;
-                byte[] bytes = new byte[readSize]; int read = stream.Read(bytes,0,readSize); read -= read % 2;
-                string text = Encoding.Unicode.GetString(bytes,0,read);
+                byte[] bytes = new byte[readSize]; int read = stream.Read(bytes, 0, readSize); read -= read % 2;
+                if (read <= 0) continue;
+                string text = Encoding.Unicode.GetString(bytes, 0, read);
                 int end = text.LastIndexOf('\n');
                 if (end < 0) continue;
-                string complete = text[..(end+1)];
+                string complete = text[..(end + 1)];
                 _offsets[file.FullName] = offset + Encoding.Unicode.GetByteCount(complete);
-                string channel = _channels.First(c => Path.GetFileNameWithoutExtension(file.Name).Equals(c,StringComparison.OrdinalIgnoreCase) || Path.GetFileNameWithoutExtension(file.Name).StartsWith(c+"_",StringComparison.OrdinalIgnoreCase));
+                string channel = _channels.First(c => Path.GetFileNameWithoutExtension(file.Name).Equals(c, StringComparison.OrdinalIgnoreCase) ||
+                    Path.GetFileNameWithoutExtension(file.Name).StartsWith(c + "_", StringComparison.OrdinalIgnoreCase));
                 foreach (string raw in complete.Split('\n'))
                 {
-                    string line = raw.Trim(); if (!line.StartsWith('[') || !line.Contains('>')) continue;
-                    // The same broadcast may be written into several clients' channel logs.
-                    // Deduplicate by channel + original EVE timestamp + sender + message, not by arrival time.
+                    string line = raw.Trim().TrimStart('\uFEFF');
+                    if (!LogTime.IsMatch(line) || !line.Contains('>')) continue;
+                    // The same report can be written into several clients' channel logs.
                     string key = channel.ToLowerInvariant() + "|" + line;
-                    if (!_seen.Add(key)) { Log.Debug("INTEL", "duplicate log line skipped"); continue; }
+                    if (!_seen.Add(key)) continue;
                     _seenOrder.Enqueue(key);
                     while (_seenOrder.Count > 10000) _seen.Remove(_seenOrder.Dequeue());
-                    _feed.Items.Insert(0, channel + "  " + line);
-                    if (_feed.Items.Count > 500) _feed.Items.RemoveAt(_feed.Items.Count - 1);
-                    count++;
+                    pending.Add((channel, line, ParseTime(line)));
                 }
             }
-            _status.Text = "Monitoring " + _channels.Count + " selected channel(s)";
-            if (count > 0) Log.Debug("INTEL", "new unique chat lines=" + count);
+            if (pending.Count == 0) return;
+            var names = pending.SelectMany(x => Candidates(Body(x.Line))).ToList();
+            foreach (var item in pending)
+            {
+                string? system = FindSystem(Body(item.Line));
+                if (!string.IsNullOrWhiteSpace(system)) names.Add(system);
+            }
+            await ResolveAsync(names);
+            foreach (var item in pending.OrderBy(x => x.Time)) InsertEntry(item.Channel, item.Line, item.Time);
+            SaveCache();
+            Log.Debug("INTEL", "new unique chat lines=" + pending.Count);
         }
-        catch (Exception ex) { _status.Text = "Unable to read chat logs"; Log.Debug("INTEL", "poll failed: " + ex.GetType().Name); }
+        catch (Exception ex)
+        {
+            Log.Debug("INTEL", "poll failed: " + ex.GetType().Name + " " + ex.Message);
+        }
+        finally { _polling = false; }
     }
 }

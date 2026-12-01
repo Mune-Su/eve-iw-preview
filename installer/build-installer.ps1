@@ -44,7 +44,7 @@ try {
 
     Write-Host "Building EVE-IW-Preview v$Version..." -ForegroundColor Cyan
     if (Test-Path $publishDir) { Remove-Item $publishDir -Recurse -Force }
-    dotnet publish $project -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=none -p:DebugSymbols=false -o $publishDir --nologo -v q
+    dotnet publish $project -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -p:DebugSymbols=false -o $publishDir --nologo -v q
     if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed.' }
 
     $exe = Join-Path $publishDir 'EVE-IW-Preview.exe'

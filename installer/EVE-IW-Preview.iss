@@ -50,6 +50,7 @@ LicenseFile=..\LICENSE
 Source: "{#SourceExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Tasks]
 ; Unticked on a first install. An update keeps what was chosen the first time (Setup remembers it), so a silent update never adds or removes the icon.
@@ -63,13 +64,13 @@ Name: "{autodesktop}\EVE-IW-Preview"; Filename: "{app}\EVE-IW-Preview.exe"; Task
 Filename: "{app}\EVE-IW-Preview.exe"; Description: "Start EVE-IW-Preview"; Flags: nowait postinstall skipifsilent
 
 [Code]
-// EVE-IW-Preview needs the .NET 8 Desktop Runtime (x64). Warn if it is not there, but let the user carry on.
-function DesktopRuntimeInstalled: Boolean;
+// EVE-IW-Preview needs the .NET 8 Runtime (x64). Warn if it is not there, but let the user carry on.
+function NetRuntimeInstalled: Boolean;
 var
   FindRec: TFindRec;
 begin
   Result := False;
-  if FindFirst(ExpandConstant('{commonpf64}\dotnet\shared\Microsoft.WindowsDesktop.App\8.*'), FindRec) then
+  if FindFirst(ExpandConstant('{commonpf64}\dotnet\shared\Microsoft.NETCore.App\8.*'), FindRec) then
   begin
     Result := True;
     FindClose(FindRec);
@@ -79,8 +80,8 @@ end;
 function InitializeSetup: Boolean;
 begin
   Result := True;
-  if (not WizardSilent) and (not DesktopRuntimeInstalled) then
-    Result := MsgBox('The .NET 8 Desktop Runtime (x64) was not found on this PC, and EVE-IW-Preview needs it to run.'
+  if (not WizardSilent) and (not NetRuntimeInstalled) then
+    Result := MsgBox('The .NET 8 Runtime (x64) was not found on this PC, and EVE-IW-Preview needs it to run.'
       + #13#10 + #13#10 + 'You can install it from https://dotnet.microsoft.com/download/dotnet/8.0 before or after this setup.'
       + #13#10 + #13#10 + 'Continue installing EVE-IW-Preview now?', mbConfirmation, MB_YESNO) = IDYES;
 end;

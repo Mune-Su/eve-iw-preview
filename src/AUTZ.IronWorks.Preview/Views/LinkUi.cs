@@ -41,18 +41,27 @@ internal static class LinkUi
                (uri = parsed) is not null;
     }
 
-    public static void AddLinkedText(TextBlock target, string text)
+    public static void AddLinkedText(TextBlock target, string text) => AddLinkedText(target.Inlines, text);
+
+    /// <summary>Adds text to any inline collection (a TextBlock topic or a chat paragraph), making http(s) links clickable.</summary>
+    public static void AddLinkedText(InlineCollection target, string text)
     {
         int cursor = 0;
         foreach (Match match in Urls.Matches(text))
         {
-            if (match.Index > cursor) target.Inlines.Add(new Run(text[cursor..match.Index]));
-            string url = match.Value.TrimEnd('.', ',', ')');
-            if (TryHttp(url, out var uri)) target.Inlines.Add(Link(url, uri));
-            else target.Inlines.Add(new Run(match.Value));
+            if (match.Index > cursor) target.Add(new Run(text[cursor..match.Index]));
+            string raw = match.Value;
+            string url = raw.TrimEnd('.', ',', ')');
+            if (TryHttp(url, out var uri))
+            {
+                target.Add(Link(url, uri));
+                // Keep the punctuation that ended the sentence, instead of swallowing it into the link.
+                if (url.Length < raw.Length) target.Add(new Run(raw[url.Length..]));
+            }
+            else target.Add(new Run(raw));
             cursor = match.Index + match.Length;
         }
-        if (cursor < text.Length) target.Inlines.Add(new Run(text[cursor..]));
+        if (cursor < text.Length) target.Add(new Run(text[cursor..]));
     }
 
     /// <summary>
@@ -112,7 +121,7 @@ internal static class LinkUi
         if (DoctrineLinks.ByName.TryGetValue(name, out string? url) && TryHttp(url, out var uri))
             target.Inlines.Add(Link(name, uri));
         else
-            target.Inlines.Add(new Run(name));
+            AddLinkedText(target, name); // an unmapped doctrine may still be a bare URL
         if (tail.Length > 0) target.Inlines.Add(new Run(tail));
     }
 }

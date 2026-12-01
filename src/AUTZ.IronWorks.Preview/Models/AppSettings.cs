@@ -231,7 +231,8 @@ public sealed class AppSettings
     public bool NotifyFlashBorder { get; set; } = true;
     public string NotifyBorderHex { get; set; } = "#F87171";
     public int NotifyBorderSeconds { get; set; } = 6;
-    public bool NotifyToast { get; set; } = true;
+    /// <summary>Off by default: an alert must be explicitly allowed to show a Windows notification.</summary>
+    public bool NotifyToast { get; set; } = false;
     public bool NotifySound { get; set; } = true;
     /// <summary>The main alert sound: "iw:Chime" (built in), "win:Exclamation" (Windows), "custom:file.mp3" (added by you).
     /// Older profiles hold a plain Windows sound name, or "Custom" with NotifySoundFile.</summary>
@@ -270,8 +271,16 @@ public sealed class AppSettings
     public bool LogMiningManualStop { get; set; } = true;
     /// <summary>One phrase per line. A game-log line containing one of them raises an alert.</summary>
     public string LogKeywords { get; set; } = "warp scramble\nwarp disrupt";
+    /// <summary>Chat-log channel names for the Intel scanner, edited as free text in Settings. One per profile.</summary>
+    public List<string> IntelChannels { get; set; } = new();
+    /// <summary>True once the old global intel-channels.json has been copied into a profile.</summary>
+    public bool IntelChannelsMigrated { get; set; } = false;
+    /// <summary>True once the default alliance intel channel has been offered to an existing profile.</summary>
+    public bool DefaultIntelChannelSeeded { get; set; } = false;
     /// <summary>Show the solar system next to the name on each thumbnail (read from the Local chat log).</summary>
     public bool ShowSystemName { get; set; } = false;
+    /// <summary>New Eden map style: 1 IronWorks, 2 DOTLAN-like, 3 EVE Nexus, 4 circuit neon, 5 HISA default, 6 HISA region detail. One per profile.</summary>
+    public int MapVersion { get; set; } = 1;
 
     /// <summary>Which character was last logged in on the Nth client to open ("1", "2", ...).</summary>
     public Dictionary<string, string> SlotCharacters { get; set; } = new();
