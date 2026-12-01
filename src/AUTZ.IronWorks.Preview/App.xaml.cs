@@ -127,7 +127,7 @@ public partial class App : Application
 
     internal static void Shutdown()
     {
-        var lifetime = Current.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
+        var lifetime = Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
         if (lifetime is not null) lifetime.Shutdown();
         else Environment.Exit(0);
     }

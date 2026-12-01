@@ -262,7 +262,7 @@ internal sealed class IntelWindow : Window
             block.Lines().Add(TextRun("  SYSTEM: ", IronTheme.Info, FontWeight.SemiBold));
             var systemLink = SystemLink(system);
             if (systemLink is not null)
-                AddLink(block.Inlines, system, KillUri(systemLink));
+                AddLink(block.Lines(), system, KillUri(systemLink));
             else
                 block.Lines().Add(TextRun(system, IronTheme.Info, FontWeight.SemiBold));
         }

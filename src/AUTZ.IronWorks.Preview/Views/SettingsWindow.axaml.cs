@@ -2385,7 +2385,7 @@ public partial class SettingsWindow : Window
     {
         if (TopProgsHost is null) return;
         TopProgsHost.Children.Clear();
-        var never = MemoryCleaner.ParseNames(MemExcludeBox.Text);
+        var never = MemoryCleaner.ParseNames(MemExcludeBox.Text ?? "");
         foreach (var program in _programs)
         {
             string name = program.Name;
@@ -2469,7 +2469,7 @@ public partial class SettingsWindow : Window
     /// <summary>Adds the program to the never-trim list, or takes it off again. Kept like any other edit: Apply or Save makes it count.</summary>
     private void ToggleNeverTrim(string name)
     {
-        var names = MemoryCleaner.ParseNames(MemExcludeBox.Text);
+        var names = MemoryCleaner.ParseNames(MemExcludeBox.Text ?? "");
         if (!names.Remove(name)) names.Add(name);
         MemExcludeBox.Text = string.Join(", ", names.OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
         BuildProgramRows();
@@ -2532,7 +2532,7 @@ public partial class SettingsWindow : Window
         {
             foreach (var item in box.Items)
             {
-                if (box.ContainerFromItem(item) is ComboBoxItem container && TipOf(item) is string tip)
+                if (item is not null && box.ContainerFromItem(item) is ComboBoxItem container && TipOf(item) is string tip)
                     ToolTip.SetTip(container, tip);
             }
         }, DispatcherPriority.Loaded);
@@ -2994,8 +2994,8 @@ public partial class SettingsWindow : Window
         return false;
     }
 
-    private static bool InRange(string text, int min, int max, out int value) =>
-        int.TryParse(text.Trim(), out value) && value >= min && value <= max;
+    private static bool InRange(string? text, int min, int max, out int value) =>
+        int.TryParse((text ?? "").Trim(), out value) && value >= min && value <= max;
 
     /// <summary>Checks every field (jumping to the page with a bad value) and writes them into the working copy.</summary>
     private bool TryApply()
@@ -3145,7 +3145,7 @@ public partial class SettingsWindow : Window
         _work.GameLogFolder = (GameFolderBox.Text ?? "").Trim();
         _work.ChatLogFolder = (ChatFolderBox.Text ?? "").Trim();
         ReadAlertRows(_work);
-        _work.LogKeywords = string.Join("\n", LogKeywordsBox.Text
+        _work.LogKeywords = string.Join("\n", (LogKeywordsBox.Text ?? "")
             .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
         var channels = (IntelChannelsBox.Text ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
         if (channels.Any(c => c.Length > 100 || c.Contains('/') || c.Contains('\\')))

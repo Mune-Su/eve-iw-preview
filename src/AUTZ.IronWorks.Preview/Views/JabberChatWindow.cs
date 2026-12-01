@@ -116,8 +116,8 @@ internal sealed class JabberChatWindow : Window
             if (_selected.Length == 0) { ShowNotice("Select a contact or room."); return; }
             try
             {
-                if (_roomJids.Contains(_selected)) await _service.SendRoom(_selected, _message.Text);
-                else await _service.SendChat(_selected, _message.Text);
+                if (_roomJids.Contains(_selected)) await _service.SendRoom(_selected, _message.Text ?? "");
+                else await _service.SendChat(_selected, _message.Text ?? "");
                 _message.Text = ""; ShowConversation(true);
             }
             catch (Exception ex) { ShowNotice(ex.Message); }

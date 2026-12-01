@@ -1,5 +1,7 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.19.93 - Build warning clean-up
+- Cleaned up the build warnings: empty text boxes, the Jabber message box and the map status line are handled safely, and the map search no longer runs as an empty async task.
 ## v0.19.92 - Window outline, Jabber drop-down and map fixes
 - The orange outline and the orange top line on the active window are back on Configuration, Pings, Jabber, Intel and the map: these windows no longer use the Windows frame, and their edges and corners resize them.
 - The Jabber channel drop-down (and the add-address box) are compact again, and the drop-down list rows are smaller.

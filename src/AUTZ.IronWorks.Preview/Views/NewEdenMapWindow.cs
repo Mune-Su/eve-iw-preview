@@ -124,7 +124,7 @@ internal sealed class NewEdenMapWindow : Window
         bar.Children.Add(_regionBox);
         Button("Region", () => { if (_regionBox.SelectedItem is RegionChoice region) ShowRegion(region.Id); });
         bar.Children.Add(_search);
-        Button("Find", () => _ = Search());
+        Button("Find", Search);
         Button("+", () => _map.ZoomBy(1.25));
         Button("-", () => _map.ZoomBy(0.8));
         Button("Reset", () => _map.FitToView());
@@ -150,7 +150,7 @@ internal sealed class NewEdenMapWindow : Window
             ShowRegion(region.Id);
         };
         _activity.IsCheckedChanged += (_, _) => _ = ActivityChanged();
-        _search.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Enter) { _ = Search(); e.Handled = true; } };
+        _search.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Enter) { Search(); e.Handled = true; } };
 
         // HISA supplies pan, zoom, selection, links, labels and indicators. Only defaults are used here.
         _map.NodeColorMode = MapNodeColorMode.None;
@@ -301,7 +301,7 @@ internal sealed class NewEdenMapWindow : Window
     }
 
     private void SetStatus(string text) => _status.Text = StatusPrefix + text + CharacterSummary();
-    private string StatusTextWithoutSummary() => _status.Text.Split(" | Tracking ", StringSplitOptions.None)[0];
+    private string StatusTextWithoutSummary() => (_status.Text ?? "").Split(" | Tracking ", StringSplitOptions.None)[0];
 
     private int? SystemId(string system)
     {
@@ -374,7 +374,8 @@ internal sealed class NewEdenMapWindow : Window
     private void UpdateStatusOnly()
     {
         string prefix = StatusPrefix;
-        string text = _status.Text.StartsWith(prefix, StringComparison.Ordinal) ? _status.Text[prefix.Length..] : _status.Text;
+        string text = _status.Text ?? "";
+        if (text.StartsWith(prefix, StringComparison.Ordinal)) text = text[prefix.Length..];
         int split = text.IndexOf(" | Tracking ", StringComparison.Ordinal);
         if (split >= 0) text = text[..split];
         SetStatus(text);
@@ -410,7 +411,7 @@ internal sealed class NewEdenMapWindow : Window
         catch (Exception ex) { Log.Debug("MAP", "ESI request failed " + ex.GetType().Name); return null; }
     }
 
-    private async Task Search()
+    private void Search()
     {
         string term = _search.Text?.Trim() ?? "";
         if (term.Length == 0) return;
