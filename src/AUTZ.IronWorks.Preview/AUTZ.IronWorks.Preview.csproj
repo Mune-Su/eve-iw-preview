@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>EVE-IW-Preview</AssemblyName>
     <RootNamespace>AUTZ.IronWorks.Preview</RootNamespace>
-    <Version>0.19.94</Version>
+    <Version>0.19.95</Version>
     <Product>EVE-IW-Preview</Product>
     <Company>AUTZ IronWorks</Company>
     <Authors>AUTZ IronWorks</Authors>
@@ -61,11 +61,13 @@
     <EmbeddedResource Include="Assets\Sounds\*.wav" LogicalName="IWSound.%(Filename).wav" />
   </ItemGroup>
 
-  <!-- HISA's map databases (MIT, see THIRD-PARTY-NOTICES.md). They stay next to the app because SQLite opens them as files. -->
+  <!-- HISA's map databases (MIT, see THIRD-PARTY-NOTICES.md). They stay next to the app because SQLite opens them as
+       files, so they must not be bundled into the single-file executable. -->
   <ItemGroup>
     <Content Include="Data\*.db">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
     </Content>
   </ItemGroup>
 
