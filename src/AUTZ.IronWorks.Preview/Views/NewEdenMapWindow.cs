@@ -193,6 +193,12 @@ internal sealed class NewEdenMapWindow : Window
             _characterTimer.Stop();
             _activeDelay.Stop();
             _loadCts?.Cancel();
+            // Hand the map's cached bitmaps and graph back right away instead of leaving a closed window's
+            // map footprint in memory until the next collection.
+            _map.Graph = null;
+            _map.CharacterPresenceCountsByNodeId = null;
+            _map.CharacterPresenceNamesByNodeId = null;
+            _map.CharacterPresenceLastUpdatedUtcByNodeId = null;
         };
 
         PopoutLayout.Track("Map", this);
@@ -286,6 +292,9 @@ internal sealed class NewEdenMapWindow : Window
 
     private void ApplyHisaDefaults()
     {
+        // HISA's MainWindowViewModel leaves this off, so the plot stays square and the galaxy keeps its aspect
+        // instead of being stretched to the window rectangle.
+        _map.StretchToWindow = false;
         _map.NodeColorMode = MapNodeColorMode.None;
         _map.NodeBackgroundColorMode = MapNodeColorMode.None;
         _map.ShowIndicatorSystemJumps = _showActivity;
@@ -468,21 +477,42 @@ internal sealed class NewEdenMapWindow : Window
     {
         if (_manager is null) return;
         var snapshot = _manager.MapCharacters();
-        _characters = snapshot.Characters;
-        ApplyCharacterPresence();
+        bool charactersChanged = !SameCharacters(_characters, snapshot.Characters);
+        if (charactersChanged)
+        {
+            _characters = snapshot.Characters;
+            // New dictionaries make the HISA map rebuild its character-presence layer. Only hand it a new
+            // set when something really changed; otherwise the 2 s refresh would invalidate the map forever.
+            ApplyCharacterPresence();
+        }
 
         string pending = snapshot.ActiveCharacter;
-        if (!pending.Equals(_pendingActiveCharacter, StringComparison.OrdinalIgnoreCase))
+        bool activeChanged = !pending.Equals(_pendingActiveCharacter, StringComparison.OrdinalIgnoreCase);
+        if (activeChanged)
         {
             _pendingActiveCharacter = pending;
             _activeDelay.Stop();
             if (pending.Length > 0) _activeDelay.Start();
             else ApplyPendingActive();
         }
-        else
+        else if (charactersChanged)
         {
             UpdateStatusOnly();
         }
+    }
+
+    private static bool SameCharacters(
+        IReadOnlyDictionary<string, string> current,
+        IReadOnlyDictionary<string, string> next)
+    {
+        if (current.Count != next.Count) return false;
+        foreach (var pair in next)
+        {
+            if (!current.TryGetValue(pair.Key, out string? system) ||
+                !system.Equals(pair.Value, StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+        return true;
     }
 
     private void ApplyPendingActive()
