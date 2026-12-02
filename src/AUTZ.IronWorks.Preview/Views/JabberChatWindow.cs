@@ -81,7 +81,12 @@ internal sealed class JabberChatWindow : Window
         _tabScroll.Content = _tabPanel;
 
         // Header: dropdown, saved tabs, and a compact add-address control. No separate contacts pane.
-        var headerSlot = new DockPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
+        // A Grid keeps the fixed-width dropdown and add-address box apart: a DockPanel let them overlap
+        // once the window was narrow enough that the two fixed widths exceeded the title bar.
+        var headerSlot = new Grid { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
+        headerSlot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        headerSlot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        headerSlot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var addButton = new Button { Content = "+", Width = 22, Height = 22, Padding = new Thickness(0), FontSize = 12, [ToolTip.TipProperty] = "Add full Jabber address" };
         addButton.Click += async (_, _) => await AddAddressAsync();
         _newAddress.AddHandler(KeyDownEvent, async (_, e) =>
@@ -93,11 +98,22 @@ internal sealed class JabberChatWindow : Window
         addRow.Children.Add(_newAddress);
         addRow.Children.Add(addButton);
         addRow.Children.Add(_connection);
-        DockPanel.SetDock(addRow, Dock.Right);
-        headerSlot.Children.Add(addRow);
-        DockPanel.SetDock(_channelBox, Dock.Left);
+        Grid.SetColumn(_channelBox, 0);
+        Grid.SetColumn(_tabScroll, 1);
+        Grid.SetColumn(addRow, 2);
         headerSlot.Children.Add(_channelBox);
         headerSlot.Children.Add(_tabScroll);
+        headerSlot.Children.Add(addRow);
+        // Shrink the fixed-width header controls on narrow windows instead of letting them collide.
+        void FitHeader()
+        {
+            double width = headerSlot.Bounds.Width;
+            if (width <= 0) return;
+            if (width < 300) { _channelBox.Width = 120; _newAddress.Width = 78; }
+            else if (width < 360) { _channelBox.Width = 140; _newAddress.Width = 92; }
+            else { _channelBox.Width = 170; _newAddress.Width = 112; }
+        }
+        headerSlot.SizeChanged += (_, _) => FitHeader();
         _channelBox.SelectionChanged += (_, _) =>
         {
             if (_updatingChannels || _channelBox.SelectedItem is not ChannelChoice choice) return;

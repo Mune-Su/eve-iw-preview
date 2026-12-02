@@ -4,6 +4,7 @@ Every version of EVE-IW-Preview, newest first.
 - Map V5.0 and V5.1 now draw HISA's own map: the universe, region list, region layouts and search come straight from HISA's SDE and layout databases instead of a converted copy of them. The databases (about 21 MB) ship with the app and are opened read-only.
 - The renderer and data are updated to HISA main (December 2026), including the new NPC-station system markers.
 - The map loads in the background, and turning Activity on or off keeps the current zoom and position. Map V1 to V4 keep the bundled IronWorks snapshots.
+- The Jabber title bar no longer lets the chat channel drop-down overlap the add-address box on narrow windows: the drop-down, saved tabs and address box each keep their own space, and the fixed-width controls shrink instead of colliding.
 ## v0.19.94 - HISA map layouts
 - The HISA map styles now place systems the way HISA does: the universe and region overview use CCP's flat 2D map, and each region uses HISA's hand-made region layout (with the neighbouring systems around it). Wormhole systems, which have no 2D position, are left off the universe view as in HISA.
 - HISA's map positions and region layouts ship inside the app (MIT, credited in THIRD-PARTY-NOTICES.md).
