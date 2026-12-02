@@ -1,5 +1,19 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.3 - Settings layout fix
+- Fixed the Performance page failing to load: a quote mark in a Top Programs note broke the settings layout.
+## v0.20.2 - Client speed options
+- The Exclusions card is gone. EVE clients, the program in front, Windows itself and programs under 30 MB are always left alone, and the Never trim buttons in Top Programs are gone with it.
+- "Trim a program when it goes over its own limit" is gone.
+- Every note on the Memory and Client Speed card was rewritten to match what each option does now.
+- Memory and Client speed are now one card (Memory and client speed).
+- The standby cache minimum for clearing the cache when memory use exceeds the limit is now fixed at 1 GB, shown as a note instead of a setting.
+- Client speed: choose how high the focused client is raised (Above normal or High) and how low background clients go (Below normal or Idle).
+- New: pause Game Bar background capture while EVE is running. It turns back on when the last client closes.
+- New: turn off network adapter power saving while EVE is running (needs the app running as administrator). It is put back afterwards.
+## v0.20.1 - Window resize and active top line fixes
+- Fixed the orange top line on the active window (Configuration, Pings, Jabber, Intel and the map): it was never turning on, because the window wasn't marked active yet when the app checked.
+- Fixed resizing those windows: the edges and corners now resize them directly, since a window with no Windows frame can't use Windows' own resize.
 ## v0.20.0 - Memory cleaner restrictions removed, trace warning
 - Removed the "Don't auto-trim programs used in the last X minutes" setting and the check that watched which program was in front every 5 seconds.
 - A "trim when memory use exceeds" pass no longer waits 20 seconds after another trim. Only the "trim every X minutes" option moves its own timer; the Trim button and the memory-use trim no longer reset it.
@@ -700,6 +714,7 @@ Every version of EVE-IW-Preview, newest first. The app shows the same list under
 
 - AUTZ IronWorks emblem for the exe, tray and windows.
 - Drag the bottom-right corner to resize, colour pickers, and updates that never touch a running app.
+
 
 
 

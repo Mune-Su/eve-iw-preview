@@ -3,14 +3,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // This program is free software, licensed under the GNU GPL version 3. It comes with NO WARRANTY. See the LICENSE file.
 using System.Diagnostics;
+using Microsoft.Win32;
 using System.Runtime.InteropServices;
+using AUTZ.IronWorks.Preview.Core;
 using AUTZ.IronWorks.Preview.Models;
 
 namespace AUTZ.IronWorks.Preview.Services;
 
 /// <summary>
 /// Performance options, each with its own switch, all off by default:
-/// High Performance power plan, client-in-front priority, background priority, background efficiency mode.
+/// High Performance power plan, client-in-front priority, background priority, background efficiency mode,
+/// Game Bar background capture off, network card power saving off.
 /// Turning one off puts things back straight away. After a crash, they're put back on the next start.
 /// </summary>
 internal sealed class PerformanceService
@@ -45,13 +48,25 @@ internal sealed class PerformanceService
     // which cost several ms per client on every switch.
     private readonly Dictionary<uint, nint> _handles = new();
     private bool _planFailedLogged;
+    private bool _adapterBusy, _adapterNeedsAdminLogged;
+
+    /// <summary>Raised (on the UI thread) when a background step changed the restore info, so the caller saves app.json.</summary>
+    public event Action? RestoreInfoChanged;
+
+    private static ProcessPriorityClass FrontLevel(PerformanceSettings p) =>
+        p.FrontPriority == "High" ? ProcessPriorityClass.High : ProcessPriorityClass.AboveNormal;
+    private static ProcessPriorityClass BackLevel(PerformanceSettings p) =>
+        p.BackgroundPriority == "Idle" ? ProcessPriorityClass.Idle : ProcessPriorityClass.BelowNormal;
 
     /// <summary>
     /// Brings everything in line with the settings. Returns true when the saved restore info changed (the caller saves app.json).
     /// </summary>
     public bool Update(PerformanceSettings p, IReadOnlyCollection<uint> clientPids, uint frontPid)
     {
-        bool dirty = UpdatePowerPlan(p, clientPids.Count > 0);
+        bool any = clientPids.Count > 0;
+        bool dirty = UpdatePowerPlan(p, any);
+        dirty |= UpdateGameBar(p, any);
+        dirty |= UpdateAdapters(p, any);
 
         bool raise = p.Enabled && p.RaiseFrontClient;
         bool lower = p.Enabled && p.LowerBackgroundClients;
@@ -70,8 +85,8 @@ internal sealed class PerformanceService
         {
             if (_refused.Contains(pid)) continue;
             bool front = pid == frontPid;
-            var priority = front ? (raise ? ProcessPriorityClass.AboveNormal : ProcessPriorityClass.Normal)
-                                 : (lower ? ProcessPriorityClass.BelowNormal : ProcessPriorityClass.Normal);
+            var priority = front ? (raise ? FrontLevel(p) : ProcessPriorityClass.Normal)
+                                 : (lower ? BackLevel(p) : ProcessPriorityClass.Normal);
             bool efficient = !front && eco;
             bool known = _applied.TryGetValue(pid, out var now);
             if (!known && priority == ProcessPriorityClass.Normal && !efficient) continue;      // never touched, and nothing to do
@@ -100,7 +115,7 @@ internal sealed class PerformanceService
     public void Boost(PerformanceSettings p, uint pid)
     {
         if (pid == 0 || !p.Enabled || _refused.Contains(pid)) return;
-        var priority = p.RaiseFrontClient ? ProcessPriorityClass.AboveNormal : ProcessPriorityClass.Normal;
+        var priority = p.RaiseFrontClient ? FrontLevel(p) : ProcessPriorityClass.Normal;
         bool known = _applied.TryGetValue(pid, out var now);
         if (!known && priority == ProcessPriorityClass.Normal) return;                 // never slowed down: nothing to do
         if (known && now.Priority == priority && !now.Efficient) return;
@@ -112,12 +127,14 @@ internal sealed class PerformanceService
     }
 
     /// <summary>Puts everything back (app closing, or the master switch turned off).</summary>
-    public bool RestoreAll(PerformanceSettings p)
+    public bool RestoreAll(PerformanceSettings p, bool wait = true)
     {
         foreach (uint pid in _applied.Keys.ToList()) PutBackQuietly(pid);
         _applied.Clear();
         foreach (uint pid in _handles.Keys.ToList()) CloseFor(pid);
         bool dirty = RestorePlan(p);
+        dirty |= RestoreGameBar(p);
+        dirty |= RestoreAdapters(p, wait);
         if (p.PrioritiesChanged)
         {
             p.PrioritiesChanged = false;
@@ -181,6 +198,166 @@ internal sealed class PerformanceService
         finally { LocalFree(pointer); }
     }
 
+    // ---------- Game Bar background capture ----------
+
+    private const string GameConfigKey = @"System\GameConfigStore", GameConfigValue = "GameDVR_Enabled";
+    private const string CaptureKey = @"Software\Microsoft\Windows\CurrentVersion\GameDVR", CaptureValue = "AppCaptureEnabled";
+
+    private static int? ReadDword(string path, string name)
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(path);
+        return key?.GetValue(name) is int value ? value : null;
+    }
+
+    private static void WriteDword(string path, string name, int value)
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(path);
+        key.SetValue(name, value, RegistryValueKind.DWord);
+    }
+
+    /// <summary>Turns Game Bar recording off while a client runs. Only values that are on are touched, and they are put back as they were.</summary>
+    private static bool UpdateGameBar(PerformanceSettings p, bool anyClient)
+    {
+        bool want = p.Enabled && p.PauseGameBar && anyClient;
+        if (!want) return RestoreGameBar(p);
+        if (p.RestoreGameBar.Length > 0) return false;             // already paused (or paused before a crash)
+        try
+        {
+            bool gameConfigOn = ReadDword(GameConfigKey, GameConfigValue) == 1;
+            bool captureOn = ReadDword(CaptureKey, CaptureValue) == 1;
+            if (!gameConfigOn && !captureOn) return false;         // nothing is recording in the background
+            p.RestoreGameBar = (gameConfigOn ? "1" : "0") + ";" + (captureOn ? "1" : "0");
+            if (gameConfigOn) WriteDword(GameConfigKey, GameConfigValue, 0);
+            if (captureOn) WriteDword(CaptureKey, CaptureValue, 0);
+            Log.Debug("PERF", "Game Bar background capture paused");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            p.RestoreGameBar = "";
+            Log.Write($"Performance: couldn't pause Game Bar background capture ({ex.Message}).");
+            return false;
+        }
+    }
+
+    private static bool RestoreGameBar(PerformanceSettings p)
+    {
+        if (p.RestoreGameBar.Length == 0) return false;
+        try
+        {
+            var parts = p.RestoreGameBar.Split(';');
+            // only put a value back if it is still the 0 we wrote (you may have changed it yourself since)
+            if (parts.Length > 0 && parts[0] == "1" && ReadDword(GameConfigKey, GameConfigValue) == 0) WriteDword(GameConfigKey, GameConfigValue, 1);
+            if (parts.Length > 1 && parts[1] == "1" && ReadDword(CaptureKey, CaptureValue) == 0) WriteDword(CaptureKey, CaptureValue, 1);
+            Log.Debug("PERF", "Game Bar background capture put back");
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"Performance: couldn't put Game Bar background capture back ({ex.Message}).");
+        }
+        p.RestoreGameBar = "";
+        return true;
+    }
+
+    // ---------- network card power saving ----------
+
+    private static string Quote(string name) => "'" + name.Replace("'", "''") + "'";
+
+    /// <summary>Runs one PowerShell command with no window. Returns its output, or null when it failed or timed out.</summary>
+    private static string? RunPowerShell(string command, int timeoutMs)
+    {
+        try
+        {
+            var info = new ProcessStartInfo("powershell.exe")
+            {
+                UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true
+            };
+            foreach (string a in new[] { "-NoProfile", "-NonInteractive", "-Command", command }) info.ArgumentList.Add(a);
+            using var process = Process.Start(info);
+            if (process is null) return null;
+            var output = process.StandardOutput.ReadToEndAsync();
+            process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(timeoutMs))
+            {
+                try { process.Kill(true); } catch { }
+                return null;
+            }
+            return process.ExitCode == 0 ? output.Result.Trim() : null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Turns off "Allow the computer to turn off this device" on the network cards that are up. Runs in the background (PowerShell takes a moment).</summary>
+    private bool UpdateAdapters(PerformanceSettings p, bool anyClient)
+    {
+        bool want = p.Enabled && p.NoAdapterSleep && anyClient;
+        if (!want) return RestoreAdapters(p, wait: false);
+        if (p.RestoreAdapters.Length > 0 || _adapterBusy) return false;
+        if (!MemoryCleaner.IsAdministrator)
+        {
+            if (!_adapterNeedsAdminLogged) Log.Write("Performance: network card power saving can only be changed while the app runs as administrator.");
+            _adapterNeedsAdminLogged = true;
+            return false;
+        }
+        _adapterBusy = true;
+        Task.Run(() =>
+        {
+            const string script = "Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' } | ForEach-Object { " +
+                "$m = Get-NetAdapterPowerManagement -Name $_.Name -ErrorAction SilentlyContinue; " +
+                "if ($m -and $m.AllowComputerToTurnOffDevice -eq 'Enabled') { " +
+                "Set-NetAdapterPowerManagement -Name $_.Name -AllowComputerToTurnOffDevice Disabled -ErrorAction Stop; $_.Name } }";
+            string? result = RunPowerShell(script, 20000);
+            Win32Host.OnUi(() =>
+            {
+                _adapterBusy = false;
+                if (result is null) { Log.Write("Performance: couldn't turn off network card power saving."); return; }
+                string names = string.Join("|", result.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
+                if (names.Length == 0) return;                      // every card was already set that way
+                p.RestoreAdapters = names;
+                Log.Debug("PERF", "network card power saving off: " + names);
+                RestoreInfoChanged?.Invoke();
+            });
+        });
+        return false;
+    }
+
+    private bool RestoreAdapters(PerformanceSettings p, bool wait)
+    {
+        if (p.RestoreAdapters.Length == 0 || _adapterBusy) return false;
+        if (!MemoryCleaner.IsAdministrator)
+        {
+            if (!_adapterNeedsAdminLogged) Log.Write("Performance: network card power saving will be put back the next time the app runs as administrator.");
+            _adapterNeedsAdminLogged = true;
+            return false;
+        }
+        string names = p.RestoreAdapters;
+        string command = string.Join("; ", names.Split('|', StringSplitOptions.RemoveEmptyEntries).Select(n =>
+            $"Set-NetAdapterPowerManagement -Name {Quote(n)} -AllowComputerToTurnOffDevice Enabled -ErrorAction SilentlyContinue"));
+        if (wait)
+        {
+            RunPowerShell(command, 8000);                           // the app is closing: do it now
+            p.RestoreAdapters = "";
+            return true;
+        }
+        _adapterBusy = true;
+        Task.Run(() =>
+        {
+            RunPowerShell(command, 20000);
+            Win32Host.OnUi(() =>
+            {
+                _adapterBusy = false;
+                if (p.RestoreAdapters == names) p.RestoreAdapters = "";
+                Log.Debug("PERF", "network card power saving put back");
+                RestoreInfoChanged?.Invoke();
+            });
+        });
+        return false;
+    }
+
     /// <summary>The client's process handle, opened once and kept. Throws when Windows refuses (e.g. EVE runs as administrator).</summary>
     private nint HandleFor(uint pid)
     {
@@ -237,3 +414,4 @@ internal sealed class PerformanceService
         }
     }
 }
+

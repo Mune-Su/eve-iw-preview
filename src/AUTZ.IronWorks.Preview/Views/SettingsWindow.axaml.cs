@@ -174,7 +174,6 @@ public partial class SettingsWindow : Window
         _progTimer.Tick += (_, _) => RefreshPrograms();
         HotkeyField.RecordingChanged += OnHotkeyRecording;
         PropertyChanged += (_, e) => { if (e.Property == WindowStateProperty) UpdateMemoryTimers(); };
-        MemExcludeBox.LostFocus += (_, _) => BuildProgramRows();
         MemTrack.SizeChanged += (_, _) => UpdateMemoryBar();
         LoadMemoryControls();
 
@@ -262,7 +261,7 @@ public partial class SettingsWindow : Window
         _pages.Add(new PageDef("Hotkeys", PageHotkeys, new Control[] { CardCycling, CardHotkeyOptions, CardSlotKeys, CardCharActions, CardSkipped, CardProfileKeys, CardOtherKeys }));
         _pages.Add(new PageDef("Alerts", PageAlerts, new Control[] { CardNotifyMain, CardLogEvents, CardLogMain }));
         _pages.Add(new PageDef("Settings", NewPage("PageIntelSettings"), new Control[] { NewControl("CardIntelSettings") }.Concat(BuildIntelImportCards()).ToArray()));
-        _pages.Add(new PageDef("Performance", PageMemory, new Control[] { CardMemoryNow, CardPerformance, CardMemoryTop, CardMemoryKeep }));
+        _pages.Add(new PageDef("Performance", PageMemory, new Control[] { CardMemoryNow, CardMemoryTop }));
         _pages.Add(new PageDef("Diagnostics", PageDiagnostics, new Control[] { CardFiles, CardDiagnostics }));
         if (AdminAccess.IsOwner) _pages.Add(new PageDef("Admin", PageAdmin, new Control[] { NewControl("CardOwnerTrace") }));
         _pages.Add(new PageDef("About", PageAbout, new Control[] { CardAbout }));
@@ -1974,6 +1973,7 @@ public partial class SettingsWindow : Window
         _state.NextProfileHotkey, _state.PreviousProfileHotkey, _state.RunOnStartup, _state.WhatsNewMode, _state.DebugLogs, _state.DebugLogging, _state.DebugLogMode, _state.PinTrayIcon, _state.AlwaysAdmin, _state.AutoUpdate,
         _state.SuspendHotkey, _state.NextDesktopHotkey, _state.PreviousDesktopHotkey,
         _state.Performance.Enabled, _state.Performance.HighPerformancePlan, _state.Performance.RaiseFrontClient, _state.Performance.LowerBackgroundClients, _state.Performance.EfficiencyBackground,
+        _state.Performance.FrontPriority, _state.Performance.BackgroundPriority, _state.Performance.PauseGameBar, _state.Performance.NoAdapterSleep,
         JsonSerializer.Serialize(_state.Memory),
         string.Join(",", _profileHotkeys.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
             .Where(p => p.Value.Length > 0).Select(p => p.Key + "=" + p.Value)));
@@ -2003,6 +2003,10 @@ public partial class SettingsWindow : Window
         _state.Performance.RaiseFrontClient = PerfRaiseBox.IsChecked == true;
         _state.Performance.LowerBackgroundClients = PerfLowerBox.IsChecked == true;
         _state.Performance.EfficiencyBackground = PerfEcoBox.IsChecked == true;
+        _state.Performance.FrontPriority = PerfFrontCombo.SelectedIndex == 1 ? "High" : "AboveNormal";
+        _state.Performance.BackgroundPriority = PerfBackCombo.SelectedIndex == 1 ? "Idle" : "BelowNormal";
+        _state.Performance.PauseGameBar = PerfGameBarBox.IsChecked == true;
+        _state.Performance.NoAdapterSleep = PerfAdapterBox.IsChecked == true;
     }
 
     private bool IsDirty()
@@ -2134,14 +2138,6 @@ public partial class SettingsWindow : Window
         int.TryParse((text ?? "").Trim(), out int value) && value >= min && value <= max ? value : fallback;
 
     /// <summary>A size in GB (0 to 64, decimals allowed, e.g. 1 or 1.5) stored as MB. Anything else keeps the saved value.</summary>
-    private static int ParseGbToMb(string? text, int fallbackMb)
-    {
-        string s = (text ?? "").Trim().Replace(',', '.');
-        if (s.EndsWith("gb", StringComparison.OrdinalIgnoreCase)) s = s[..^2].Trim();
-        return double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double gb) && gb >= 0 && gb <= 64
-            ? (int)Math.Round(gb * 1024) : fallbackMb;
-    }
-
     private TextBox MemBox(string name) => this.FindControl<TextBox>(name) ?? throw new InvalidOperationException("Missing memory box: " + name);
     private CheckBox MemCheck(string name) => this.FindControl<CheckBox>(name) ?? throw new InvalidOperationException("Missing memory checkbox: " + name);
 
@@ -2157,14 +2153,7 @@ public partial class SettingsWindow : Window
         MemTrimPercentBox.Text = m.TrimUsagePercent.ToString();
         MemCacheAboveBox.IsChecked = m.ClearCacheAboveUsage;
         MemCachePercentBox.Text = m.CacheUsagePercent.ToString();
-        MemBox("MemCacheMinStandbyBox").Text = (m.CacheMinStandbyMb / 1024.0).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
         MemCheck("MemCacheAggressiveBox").IsChecked = m.CacheAggressive;
-        (m.EveIdleTrim ? MemEveIdleRadio : m.SkipEveClients ? MemEveNeverRadio : MemEveAllRadio).IsChecked = true;
-        MemEveIdleBox.Text = m.EveIdleMinutes.ToString();
-        MemMinMbBox.Text = m.MinTrimMb.ToString();
-        MemLimitsBox.IsChecked = m.UseProgramLimits;
-        MemLimitsText.Text = (m.ProgramLimits ?? "").Replace("\r", "").Replace("\n", Environment.NewLine);
-        MemExcludeBox.Text = m.ExcludedPrograms;
         MemNotifyBox.IsChecked = m.ShowNotification;
 
         // clearing the system cache needs administrator rights: without them those controls are greyed out (their values are kept)
@@ -2174,7 +2163,6 @@ public partial class SettingsWindow : Window
         MemCacheMinutesBox.IsEnabled = admin;
         MemCacheAboveBox.IsEnabled = admin;
         MemCachePercentBox.IsEnabled = admin;
-        MemBox("MemCacheMinStandbyBox").IsEnabled = admin;
         MemCheck("MemCacheAggressiveBox").IsEnabled = admin;
         MemAdminNote.IsVisible = !(admin);
         MemAdminPanel.IsVisible = !(admin);
@@ -2194,15 +2182,16 @@ public partial class SettingsWindow : Window
             TrimUsagePercent = ParseOr(MemTrimPercentBox.Text, 50, 99, old.TrimUsagePercent),
             ClearCacheAboveUsage = MemCacheAboveBox.IsChecked == true,
             CacheUsagePercent = ParseOr(MemCachePercentBox.Text, 50, 99, old.CacheUsagePercent),
-            CacheMinStandbyMb = ParseGbToMb(MemBox("MemCacheMinStandbyBox").Text, old.CacheMinStandbyMb),
+            CacheMinStandbyMb = 1024,
             CacheAggressive = MemCheck("MemCacheAggressiveBox").IsChecked == true,
-            SkipEveClients = MemEveNeverRadio.IsChecked == true,
-            EveIdleTrim = MemEveIdleRadio.IsChecked == true,
-            EveIdleMinutes = ParseOr(MemEveIdleBox.Text, 1, 1440, old.EveIdleMinutes),
-            MinTrimMb = ParseOr(MemMinMbBox.Text, 0, 4096, old.MinTrimMb),
-            UseProgramLimits = MemLimitsBox.IsChecked == true,
-            ProgramLimits = string.Join("\n", (MemLimitsText.Text ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)),
-            ExcludedPrograms = (MemExcludeBox.Text ?? "").Trim(),
+            // fixed: EVE clients, the program in front and programs under 30 MB are never trimmed; there is no never-trim list or per-program limit
+            SkipEveClients = true,
+            EveIdleTrim = false,
+            EveIdleMinutes = old.EveIdleMinutes,
+            MinTrimMb = 30,
+            UseProgramLimits = false,
+            ProgramLimits = "",
+            ExcludedPrograms = "",
             ShowNotification = MemNotifyBox.IsChecked == true
         };
     }
@@ -2227,7 +2216,6 @@ public partial class SettingsWindow : Window
         if (_manager.LastMemoryResult.Length > 0) MemResultText.Text = _manager.LastMemoryResult;
         MemSessionText.Text = _manager.SessionSummary;
         MemAutoNote.Text = _manager.AutoCleanNote;
-        MemEveHint.IsVisible = MemTrimAboveBox.IsChecked == true && MemEveNeverRadio.IsChecked == true;
 
         _memPercent = s.LoadPercent;
         UpdateMemoryBar();
@@ -2402,28 +2390,25 @@ public partial class SettingsWindow : Window
         }
     }
 
-    /// <summary>One line per program: name, size, trend, and the Trim and Never trim buttons.</summary>
+    /// <summary>One line per program: name, size, trend, and a Trim button.</summary>
     private void BuildProgramRows()
     {
         if (TopProgsHost is null) return;
         TopProgsHost.Children.Clear();
-        var never = MemoryCleaner.ParseNames(MemExcludeBox.Text ?? "");
         foreach (var program in _programs)
         {
             string name = program.Name;
-            bool isNever = never.Contains(name);
             var row = new Grid { Margin = new Thickness(0, 0, 0, 6) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var label = new TextBlock
             {
-                Text = name + (program.Count > 1 ? $"  ×{program.Count}" : "") + (isNever ? "   (never trimmed)" : ""),
+                Text = name + (program.Count > 1 ? $"  ×{program.Count}" : ""),
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
-                Foreground = isNever ? IronTheme.Muted : IronTheme.Text
+                Foreground = IronTheme.Text
             };
             var size = new TextBlock
             {
@@ -2444,24 +2429,13 @@ public partial class SettingsWindow : Window
             };
             var trim = new Button { Content = "Trim", Padding = new Thickness(10, 4, 10, 4), FontSize = 12, Margin = new Thickness(0, 0, 6, 0), [ToolTip.TipProperty] = "Trim this program's memory now" };
             trim.Click += (_, _) => TrimOne(name, trim);
-            var keep = new Button
-            {
-                Content = isNever ? "Allow" : "Never trim",
-                Padding = new Thickness(10, 4, 10, 4),
-                FontSize = 12,
-                MinWidth = 78,
-                [ToolTip.TipProperty] = isNever ? "Let the automatic cleaning trim this program again" : "Put this program on the never-trim list"
-            };
-            keep.Click += (_, _) => ToggleNeverTrim(name);
             Grid.SetColumn(size, 1);
             Grid.SetColumn(trend, 2);
             Grid.SetColumn(trim, 3);
-            Grid.SetColumn(keep, 4);
             row.Children.Add(label);
             row.Children.Add(size);
             row.Children.Add(trend);
             row.Children.Add(trim);
-            row.Children.Add(keep);
             TopProgsHost.Children.Add(row);
         }
         TopProgsNote.Text = _programs.Count == 0 ? "Reading programs..." : $"Updated {DateTime.Now:HH:mm:ss}.";
@@ -2486,16 +2460,6 @@ public partial class SettingsWindow : Window
             RefreshMemory();
             RefreshPrograms();
         }
-    }
-
-    /// <summary>Adds the program to the never-trim list, or takes it off again. Kept like any other edit: Apply or Save makes it count.</summary>
-    private void ToggleNeverTrim(string name)
-    {
-        var names = MemoryCleaner.ParseNames(MemExcludeBox.Text ?? "");
-        if (!names.Remove(name)) names.Add(name);
-        MemExcludeBox.Text = string.Join(", ", names.OrderBy(n => n, StringComparer.OrdinalIgnoreCase));
-        BuildProgramRows();
-        SetStatus("The never-trim list changed. Press Apply or Save to use it.", false);
     }
 
     /// <summary>"Always start as administrator" can only be changed while running as admin. Otherwise the box is greyed out.</summary>
@@ -2844,6 +2808,14 @@ public partial class SettingsWindow : Window
         PerfRaiseBox.IsChecked = p.RaiseFrontClient;
         PerfLowerBox.IsChecked = p.LowerBackgroundClients;
         PerfEcoBox.IsChecked = p.EfficiencyBackground;
+        PerfFrontCombo.SelectedIndex = p.FrontPriority == "High" ? 1 : 0;
+        PerfBackCombo.SelectedIndex = p.BackgroundPriority == "Idle" ? 1 : 0;
+        PerfGameBarBox.IsChecked = p.PauseGameBar;
+        PerfAdapterBox.IsChecked = p.NoAdapterSleep;
+        // changing the network card's power saving needs administrator
+        bool admin = PreviewManager.IsAdministrator;
+        PerfAdapterBox.IsEnabled = admin;
+        PerfAdapterNote.Text = admin ? "Stops Windows switching the network card off to save power." : "Needs the app running as administrator.";
     }
 
     /// <summary>The tray switched the performance options on or off.</summary>
@@ -3116,12 +3088,6 @@ public partial class SettingsWindow : Window
         if (!InRange(MemTrimPercentBox.Text, 50, 99, out _) || !InRange(MemCachePercentBox.Text, 50, 99, out _))
             return Fail(PageMemory_, "The memory-use limits must be 50 to 99 percent.");
 
-        if (!InRange(MemMinMbBox.Text, 0, 4096, out _))
-            return Fail(PageMemory_, "The smallest program to trim must be 0 to 4096 MB.");
-        if (!InRange(MemEveIdleBox.Text, 1, 1440, out _))
-            return Fail(PageMemory_, "The idle time for EVE clients must be 1 to 1440 minutes.");
-        if (!MemoryCleaner.TryParseLimits(MemLimitsText.Text, out _, out string limitError))
-            return Fail(PageMemory_, limitError);
         // Notifications
         if (AlertRowError() is string alertError)
             return Fail(PageAlerts_, alertError);
@@ -3241,6 +3207,7 @@ public partial class SettingsWindow : Window
         return true;
     }
 }
+
 
 
 

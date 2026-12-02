@@ -445,12 +445,24 @@ public sealed class PerformanceSettings
     public bool RaiseFrontClient { get; set; } = false;
     public bool LowerBackgroundClients { get; set; } = false;
     public bool EfficiencyBackground { get; set; } = false;
+    /// <summary>How high the client in front is raised: "AboveNormal" or "High".</summary>
+    public string FrontPriority { get; set; } = "AboveNormal";
+    /// <summary>How low background clients are put: "BelowNormal" or "Idle".</summary>
+    public string BackgroundPriority { get; set; } = "BelowNormal";
+    /// <summary>Turns Windows Game Bar background recording off while EVE is running.</summary>
+    public bool PauseGameBar { get; set; } = false;
+    /// <summary>Stops Windows switching the network card off to save power while EVE is running (needs administrator).</summary>
+    public bool NoAdapterSleep { get; set; } = false;
+    /// <summary>The Game Bar values to go back to (set while capture is paused, cleared once it is put back).</summary>
+    public string RestoreGameBar { get; set; } = "";
+    /// <summary>The network cards whose power saving was turned off, to turn it back on (cleared once put back).</summary>
+    public string RestoreAdapters { get; set; } = "";
     /// <summary>The power plan to go back to (set while High Performance is in use, cleared once it is put back).</summary>
     public string RestorePowerPlan { get; set; } = "";
     /// <summary>True while client priorities may have been changed (so a crash is cleaned up on the next start).</summary>
     public bool PrioritiesChanged { get; set; } = false;
 
-    public bool AnyOn => Enabled && (HighPerformancePlan || RaiseFrontClient || LowerBackgroundClients || EfficiencyBackground);
+    public bool AnyOn => Enabled && (HighPerformancePlan || RaiseFrontClient || LowerBackgroundClients || EfficiencyBackground || PauseGameBar || NoAdapterSleep);
 
     public PerformanceSettings Clone() =>
         JsonSerializer.Deserialize<PerformanceSettings>(JsonSerializer.Serialize(this)) ?? new PerformanceSettings();
@@ -509,6 +521,7 @@ public sealed class AppState
     public AppState Clone() =>
         JsonSerializer.Deserialize<AppState>(JsonSerializer.Serialize(this)) ?? new AppState();
 }
+
 
 
 

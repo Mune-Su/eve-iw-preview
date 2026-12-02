@@ -92,13 +92,20 @@ internal static class IronWindowChrome
             line.Background = active ? IronTheme.Accent : Brushes.Transparent;
             name.Foreground = active ? IronTheme.Text : IronTheme.Muted;
         }
-        window.Activated += (_, _) => Update();
-        window.Deactivated += (_, _) => Update();
+        // Avalonia raises Activated BEFORE it sets IsActive = true, so reading IsActive inside Activated gave false and the
+        // top line never lit up. Follow the IsActive property itself instead (it changes after the event), and look once more when shown.
+        window.PropertyChanged += (_, e) => { if (e.Property.Name == nameof(Window.IsActive)) Update(); };
+        window.Activated += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(Update);
+        window.Opened += (_, _) => Avalonia.Threading.Dispatcher.UIThread.Post(Update);
         Update();
         AutoHideScrollbars.Attach(window);
     }
 
-    /// <summary>Thin invisible strips on every edge and corner that resize the window (only while it isn't maximised).</summary>
+    /// <summary>
+    /// Thin invisible strips on every edge and corner that resize the window (only while it isn't maximised).
+    /// A window with no Windows frame can't use the system resize (BeginResizeDrag does nothing without a sizing frame),
+    /// so the resize is done here: the cursor is read from Windows and the window's size and position are set directly.
+    /// </summary>
     private static void AddResizeEdges(Window window, Panel host)
     {
         const double edge = 5, corner = 10;
@@ -114,12 +121,51 @@ internal static class IronWindowChrome
                 Height = height,
                 ZIndex = 100
             };
+            bool dragging = false;
+            NativeMethods.POINT startCursor = default;
+            PixelPoint startPos = default;
+            double startW = 0, startH = 0, scale = 1;               // size in screen pixels
             grip.PointerPressed += (_, e) =>
             {
                 if (!e.GetCurrentPoint(grip).Properties.IsLeftButtonPressed || window.WindowState != WindowState.Normal) return;
-                window.BeginResizeDrag(which, e);
+                NativeMethods.GetCursorPos(out startCursor);
+                scale = window.RenderScaling > 0 ? window.RenderScaling : 1;
+                startPos = window.Position;
+                startW = window.ClientSize.Width * scale;
+                startH = window.ClientSize.Height * scale;
+                dragging = true;
+                e.Pointer.Capture(grip);
                 e.Handled = true;
             };
+            grip.PointerMoved += (_, e) =>
+            {
+                if (!dragging) return;
+                if (!e.GetCurrentPoint(grip).Properties.IsLeftButtonPressed) { dragging = false; e.Pointer.Capture(null); return; }
+                NativeMethods.GetCursorPos(out var now);
+                double dx = now.X - startCursor.X, dy = now.Y - startCursor.Y;
+                double minW = Math.Max(window.MinWidth, 200) * scale, minH = Math.Max(window.MinHeight, 120) * scale;
+                double maxW = double.IsInfinity(window.MaxWidth) ? double.MaxValue : window.MaxWidth * scale;
+                double maxH = double.IsInfinity(window.MaxHeight) ? double.MaxValue : window.MaxHeight * scale;
+                bool west = which is WindowEdge.West or WindowEdge.NorthWest or WindowEdge.SouthWest;
+                bool east = which is WindowEdge.East or WindowEdge.NorthEast or WindowEdge.SouthEast;
+                bool north = which is WindowEdge.North or WindowEdge.NorthWest or WindowEdge.NorthEast;
+                bool south = which is WindowEdge.South or WindowEdge.SouthWest or WindowEdge.SouthEast;
+                double w = startW, hgt = startH;
+                if (east) w = Math.Clamp(startW + dx, minW, maxW);
+                if (west) w = Math.Clamp(startW - dx, minW, maxW);
+                if (south) hgt = Math.Clamp(startH + dy, minH, maxH);
+                if (north) hgt = Math.Clamp(startH - dy, minH, maxH);
+                // the left / top edge stays where the right / bottom edge was, so the opposite side doesn't move
+                int x = west ? startPos.X + (int)Math.Round(startW - w) : startPos.X;
+                int y = north ? startPos.Y + (int)Math.Round(startH - hgt) : startPos.Y;
+                window.Width = w / scale;
+                window.Height = hgt / scale;
+                if (west || north) window.Position = new PixelPoint(x, y);
+                e.Handled = true;
+            };
+            void End() { dragging = false; }
+            grip.PointerReleased += (_, e) => { End(); e.Pointer.Capture(null); };
+            grip.PointerCaptureLost += (_, _) => End();
             host.Children.Add(grip);
         }
         double fill = double.NaN;

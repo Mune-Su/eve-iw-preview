@@ -179,6 +179,15 @@ public sealed class PreviewManager : IDisposable
     {
         _settings = settings;
         _state = state;
+        // the never-trim list, the EVE idle option, the smallest-program size and per-program limits were removed from Settings:
+        // an older app.json must not keep applying them where they can't be seen
+        var memory = _state.Memory;
+        memory.SkipEveClients = true;
+        memory.EveIdleTrim = false;
+        memory.MinTrimMb = 30;
+        memory.UseProgramLimits = false;
+        memory.ProgramLimits = "";
+        memory.ExcludedPrograms = "";
     }
 
     public void Start()
@@ -277,6 +286,7 @@ public sealed class PreviewManager : IDisposable
         _visible = _state.SwitcherEnabled;
         UpdateHotkeySuspension();
         if (_state.SwitcherEnabled) Refresh();
+        _perf.RestoreInfoChanged += () => ProfileStore.SaveState(_state);
         if (_perf.CleanUpAfterCrash(_state.Performance, _eve.ClientProcessIds)) ProfileStore.SaveState(_state);
         UpdatePerformance();
         _scanTimer.Start();
@@ -1168,7 +1178,7 @@ public sealed class PreviewManager : IDisposable
                 // like ISLC: only when memory is still high after trimming and the standby cache is big enough to be worth it
                 var nowStatus = SampleMemory();
                 var lists = MemoryCleaner.IsAdministrator ? MemoryCleaner.ReadCacheLists() : default;
-                long minStandby = Math.Max(0, m.CacheMinStandbyMb) * 1048576L;
+                long minStandby = 1024L * 1048576L;                  // fixed: only clear when the standby cache is over 1 GB
                 cache = nowStatus.IsValid && nowStatus.LoadPercent >= m.CacheUsagePercent &&
                         (!lists.Ok || lists.StandbyBytes >= minStandby);
             }
@@ -2496,6 +2506,10 @@ public sealed class PreviewManager : IDisposable
         p.RaiseFrontClient = from.RaiseFrontClient;
         p.LowerBackgroundClients = from.LowerBackgroundClients;
         p.EfficiencyBackground = from.EfficiencyBackground;
+        p.FrontPriority = from.FrontPriority;
+        p.BackgroundPriority = from.BackgroundPriority;
+        p.PauseGameBar = from.PauseGameBar;
+        p.NoAdapterSleep = from.NoAdapterSleep;
         UpdatePerformance();
     }
 
@@ -2504,7 +2518,7 @@ public sealed class PreviewManager : IDisposable
     {
         _state.Performance.Enabled = !_state.Performance.Enabled;
         Log.Debug("PERF", _state.Performance.Enabled ? "performance options on (tray)" : "performance options off (tray)");
-        if (!_state.Performance.Enabled) _perf.RestoreAll(_state.Performance);
+        if (!_state.Performance.Enabled) _perf.RestoreAll(_state.Performance, wait: false);
         UpdatePerformance();
         ProfileStore.SaveState(_state);
         _settingsWindow?.FollowPerformance(_state.Performance.Enabled);
@@ -2589,6 +2603,7 @@ public sealed class PreviewManager : IDisposable
         _meta.Clear();
     }
 }
+
 
 
 
