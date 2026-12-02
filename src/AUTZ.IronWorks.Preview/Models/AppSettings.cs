@@ -281,6 +281,10 @@ public sealed class AppSettings
     public bool ShowSystemName { get; set; } = false;
     /// <summary>New Eden map style: 1 IronWorks, 2 DOTLAN-like, 3 EVE Nexus, 4 circuit neon, 5 HISA default, 6 HISA region detail. One per profile.</summary>
     public int MapVersion { get; set; } = 1;
+    /// <summary>V5 HISA styles: colour each system by its security status and show the value on the label.</summary>
+    public bool MapSecurityColoring { get; set; } = true;
+    /// <summary>Ansiblex bridge links the V5 map draws between systems: one pair per entry, "System A - System B".</summary>
+    public List<string> AnsiblexBridges { get; set; } = new();
 
     /// <summary>Which character was last logged in on the Nth client to open ("1", "2", ...).</summary>
     public Dictionary<string, string> SlotCharacters { get; set; } = new();

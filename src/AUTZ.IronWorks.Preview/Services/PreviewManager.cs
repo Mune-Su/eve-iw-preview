@@ -139,6 +139,13 @@ public sealed class PreviewManager : IDisposable
     public void SaveMapVersion(int version) =>
         Persist(s => s.MapVersion = Math.Clamp(version, (int)MapVersion.V1, (int)MapVersion.V5_1));
 
+    /// <summary>Saves the V5 "colour by security" toggle on the active profile.</summary>
+    public void SaveMapSecurityColoring(bool on) => Persist(s => s.MapSecurityColoring = on);
+
+    /// <summary>Saves the user's ansiblex bridge list on the active profile (one "A - B" pair per entry).</summary>
+    public void SaveAnsiblexBridges(IEnumerable<string> bridges) =>
+        Persist(s => s.AnsiblexBridges = bridges.Where(x => !string.IsNullOrWhiteSpace(x)).Select(x => x.Trim()).ToList());
+
     /// <summary>
     /// Only characters with a live thumbnail are returned. Offline/saved characters never get a map ring,
     /// even when an old Local log still remembers where they were.
