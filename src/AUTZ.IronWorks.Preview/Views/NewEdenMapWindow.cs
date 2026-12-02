@@ -17,7 +17,10 @@ using Hisa.Rendering.Controls;
 
 namespace AUTZ.IronWorks.Preview.Views;
 
-/// <summary>Host window for the real HISA map renderer, backed by the bundled offline universe snapshot.</summary>
+/// <summary>
+/// Host window for the real HISA map renderer. V5.0 and V5.1 read HISA's own SDE and layout databases;
+/// the older map versions keep using the bundled IronWorks snapshots.
+/// </summary>
 internal sealed class NewEdenMapWindow : Window
 {
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(25) };
@@ -40,6 +43,7 @@ internal sealed class NewEdenMapWindow : Window
     private readonly DispatcherTimer _characterTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly DispatcherTimer _activeDelay = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly Dictionary<int, (int Jumps, int Kills)> _activityData = new();
+    private readonly Dictionary<int, string> _hisaRegionNames = new();
 
     private IReadOnlyDictionary<string, string> _characters = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     private string _activeCharacter = "";
@@ -51,6 +55,7 @@ internal sealed class NewEdenMapWindow : Window
     private bool _suppressRegionSelection;
     private bool _needsFit = true;
     private long? _pendingFocusNodeId;
+    private CancellationTokenSource? _loadCts;
 
     private sealed class RegionChoice
     {
@@ -115,8 +120,9 @@ internal sealed class NewEdenMapWindow : Window
         {
             if (_versionBox.SelectedItem is not MapChoice choice || choice.Version == _version) return;
             _version = choice.Version;
+            _region = null;
             _manager?.SaveMapVersion((int)_version);
-            LoadUniverse();
+            _ = LoadUniverseAsync();
         };
 
         Button("Universe", ShowUniverse);
@@ -124,7 +130,7 @@ internal sealed class NewEdenMapWindow : Window
         bar.Children.Add(_regionBox);
         Button("Region", () => { if (_regionBox.SelectedItem is RegionChoice region) ShowRegion(region.Id); });
         bar.Children.Add(_search);
-        Button("Find", Search);
+        Button("Find", () => _ = SearchAsync());
         Button("+", () => _map.ZoomBy(1.25));
         Button("-", () => _map.ZoomBy(0.8));
         Button("Reset", () => _map.FitToView());
@@ -150,7 +156,7 @@ internal sealed class NewEdenMapWindow : Window
             ShowRegion(region.Id);
         };
         _activity.IsCheckedChanged += (_, _) => _ = ActivityChanged();
-        _search.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Enter) { Search(); e.Handled = true; } };
+        _search.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Enter) { _ = SearchAsync(); e.Handled = true; } };
 
         // HISA supplies pan, zoom, selection, links, labels and indicators. Only defaults are used here.
         _map.NodeColorMode = MapNodeColorMode.None;
@@ -176,7 +182,7 @@ internal sealed class NewEdenMapWindow : Window
                 IronWindowChrome.Attach(this, "New Eden Map");
             }
 
-            LoadUniverse();
+            _ = LoadUniverseAsync();
             _characterTimer.Tick += (_, _) => RefreshCharacters();
             _activeDelay.Tick += (_, _) => ApplyPendingActive();
             _characterTimer.Start();
@@ -186,12 +192,14 @@ internal sealed class NewEdenMapWindow : Window
         {
             _characterTimer.Stop();
             _activeDelay.Stop();
+            _loadCts?.Cancel();
         };
 
         PopoutLayout.Track("Map", this);
     }
 
     private UniverseSnapshot Universe => UniverseData.For(_version);
+    private bool IsHisa => _version is MapVersion.V5_0 or MapVersion.V5_1;
     private static string VersionName(MapVersion version) => version switch
     {
         MapVersion.V2 => "MapV2 - DOTLAN",
@@ -203,7 +211,68 @@ internal sealed class NewEdenMapWindow : Window
     };
     private string StatusPrefix => VersionName(_version) + " | ";
 
-    private void LoadUniverse()
+    /// <summary>Cancels a graph load that is still in flight and hands out the token for the new one.</summary>
+    private CancellationToken BeginLoad()
+    {
+        var cts = new CancellationTokenSource();
+        var previous = _loadCts;
+        _loadCts = cts;
+        previous?.Cancel();
+        return cts.Token;
+    }
+
+    private async Task LoadUniverseAsync()
+    {
+        if (!IsHisa)
+        {
+            LoadLegacyUniverse();
+            return;
+        }
+
+        if (!HisaMapData.DatabasesPresent)
+        {
+            SetStatus("HISA map data is missing from Data");
+            return;
+        }
+
+        var token = BeginLoad();
+        try
+        {
+            SetStatus("Loading HISA map data...");
+            var regions = await HisaMapData.Instance.Service.GetRegionsAsync(token);
+            if (token.IsCancellationRequested) return;
+
+            _hisaRegionNames.Clear();
+            foreach (var region in regions) _hisaRegionNames[region.RegionId] = region.RegionName;
+
+            var choices = regions.Select(x => new RegionChoice { Id = x.RegionId, Name = x.RegionName }).ToArray();
+            _suppressRegionSelection = true;
+            _regionBox.ItemsSource = choices;
+            _regionBox.SelectedItem = null;
+
+            if (_version == MapVersion.V5_1 && choices.Length > 0)
+            {
+                var preferred = choices.FirstOrDefault(x => x.Name.Equals("The Forge", StringComparison.OrdinalIgnoreCase)) ?? choices[0];
+                _region = preferred.Id;
+                _regionBox.SelectedItem = preferred;
+            }
+            else
+            {
+                _region = null;
+            }
+
+            _suppressRegionSelection = false;
+            await LoadHisaGraphAsync(fit: true, token);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            Log.Debug("MAP", "HISA region list failed: " + ex.GetType().Name);
+            SetStatus("HISA map data could not be opened");
+        }
+    }
+
+    private void LoadLegacyUniverse()
     {
         var regions = Universe.Regions.Where(x => x.Systems.Length > 0).OrderBy(x => x.Name).ToArray();
         _suppressRegionSelection = true;
@@ -211,19 +280,8 @@ internal sealed class NewEdenMapWindow : Window
         _regionBox.SelectedItem = null;
         _suppressRegionSelection = false;
 
-        if (_version == MapVersion.V5_1 && regions.Length > 0)
-        {
-            var preferred = regions.FirstOrDefault(x => x.Name.Equals("The Forge", StringComparison.OrdinalIgnoreCase)) ?? regions[0];
-            _suppressRegionSelection = true;
-            _regionBox.SelectedItem = _regionBox.ItemsSource!.Cast<RegionChoice>().First(x => x.Id == preferred.Id);
-            _suppressRegionSelection = false;
-            ShowRegion(preferred.Id);
-            return;
-        }
-
-        // Older dataset versions keep the region overview; V5.0 opens the full HISA universe.
-        if (_version is MapVersion.V1 or MapVersion.V2 or MapVersion.V3 or MapVersion.V4) ShowRegionOverview();
-        else ShowUniverse();
+        // Older dataset versions keep the region overview.
+        ShowRegionOverview();
     }
 
     private void ApplyHisaDefaults()
@@ -240,11 +298,17 @@ internal sealed class NewEdenMapWindow : Window
     private void ShowUniverse()
     {
         _region = null;
+        if (IsHisa)
+        {
+            _ = LoadHisaGraphAsync(fit: true, BeginLoad());
+            return;
+        }
+
         _map.ViewMode = MapViewMode.Universe;
         _map.Graph = HisaMapAdapter.BuildUniverseGraph(Universe, Activity);
         ApplyHisaDefaults();
         _needsFit = true;
-        SetStatus($"New Eden | {Universe.SystemsById.Count} systems | HISA universe");
+        SetStatus($"New Eden | {Universe.SystemsById.Count} systems | IronWorks snapshot");
     }
 
     private void ShowRegionOverview()
@@ -259,23 +323,81 @@ internal sealed class NewEdenMapWindow : Window
 
     private void ShowRegion(int regionId)
     {
+        _region = regionId;
+        if (IsHisa)
+        {
+            _ = LoadHisaGraphAsync(fit: true, BeginLoad());
+            return;
+        }
+
         var region = Universe.Regions.FirstOrDefault(x => x.Id == regionId);
         if (region is null) return;
-        _region = regionId;
         _map.ViewMode = MapViewMode.Region;
         _map.Graph = HisaMapAdapter.BuildRegionGraph(Universe, regionId, Activity);
         ApplyHisaDefaults();
         _needsFit = true;
-        SetStatus($"{region.Name} | {region.Systems.Length} systems | HISA region detail");
+        SetStatus($"{region.Name} | {region.Systems.Length} systems | IronWorks snapshot");
     }
+
+    /// <summary>Loads the current V5 graph from HISA's databases, keeping the camera unless <paramref name="fit"/>.</summary>
+    private async Task LoadHisaGraphAsync(bool fit, CancellationToken token, long? focusNodeId = null)
+    {
+        var viewport = _map.GetViewportState();
+        try
+        {
+            var (graph, viewMode, label) = _region is int regionId
+                ? (await HisaMapData.Instance.Service.GetRegionGraphAsync(regionId, MapCoordinateMode.SdePlanarXY, token),
+                   MapViewMode.Region,
+                   $"{RegionName(regionId)} | HISA region detail")
+                : (await HisaMapData.Instance.Service.GetUniverseGraphAsync(MapCoordinateMode.SdePlanarXY, token),
+                   MapViewMode.Universe,
+                   "New Eden | HISA universe");
+            if (token.IsCancellationRequested) return;
+
+            graph = HisaMapData.WithActivity(graph, Activity);
+            _map.ViewMode = viewMode;
+            _map.Graph = graph;
+            ApplyHisaDefaults();
+
+            if (fit)
+            {
+                _needsFit = true;
+                _pendingFocusNodeId = focusNodeId;
+            }
+            else
+            {
+                _needsFit = false;
+                _map.SetViewportState(viewport);
+                if (focusNodeId is long nodeId) _map.FocusOnNodeWithZoom(nodeId, Math.Max(1.5, _map.GetViewportState().Zoom));
+            }
+
+            SetStatus($"{label} | {graph.Nodes.Count} systems");
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            Log.Debug("MAP", "HISA graph failed: " + ex.GetType().Name);
+            SetStatus("HISA map data could not be loaded");
+        }
+    }
+
+    private string RegionName(int regionId) =>
+        _hisaRegionNames.TryGetValue(regionId, out var name) ? name
+        : Universe.Regions.FirstOrDefault(x => x.Id == regionId)?.Name
+        ?? regionId.ToString();
 
     /// <summary>Rebuilds the current graph without throwing away the user's camera position.</summary>
     private void RebuildGraph(bool fit = false)
     {
+        if (IsHisa)
+        {
+            _ = LoadHisaGraphAsync(fit, BeginLoad());
+            return;
+        }
+
         var viewport = _map.GetViewportState();
         if (_region is int regionId) ShowRegion(regionId);
-        else if (_version is MapVersion.V1 or MapVersion.V2 or MapVersion.V3 or MapVersion.V4) ShowRegionOverview();
-        else ShowUniverse();
+        else ShowRegionOverview();
 
         if (!fit && _map.Graph is not null)
         {
@@ -296,8 +418,8 @@ internal sealed class NewEdenMapWindow : Window
             _showActivity = false;
         }
 
-        RebuildGraph();
-        SetStatus(StatusTextWithoutSummary());
+        if (IsHisa) await LoadHisaGraphAsync(fit: false, BeginLoad(), _pendingFocusNodeId);
+        else RebuildGraph();
     }
 
     private void SetStatus(string text) => _status.Text = StatusPrefix + text + CharacterSummary();
@@ -411,13 +533,29 @@ internal sealed class NewEdenMapWindow : Window
         catch (Exception ex) { Log.Debug("MAP", "ESI request failed " + ex.GetType().Name); return null; }
     }
 
-    private void Search()
+    private void SelectRegionInDropdown(int regionId)
+    {
+        var match = _regionBox.ItemsSource?.Cast<RegionChoice>().FirstOrDefault(x => x.Id == regionId);
+        if (match is null) return;
+        _suppressRegionSelection = true;
+        _regionBox.SelectedItem = match;
+        _suppressRegionSelection = false;
+    }
+
+    private async Task SearchAsync()
     {
         string term = _search.Text?.Trim() ?? "";
         if (term.Length == 0) return;
+        if (IsHisa)
+        {
+            await SearchHisaAsync(term);
+            return;
+        }
+
         var region = Universe.Regions.FirstOrDefault(x => x.Name.Contains(term, StringComparison.OrdinalIgnoreCase));
         if (region is not null)
         {
+            SelectRegionInDropdown(region.Id);
             ShowRegion(region.Id);
             return;
         }
@@ -428,8 +566,12 @@ internal sealed class NewEdenMapWindow : Window
             var containing = Universe.Regions.FirstOrDefault(x => x.Systems.Contains(system.Id));
             if (containing is not null)
             {
-                ShowRegion(containing.Id);
-                _regionBox.SelectedItem = _regionBox.ItemsSource?.Cast<RegionChoice>().FirstOrDefault(x => x.Id == containing.Id);
+                SelectRegionInDropdown(containing.Id);
+                _region = containing.Id;
+                _map.ViewMode = MapViewMode.Region;
+                _map.Graph = HisaMapAdapter.BuildRegionGraph(Universe, containing.Id, Activity);
+                ApplyHisaDefaults();
+                _needsFit = true;
                 _pendingFocusNodeId = system.Id;
                 SetStatus($"{containing.Name} | Found {system.Name}");
                 return;
@@ -438,5 +580,48 @@ internal sealed class NewEdenMapWindow : Window
 
         SetStatus("Search the loaded regions or systems");
     }
-}
 
+    /// <summary>Regions, constellations and systems come straight from HISA's SDE search.</summary>
+    private async Task SearchHisaAsync(string term)
+    {
+        if (!HisaMapData.DatabasesPresent)
+        {
+            SetStatus("HISA map data is missing from Data");
+            return;
+        }
+
+        var token = BeginLoad();
+        try
+        {
+            var results = await HisaMapData.Instance.Service.SearchAsync(term, token);
+            if (token.IsCancellationRequested) return;
+
+            var system = results.FirstOrDefault(x => x.Kind == MapSearchKind.SolarSystem);
+            if (system?.SolarSystemId is long systemId && system.RegionId is int systemRegion)
+            {
+                _region = systemRegion;
+                SelectRegionInDropdown(systemRegion);
+                await LoadHisaGraphAsync(fit: true, token, systemId);
+                SetStatus($"{RegionName(systemRegion)} | Found {system.Name}");
+                return;
+            }
+
+            var region = results.FirstOrDefault(x => x.Kind == MapSearchKind.Region);
+            if (region?.RegionId is int regionId)
+            {
+                _region = regionId;
+                SelectRegionInDropdown(regionId);
+                await LoadHisaGraphAsync(fit: true, token);
+                return;
+            }
+
+            SetStatus($"HISA has no region or system matching \"{term}\"");
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            Log.Debug("MAP", "HISA search failed: " + ex.GetType().Name);
+            SetStatus("HISA search failed");
+        }
+    }
+}
