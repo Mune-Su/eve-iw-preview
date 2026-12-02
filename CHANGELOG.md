@@ -1,5 +1,9 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.19.99 - Trace warning
+- Memory trace: if an older Windows recording is still running and blocks a new one, the status turns orange with a warning. Press Stop trace to clear it, then Start again.
+- Stop trace now also clears an old Windows recording when no trace of ours is running.
+- Saving a trace now waits up to 3 minutes (was 35 seconds) and never leaves a recording running if saving fails.
 ## v0.19.98 - Cache size in GB, trace timer
 - The standby cache size for the memory-use cache clear is now set in GB (1 GB by default, decimals like 1.5 allowed) instead of MB.
 - The memory trace shows a live timer while it records (time so far, total and seconds left), then the result once it has saved. Start is greyed out while a trace runs.

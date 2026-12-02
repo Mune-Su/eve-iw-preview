@@ -2990,12 +2990,22 @@ public partial class SettingsWindow : Window
         OwnerTraceStartBtn.IsEnabled = false;
         OwnerTraceStatus.Text = "Starting...";
         string result = await OwnerMemoryTrace.StartAsync();
-        if (OwnerMemoryTrace.Running) StartTraceClock();
+        if (OwnerMemoryTrace.Running) { SetTraceWarning(false); StartTraceClock(); }
         else
         {
             OwnerTraceStatus.Text = result;
+            SetTraceWarning(OwnerMemoryTrace.NeedsClear);
             OwnerTraceStartBtn.IsEnabled = true;
         }
+    }
+
+    /// <summary>Shows the trace status in the warning colour while an old Windows recording is blocking a new one.</summary>
+    private void SetTraceWarning(bool warn)
+    {
+        if (warn) OwnerTraceStatus.Foreground = IronTheme.Warn;
+        else OwnerTraceStatus.ClearValue(TextBlock.ForegroundProperty);
+        if (warn) OwnerTraceStopBtn.Classes.Add("primary");
+        else OwnerTraceStopBtn.Classes.Remove("primary");
     }
 
     private DispatcherTimer? _traceClock;
@@ -3031,8 +3041,8 @@ public partial class SettingsWindow : Window
     {
         if (!AdminAccess.IsOwner) return;
         OwnerTraceStopBtn.IsEnabled = false;
-        if (OwnerMemoryTrace.Running) OwnerTraceStatus.Text = "Saving the trace...";
-        try { OwnerTraceStatus.Text = await OwnerMemoryTrace.StopAsync(); }
+        OwnerTraceStatus.Text = OwnerMemoryTrace.Running ? "Saving the trace..." : "Clearing...";
+        try { OwnerTraceStatus.Text = await OwnerMemoryTrace.StopAsync(); SetTraceWarning(OwnerMemoryTrace.NeedsClear); }
         finally
         {
             OwnerTraceStopBtn.IsEnabled = true;

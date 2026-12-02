@@ -16,12 +16,19 @@ internal static class OwnerMemoryTrace
     public static DateTime StartedUtc { get; private set; }
     /// <summary>What the last stop said, including the automatic stop at 60 seconds.</summary>
     public static string LastResult { get; private set; } = "";
+    /// <summary>True when the last Start failed because an older Windows recording is still running. Stop trace clears it.</summary>
+    public static bool NeedsClear { get; private set; }
+
+    /// <summary>WPR's "the profiles are already running" error (0xc5583001).</summary>
+    private static bool IsStuck(string text) =>
+        text.Contains("already running", StringComparison.OrdinalIgnoreCase) || text.Contains("c5583001", StringComparison.OrdinalIgnoreCase);
     public static string LastFolder { get; private set; } = "";
     private static string? _folder;
     private static CancellationTokenSource? _cancel;
     private static Task? _capture;
+    private static bool _etw;      // true = Windows Performance Recorder is recording too; false = memory CSVs only
 
-    private static async Task<(bool Ok, string Text)> Wpr(string args)
+    private static async Task<(bool Ok, string Text)> Wpr(string args, int timeoutSeconds = 35)
     {
         using var process = new Process { StartInfo = new ProcessStartInfo("wpr.exe", args)
         {
@@ -31,7 +38,7 @@ internal static class OwnerMemoryTrace
         try
         {
             if (!process.Start()) return (false, "Windows Performance Recorder did not start.");
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
             try { await process.WaitForExitAsync(timeout.Token); }
             catch (OperationCanceledException)
             {
@@ -59,7 +66,16 @@ internal static class OwnerMemoryTrace
             // WPR's GeneralProfile is a Microsoft-defined ETW profile. It records system-wide
             // kernel activity; precise event coverage varies with the installed WPR version.
             var started = await Wpr("-start GeneralProfile -filemode");
-            if (!started.Ok) return "ETW could not start: " + started.Text;
+            if (!started.Ok)
+            {
+                try { Directory.Delete(folder); } catch { }       // nothing was recorded: don't leave an empty folder
+                NeedsClear = IsStuck(started.Text);
+                return NeedsClear
+                    ? "WARNING: an old Windows recording is still running, so a new one can't start. Press Stop trace to clear it, then Start again."
+                    : "ETW could not start: " + started.Text;
+            }
+            NeedsClear = false;
+            _etw = true;
             _folder = folder;
             LastFolder = folder;
             _cancel = new CancellationTokenSource();
@@ -196,15 +212,33 @@ internal static class OwnerMemoryTrace
         await Gate.WaitAsync();
         try
         {
-            if (!Running || _folder is null) return "No memory trace is running.";
+            if (!Running || _folder is null)
+            {
+                // nothing of ours is recording, but Windows may still hold an old recording: clear it
+                var cleared = await Wpr("-cancel");
+                bool wasStuck = NeedsClear;
+                NeedsClear = false;
+                LastResult = cleared.Ok ? "Cleared the old Windows recording. You can start a trace now."
+                    : wasStuck ? "Couldn't clear it: " + cleared.Text + " Run the app as administrator and try again."
+                    : "No trace is running.";
+                return LastResult;
+            }
             Running = false;
             _cancel?.Cancel();
             if (_capture is not null) await _capture;
             string etl = Path.Combine(_folder, "windows-memory.etl");
-            var stopped = await Wpr("-stop \"" + etl + "\"");
+            (bool Ok, string Text) stopped = (true, "");
+            if (_etw)
+            {
+                // saving the ETL can take a while on a busy PC
+                stopped = await Wpr("-stop \"" + etl + "\"", 180);
+                if (!stopped.Ok) await Wpr("-cancel");          // never leave a recording running
+            }
             _cancel?.Dispose(); _cancel = null; _capture = null; _folder = null;
-            LastResult = stopped.Ok ? "Trace saved. Open the trace folder to view it." :
-                "ETW stop failed: " + stopped.Text + ". Try 'wpr -cancel' in an elevated terminal.";
+            LastResult = !_etw ? "Memory CSVs saved (no Windows trace this time). Open the trace folder."
+                : stopped.Ok ? "Trace saved. Open the trace folder to view it."
+                : "Memory CSVs saved. The Windows trace could not be saved: " + stopped.Text;
+            _etw = false;
             return LastResult;
         }
         finally { Gate.Release(); }
