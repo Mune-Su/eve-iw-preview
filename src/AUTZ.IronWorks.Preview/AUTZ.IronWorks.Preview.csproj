@@ -46,6 +46,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="ThirdParty\HISA\Hisa.Rendering\Hisa.Rendering.csproj" />
+    <ProjectReference Include="ThirdParty\HISA\Hisa.MapData\Hisa.MapData.csproj" />
   </ItemGroup>
 
   <!-- Avalonia assets. HISA map icons keep their original names and are exposed under avares://EVE-IW-Preview/Assets/Icons. -->
