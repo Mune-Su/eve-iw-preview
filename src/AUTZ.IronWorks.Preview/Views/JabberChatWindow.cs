@@ -56,6 +56,8 @@ internal sealed class JabberChatWindow : Window
     private string? _channelSignature;
     private string? _tabSignature;
     private string? _conversationSignature;
+    private long _chatRevision = -1;
+    private string _conversationPeer = "";
     private bool _noticeActive;
     private readonly ComboBox _channelBox = new() { Width = 170, Height = 22, FontSize = 11, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), Classes = { "compact" } };
     private readonly TextBox _newAddress = new() { Width = 112, Height = 22, FontSize = 11, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0), [ToolTip.TipProperty] = "Full Jabber address or room", Classes = { "compact" } };
@@ -352,9 +354,17 @@ internal sealed class JabberChatWindow : Window
             _displayedTopic = _topicText;
         }
 
+        // Status, roster and topic events are frequent but do not touch the saved chat list.
+        // Skip the expensive message scan entirely unless chats changed or another peer was picked.
+        if (!force && _service.ChatRevision == _chatRevision &&
+            _selected.Equals(_conversationPeer, StringComparison.OrdinalIgnoreCase))
+            return;
+
+        _chatRevision = _service.ChatRevision;
+        _conversationPeer = _selected;
         string signature = ConversationSignature();
-        // Status, roster and topic events are frequent. Leave the visible document alone when
-        // this conversation's message set has not changed, so reconnect bursts do not flicker.
+        // Leave the visible document alone when this conversation's message set has not changed,
+        // so reconnect bursts do not flicker.
         if (!force && signature == _conversationSignature) return;
         _conversationSignature = signature;
 

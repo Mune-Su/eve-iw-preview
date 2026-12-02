@@ -182,6 +182,7 @@ internal sealed class JabberService : IDisposable
     private const int ChatDedupeLimit = 200;
     private readonly Dictionary<string, DateTime> _recentChats = new(StringComparer.Ordinal);
     private List<JabberChatMessage> _chats = new();
+    private long _chatRevision = 1;                         // bumped whenever the saved chat list changes
     private readonly Dictionary<string,JabberContact> _contacts = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _rooms = new(StringComparer.OrdinalIgnoreCase);
     private static readonly string ChatFile = Path.Combine(Folder, "chats.json");
@@ -349,12 +350,14 @@ internal sealed class JabberService : IDisposable
         XmppDotNet.XmppClient? client; lock (_connectionGate) client = _client;
         if (client is null || !IsConnected) throw new InvalidOperationException("Jabber is disconnected.");
         await client.SendAsync(new XmppDotNet.Xmpp.Client.Message { To = room, Type = MessageType.GroupChat, Body = body });
-        lock (_gate) { _chats.Add(new JabberChatMessage(DateTime.Now, room, body, true)); TrimChats(); }
+        lock (_gate) { _chats.Add(new JabberChatMessage(DateTime.Now, room, body, true)); _chatRevision++; TrimChats(); }
         SaveChatData(); ChatChanged?.Invoke();
     }
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     public event Action? ChatChanged;
     public IReadOnlyList<JabberChatMessage> Chats { get { lock (_gate) return _chats.ToArray(); } }
+    /// <summary>Changes when the saved chat list changes; roster, topic and status events leave it alone.</summary>
+    public long ChatRevision { get { lock (_gate) return _chatRevision; } }
     public async Task SendChat(string peer, string body)
     {
         peer = peer.Trim();
@@ -370,10 +373,15 @@ internal sealed class JabberService : IDisposable
             Type = MessageType.Chat,
             Body = body
         });
-        lock (_gate) { _chats.Add(new JabberChatMessage(DateTime.Now, peer, body, true)); TrimChats(); }
+        lock (_gate) { _chats.Add(new JabberChatMessage(DateTime.Now, peer, body, true)); _chatRevision++; TrimChats(); }
         SaveChatData(); ChatChanged?.Invoke();
     }
-    private void TrimChats() { if (_chats.Count > 1000) _chats.RemoveRange(0, _chats.Count - 1000); }
+    private void TrimChats()
+    {
+        if (_chats.Count <= 1000) return;
+        _chats.RemoveRange(0, _chats.Count - 1000);
+        _chatRevision++;
+    }
     public JabberConfig Config { get; private set; } = new();
     private readonly object _statusGate = new();
     private string _status = "Disconnected";
@@ -734,6 +742,7 @@ internal sealed class JabberService : IDisposable
           }
           if (!changed) return false;
           _chats = kept;
+          _chatRevision++;
           return true;
       }
       /// <summary>
@@ -762,6 +771,7 @@ internal sealed class JabberService : IDisposable
           }
           if (remove.Count == 0) return false;
           _chats = _chats.Where((_, i) => !remove.Contains(i)).ToList();
+          _chatRevision++;
           Log.Debug("JABBER", "replayed chat rows merged into authored messages: " + remove.Count);
           return true;
       }
@@ -788,6 +798,7 @@ internal sealed class JabberService : IDisposable
                   if (string.IsNullOrWhiteSpace(saved.Author) && !string.IsNullOrWhiteSpace(author))
                   {
                       _chats[duplicate] = saved with { Author = author };
+                      _chatRevision++;
                       return true; // the caller saves and notifies, so the history shows the real name
                   }
                   return false;
@@ -818,6 +829,7 @@ internal sealed class JabberService : IDisposable
                   }
               }
               _chats.Add(new JabberChatMessage(when, peer, body, false, author));
+              _chatRevision++;
               TrimChats();
               if (!groupChat) _contacts.TryAdd(peer, new JabberContact(peer, peer.Split('@')[0], false));
               else _rooms.Add(peer);

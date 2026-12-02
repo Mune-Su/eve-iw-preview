@@ -67,6 +67,7 @@ public sealed class LogMonitorService : IDisposable
     private static readonly Regex MinerRx = new(@"\bminers?\b", RegexOptions.IgnoreCase);
     private readonly HashSet<string> _olderLogs = new(StringComparer.OrdinalIgnoreCase);   // old logs of a character that has a newer one: not watched
     private const int MaxLogFiles = 80;                                                    // per kind (game / chat)
+    private const int FolderScanSeconds = 5;                                               // new log files are picked up within this; watched files are still read every poll
     private readonly Dictionary<string, Queue<double>> _miningGaps = new(StringComparer.OrdinalIgnoreCase);   // recent seconds between mining lines, per character
     private Timer? _timer;
     private LogConfig _config = new(false, "", "", 1000, true, false, false, false, false, false, false, false, false, false, false, false, 60, Array.Empty<string>(), false, false, true);
@@ -134,7 +135,7 @@ public sealed class LogMonitorService : IDisposable
             var config = _config;
             if (!config.Enabled) return;
 
-            if (DateTime.UtcNow - _lastScan > TimeSpan.FromSeconds(1))
+            if (DateTime.UtcNow - _lastScan >= TimeSpan.FromSeconds(FolderScanSeconds))
             {
                 _lastScan = DateTime.UtcNow;
                 ScanFolder(string.IsNullOrWhiteSpace(config.GameFolder) ? DefaultGameFolder : config.GameFolder, false);
@@ -143,15 +144,20 @@ public sealed class LogMonitorService : IDisposable
                     ScanFolder(string.IsNullOrWhiteSpace(config.ChatFolder) ? DefaultChatFolder : config.ChatFolder, true);
                 _initialScanDone = true;
 
-                int games = _tails.Values.Count(t => !t.IsChat);
-                int chats = _tails.Values.Count(t => t.IsChat);
+                int games = 0;
+                int chats = 0;
+                foreach (var tail in _tails.Values)
+                {
+                    if (tail.IsChat) chats++;
+                    else games++;
+                }
                 Status = games == 0 && chats == 0
                     ? "No recent log files found. Check the folders below and that EVE is writing logs."
                     : $"Watching {games} game log(s)" + (watchChat ? $" and {chats} chat log(s)" +
                         (!config.SystemName && config.TrackCharacters ? " for character positions" : "") + "." : ".");
             }
 
-            foreach (var tail in _tails.Values.ToList()) ReadNew(tail, config);
+            foreach (var tail in _tails.Values) ReadNew(tail, config);
             CheckMiningIdle(config);
         }
         catch (Exception ex)
@@ -418,7 +424,7 @@ public sealed class LogMonitorService : IDisposable
     private void CheckMiningIdle(LogConfig config)
     {
         if (!config.MiningIdle || !config.MiningManualStop) return;
-        foreach (var pair in _lastMining.ToList())
+        foreach (var pair in _lastMining)
         {
             if (_miningFired.Contains(pair.Key)) continue;
             double limit;
