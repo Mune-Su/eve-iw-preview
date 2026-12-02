@@ -56,6 +56,10 @@ internal sealed class NewEdenMapWindow : Window
     private bool _needsFit = true;
     private long? _pendingFocusNodeId;
     private CancellationTokenSource? _loadCts;
+    private List<MapLink> _bridges = new();
+    private Dictionary<long, IReadOnlyList<SovUpgradeEntry>> _sov = new();
+    private object? _bridgeSource;
+    private object? _sovSource;
 
     private sealed class RegionChoice
     {
@@ -182,8 +186,9 @@ internal sealed class NewEdenMapWindow : Window
                 IronWindowChrome.Attach(this, "New Eden Map");
             }
 
+            ReadIntelOverlay();
             _ = LoadUniverseAsync();
-            _characterTimer.Tick += (_, _) => RefreshCharacters();
+            _characterTimer.Tick += (_, _) => { RefreshCharacters(); CheckIntelOverlay(); };
             _activeDelay.Tick += (_, _) => ApplyPendingActive();
             _characterTimer.Start();
             RefreshCharacters();
@@ -300,6 +305,37 @@ internal sealed class NewEdenMapWindow : Window
         _map.ShowIndicatorSystemJumps = _showActivity;
         _map.ShowIndicatorShipKills = _showActivity;
         _map.ShowIndicatorCharacterPresence = true;
+        ApplyBridgeDisplay();
+    }
+
+    /// <summary>Loads the Ansiblex bridges and sov upgrades imported in Settings > Intel > Settings.</summary>
+    private void ReadIntelOverlay()
+    {
+        var s = _manager?.Settings;
+        _bridgeSource = s?.AnsiblexBridges;
+        _sovSource = s?.SovUpgrades;
+        _bridges = IntelImport.ToLinks(s?.AnsiblexBridges);
+        _sov = IntelImport.ToSov(s?.SovUpgrades);
+    }
+
+    private void ApplyBridgeDisplay()
+    {
+        var s = _manager?.Settings;
+        _map.AnsiblexLinks = _bridges;
+        _map.ShowAnsiblexNetwork = s?.ShowAnsiblexOnMap != false && _bridges.Count > 0;
+        _map.AnsiblexLinkOpacityPercent = Math.Clamp(s?.AnsiblexOpacity ?? 70, 10, 100);
+        _map.ShowIndicatorSovUpgradeIcon = s?.ShowSovIconsOnMap != false;
+    }
+
+    /// <summary>Picks up a new import or display change from Settings without reopening the map.</summary>
+    private void CheckIntelOverlay()
+    {
+        var s = _manager?.Settings;
+        if (s is null) return;
+        bool sovChanged = !ReferenceEquals(_sovSource, s.SovUpgrades);
+        if (!ReferenceEquals(_bridgeSource, s.AnsiblexBridges) || sovChanged) ReadIntelOverlay();
+        ApplyBridgeDisplay();
+        if (sovChanged && IsHisa) RebuildGraph();
     }
 
     private IReadOnlyDictionary<int, (int Jumps, int Kills)>? Activity => _showActivity && _activityData.Count > 0 ? _activityData : null;
@@ -363,7 +399,7 @@ internal sealed class NewEdenMapWindow : Window
                    "New Eden | HISA universe");
             if (token.IsCancellationRequested) return;
 
-            graph = HisaMapData.WithActivity(graph, Activity);
+            graph = HisaMapData.WithActivity(graph, Activity, _sov);
             _map.ViewMode = viewMode;
             _map.Graph = graph;
             ApplyHisaDefaults();

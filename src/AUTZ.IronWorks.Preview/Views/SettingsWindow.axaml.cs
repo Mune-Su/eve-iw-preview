@@ -261,7 +261,7 @@ public partial class SettingsWindow : Window
         _pages.Add(new PageDef("Grouping", PageGroups, new Control[] { CardRoster, CardScan, CardClientOrder }));
         _pages.Add(new PageDef("Hotkeys", PageHotkeys, new Control[] { CardCycling, CardHotkeyOptions, CardSlotKeys, CardCharActions, CardSkipped, CardProfileKeys, CardOtherKeys }));
         _pages.Add(new PageDef("Alerts", PageAlerts, new Control[] { CardNotifyMain, CardLogEvents, CardLogMain }));
-        _pages.Add(new PageDef("Settings", NewPage("PageIntelSettings"), new Control[] { NewControl("CardIntelSettings") }));
+        _pages.Add(new PageDef("Settings", NewPage("PageIntelSettings"), new Control[] { NewControl("CardIntelSettings") }.Concat(BuildIntelImportCards()).ToArray()));
         _pages.Add(new PageDef("Performance", PageMemory, new Control[] { CardMemoryNow, CardPerformance, CardMemoryTop, CardMemoryKeep }));
         _pages.Add(new PageDef("Diagnostics", PageDiagnostics, new Control[] { CardFiles, CardDiagnostics }));
         if (AdminAccess.IsOwner) _pages.Add(new PageDef("Admin", PageAdmin, new Control[] { NewControl("CardOwnerTrace") }));
@@ -274,6 +274,7 @@ public partial class SettingsWindow : Window
         AddNavAction(intel, "Map", () => OpenMap_Click(this, new RoutedEventArgs()));
         AddNavAction(intel, "Pings", () => JabberOpen_Click(this, new RoutedEventArgs()));
         AddNavAction(intel, "Jabber", () => JabberChat_Click(this, new RoutedEventArgs()));
+        AddNavAction(intel, "Alerts", () => SelectPage(PageAlerts_));
         for (int i = 7; i < _pages.Count; i++) AddNavPage(i, NavPanel, false);
     }
 
@@ -557,6 +558,7 @@ public partial class SettingsWindow : Window
         UpdateMiningRow();
         LogKeywordsBox.Text = (s.LogKeywords ?? "").Replace("\r", "").Replace("\n", Environment.NewLine);
         IntelChannelsBox.Text = string.Join(Environment.NewLine, s.IntelChannels ?? new List<string>());
+        LoadIntelImport(s);
         LogSystemBox.IsChecked = s.ShowSystemName;
         LogStatusText.Text = _manager.LogStatus;
 
@@ -3152,6 +3154,7 @@ public partial class SettingsWindow : Window
             return Fail(PageIntelSettings_, "Each Intel channel must be 1 to 100 characters and can't contain a path separator.");
         _work.IntelChannels = channels.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         _work.IntelChannelsMigrated = true;
+        ReadIntelImport(_work);
         _work.ShowSystemName = LogSystemBox.IsChecked == true;
 
         // drop per-character entries that hold nothing (saved positions of "[client N]" entries are kept)

@@ -285,6 +285,14 @@ public sealed class AppSettings
     public bool MapSecurityColoring { get; set; } = true;
     /// <summary>Ansiblex bridge links the V5 map draws between systems: one pair per entry, "System A - System B".</summary>
     public List<string> AnsiblexBridges { get; set; } = new();
+    /// <summary>Sov upgrades for the map, one system per entry: "SYSTEM <- Upgrade Name 3, Upgrade Name 2".</summary>
+    public List<string> SovUpgrades { get; set; } = new();
+    /// <summary>Draw the Ansiblex lines on the map.</summary>
+    public bool ShowAnsiblexOnMap { get; set; } = true;
+    /// <summary>Ansiblex line opacity on the map, 10 to 100.</summary>
+    public int AnsiblexOpacity { get; set; } = 70;
+    /// <summary>Show sov upgrade icons under systems on the map.</summary>
+    public bool ShowSovIconsOnMap { get; set; } = true;
 
     /// <summary>Which character was last logged in on the Nth client to open ("1", "2", ...).</summary>
     public Dictionary<string, string> SlotCharacters { get; set; } = new();

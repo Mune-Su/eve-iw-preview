@@ -38,15 +38,23 @@ internal sealed class HisaMapData
         Mode = SqliteOpenMode.ReadOnly
     }.ToString();
 
-    /// <summary>Copies HISA's graph with the ESI activity counts the Activity toggle asks for.</summary>
-    public static MapGraph WithActivity(MapGraph graph, IReadOnlyDictionary<int, (int Jumps, int Kills)>? activity)
+    /// <summary>Copies HISA's graph with the ESI activity counts the Activity toggle asks for, and any imported sov upgrades.</summary>
+    public static MapGraph WithActivity(MapGraph graph, IReadOnlyDictionary<int, (int Jumps, int Kills)>? activity,
+        IReadOnlyDictionary<long, IReadOnlyList<SovUpgradeEntry>>? sov = null)
     {
-        if (activity is null || activity.Count == 0) return graph;
+        bool hasActivity = activity is not null && activity.Count > 0;
+        bool hasSov = sov is not null && sov.Count > 0;
+        if (!hasActivity && !hasSov) return graph;
 
         var nodes = new List<MapNode>(graph.Nodes.Count);
         foreach (var node in graph.Nodes)
         {
-            if (!activity.TryGetValue((int)node.Id, out var counts) || (counts.Jumps == 0 && counts.Kills == 0))
+            (int Jumps, int Kills) counts = (node.SystemJumps, node.ShipKills);
+            bool activityHit = hasActivity && activity!.TryGetValue((int)node.Id, out counts) && (counts.Jumps != 0 || counts.Kills != 0);
+            if (!activityHit) counts = (node.SystemJumps, node.ShipKills);
+            IReadOnlyList<SovUpgradeEntry>? upgrades = null;
+            bool sovHit = hasSov && sov!.TryGetValue(node.Id, out upgrades);
+            if (!activityHit && !sovHit)
             {
                 nodes.Add(node);
                 continue;
@@ -75,7 +83,7 @@ internal sealed class HisaMapData
                 ConstellationName = node.ConstellationName,
                 StormEffects = node.StormEffects,
                 HubWormholeConnections = node.HubWormholeConnections,
-                SovUpgrades = node.SovUpgrades,
+                SovUpgrades = sovHit ? upgrades! : node.SovUpgrades,
                 HasActiveIncursion = node.HasActiveIncursion,
                 HasPharoluxCynoBeacon = node.HasPharoluxCynoBeacon,
                 SystemJumps = counts.Jumps,

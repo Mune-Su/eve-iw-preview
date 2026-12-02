@@ -38,7 +38,8 @@ internal static class SoundLibrary
         ("Rising", "Rising", "A tone that goes up."),
         ("Falling", "Falling", "A tone that goes down."),
         ("Alarm", "Alarm", "Fast two-tone alarm."),
-        ("Blip", "Blip", "Very short blip.")
+        ("Blip", "Blip", "Very short blip."),
+        ("Hostile", "Hostile", "Short intel alarm.")
     };
 
     public static readonly string[] WindowsSounds = { "Exclamation", "Asterisk", "Beep", "Hand", "Question" };

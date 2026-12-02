@@ -139,6 +139,9 @@ public static class ProfileStore
         static bool Is(string value, params string[] olds) => olds.Any(o => value.Equals(o, StringComparison.OrdinalIgnoreCase));
         s.EnsureGroups();      // profiles from before the groups existed get a "Default" group built from what they had
         s.IntelChannels ??= new List<string>();
+        s.AnsiblexBridges ??= new List<string>();
+        s.SovUpgrades ??= new List<string>();
+        s.AnsiblexOpacity = Math.Clamp(s.AnsiblexOpacity, 10, 100);
         if (!s.IntelChannelsMigrated)
         {
             // Intel channels used to live in one global file. Copy them once into the profile that opens them.

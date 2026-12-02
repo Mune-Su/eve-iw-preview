@@ -1,5 +1,11 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.19.96 - Ansiblex network and sov upgrades
+- Intel > Settings has two new cards: Ansiblex Network and Sov Upgrades. Copy the alliance list, paste it in, press Read, then Import. Apply or Save keeps it with the profile.
+- The bridge list accepts the copied bridge page or in-game Ansiblex names. Both directions of a bridge count once, and offline bridges are skipped.
+- Bridges draw on the map as their own lines, with a Show on map switch and a line opacity slider. Sov upgrades show as icons under each system on Map V5.0 and V5.1.
+- The Intel menu now has an Alerts link next to Scanner, Map, Pings and Jabber.
+- New built-in alert sound: Hostile.
 ## v0.19.95 - HISA native map data
 - Map V5.0 and V5.1 now draw HISA's own map: the universe, region list, region layouts and search come straight from HISA's SDE and layout databases instead of a converted copy of them. The databases (about 21 MB) ship with the app and are opened read-only.
 - The renderer and data are updated to HISA main (December 2026), including the new NPC-station system markers.
