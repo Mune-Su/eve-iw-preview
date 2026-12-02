@@ -405,3 +405,4 @@ public partial class SettingsWindow
         work.ShowSovIconsOnMap = _svShow.IsChecked == true;
     }
 }
+

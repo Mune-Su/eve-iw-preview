@@ -1,5 +1,8 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.19.98 - Cache size in GB, trace timer
+- The standby cache size for the memory-use cache clear is now set in GB (1 GB by default, decimals like 1.5 allowed) instead of MB.
+- The memory trace shows a live timer while it records (time so far, total and seconds left), then the result once it has saved. Start is greyed out while a trace runs.
 ## v0.19.97 - Smarter memory cleaner, channel list
 - Intel chat channels are now a list: type a name and press Add (or Enter), click a channel and press Remove.
 - Jabber has one button: Connect when disconnected, Disconnect when connected. The status line no longer shows two states at once.
@@ -689,4 +692,5 @@ Every version of EVE-IW-Preview, newest first. The app shows the same list under
 
 - AUTZ IronWorks emblem for the exe, tray and windows.
 - Drag the bottom-right corner to resize, colour pickers, and updates that never touch a running app.
+
 

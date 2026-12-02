@@ -410,7 +410,7 @@ public sealed class MemoryCleanerSettings
     public int TrimUsagePercent { get; set; } = 80;
     public bool ClearCacheAboveUsage { get; set; } = false;
     public int CacheUsagePercent { get; set; } = 80;
-    /// <summary>The memory-use cache clear only runs when the standby cache is at least this big (MB).</summary>
+    /// <summary>The memory-use cache clear only runs when the standby cache is at least this big. Stored in MB, shown in GB (1024 = 1 GB).</summary>
     public int CacheMinStandbyMb { get; set; } = 1024;
     /// <summary>Clear the whole standby cache, not only its low-priority part. Can cause a short hitch.</summary>
     public bool CacheAggressive { get; set; } = false;
@@ -511,4 +511,5 @@ public sealed class AppState
     public AppState Clone() =>
         JsonSerializer.Deserialize<AppState>(JsonSerializer.Serialize(this)) ?? new AppState();
 }
+
 

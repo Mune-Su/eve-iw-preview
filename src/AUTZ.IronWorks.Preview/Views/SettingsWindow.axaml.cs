@@ -2133,6 +2133,15 @@ public partial class SettingsWindow : Window
     private static int ParseOr(string? text, int min, int max, int fallback) =>
         int.TryParse((text ?? "").Trim(), out int value) && value >= min && value <= max ? value : fallback;
 
+    /// <summary>A size in GB (0 to 64, decimals allowed, e.g. 1 or 1.5) stored as MB. Anything else keeps the saved value.</summary>
+    private static int ParseGbToMb(string? text, int fallbackMb)
+    {
+        string s = (text ?? "").Trim().Replace(',', '.');
+        if (s.EndsWith("gb", StringComparison.OrdinalIgnoreCase)) s = s[..^2].Trim();
+        return double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double gb) && gb >= 0 && gb <= 64
+            ? (int)Math.Round(gb * 1024) : fallbackMb;
+    }
+
     private TextBox MemBox(string name) => this.FindControl<TextBox>(name) ?? throw new InvalidOperationException("Missing memory box: " + name);
     private CheckBox MemCheck(string name) => this.FindControl<CheckBox>(name) ?? throw new InvalidOperationException("Missing memory checkbox: " + name);
 
@@ -2148,7 +2157,7 @@ public partial class SettingsWindow : Window
         MemTrimPercentBox.Text = m.TrimUsagePercent.ToString();
         MemCacheAboveBox.IsChecked = m.ClearCacheAboveUsage;
         MemCachePercentBox.Text = m.CacheUsagePercent.ToString();
-        MemBox("MemCacheMinStandbyBox").Text = m.CacheMinStandbyMb.ToString();
+        MemBox("MemCacheMinStandbyBox").Text = (m.CacheMinStandbyMb / 1024.0).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
         MemCheck("MemCacheAggressiveBox").IsChecked = m.CacheAggressive;
         MemBox("MemSkipRecentBox").Text = m.SkipRecentMinutes.ToString();
         (m.EveIdleTrim ? MemEveIdleRadio : m.SkipEveClients ? MemEveNeverRadio : MemEveAllRadio).IsChecked = true;
@@ -2186,7 +2195,7 @@ public partial class SettingsWindow : Window
             TrimUsagePercent = ParseOr(MemTrimPercentBox.Text, 50, 99, old.TrimUsagePercent),
             ClearCacheAboveUsage = MemCacheAboveBox.IsChecked == true,
             CacheUsagePercent = ParseOr(MemCachePercentBox.Text, 50, 99, old.CacheUsagePercent),
-            CacheMinStandbyMb = ParseOr(MemBox("MemCacheMinStandbyBox").Text, 0, 65536, old.CacheMinStandbyMb),
+            CacheMinStandbyMb = ParseGbToMb(MemBox("MemCacheMinStandbyBox").Text, old.CacheMinStandbyMb),
             CacheAggressive = MemCheck("MemCacheAggressiveBox").IsChecked == true,
             SkipRecentMinutes = ParseOr(MemBox("MemSkipRecentBox").Text, 0, 120, old.SkipRecentMinutes),
             SkipEveClients = MemEveNeverRadio.IsChecked == true,
@@ -2979,15 +2988,56 @@ public partial class SettingsWindow : Window
     {
         if (!AdminAccess.IsOwner) return;
         OwnerTraceStartBtn.IsEnabled = false;
-        try { OwnerTraceStatus.Text = await OwnerMemoryTrace.StartAsync(); }
-        finally { OwnerTraceStartBtn.IsEnabled = true; }
+        OwnerTraceStatus.Text = "Starting...";
+        string result = await OwnerMemoryTrace.StartAsync();
+        if (OwnerMemoryTrace.Running) StartTraceClock();
+        else
+        {
+            OwnerTraceStatus.Text = result;
+            OwnerTraceStartBtn.IsEnabled = true;
+        }
+    }
+
+    private DispatcherTimer? _traceClock;
+
+    /// <summary>Counts the trace down on screen, then shows the result once it has saved.</summary>
+    private void StartTraceClock()
+    {
+        _traceClock?.Stop();
+        _traceClock = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        _traceClock.Tick += (_, _) => TraceClockTick();
+        _traceClock.Start();
+        TraceClockTick();
+    }
+
+    private void TraceClockTick()
+    {
+        if (OwnerMemoryTrace.Running)
+        {
+            var elapsed = DateTime.UtcNow - OwnerMemoryTrace.StartedUtc;
+            var left = OwnerMemoryTrace.Length - elapsed;
+            OwnerTraceStatus.Text = left > TimeSpan.Zero
+                ? $"Recording  {elapsed:m\\:ss} / {OwnerMemoryTrace.Length:m\\:ss}   ({Math.Ceiling(left.TotalSeconds):0}s left)"
+                : "Saving the trace...";
+            OwnerTraceStartBtn.IsEnabled = false;
+            return;
+        }
+        _traceClock?.Stop();
+        _traceClock = null;
+        OwnerTraceStartBtn.IsEnabled = true;
+        OwnerTraceStatus.Text = OwnerMemoryTrace.LastResult.Length > 0 ? OwnerMemoryTrace.LastResult : "Tracing is off.";
     }
     private async void OwnerTraceStop_Click(object sender, RoutedEventArgs e)
     {
         if (!AdminAccess.IsOwner) return;
         OwnerTraceStopBtn.IsEnabled = false;
+        if (OwnerMemoryTrace.Running) OwnerTraceStatus.Text = "Saving the trace...";
         try { OwnerTraceStatus.Text = await OwnerMemoryTrace.StopAsync(); }
-        finally { OwnerTraceStopBtn.IsEnabled = true; }
+        finally
+        {
+            OwnerTraceStopBtn.IsEnabled = true;
+            if (!OwnerMemoryTrace.Running) { _traceClock?.Stop(); _traceClock = null; OwnerTraceStartBtn.IsEnabled = true; }
+        }
     }
     private void OwnerTraceFolder_Click(object sender, RoutedEventArgs e)
     {
@@ -3183,4 +3233,5 @@ public partial class SettingsWindow : Window
         return true;
     }
 }
+
 

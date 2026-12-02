@@ -11,6 +11,11 @@ internal static class OwnerMemoryTrace
 {
     private static readonly SemaphoreSlim Gate = new(1, 1);
     public static bool Running { get; private set; }
+    public static readonly TimeSpan Length = TimeSpan.FromSeconds(60);
+    /// <summary>When the running trace started (UTC).</summary>
+    public static DateTime StartedUtc { get; private set; }
+    /// <summary>What the last stop said, including the automatic stop at 60 seconds.</summary>
+    public static string LastResult { get; private set; } = "";
     public static string LastFolder { get; private set; } = "";
     private static string? _folder;
     private static CancellationTokenSource? _cancel;
@@ -58,6 +63,8 @@ internal static class OwnerMemoryTrace
             _folder = folder;
             LastFolder = folder;
             _cancel = new CancellationTokenSource();
+            StartedUtc = DateTime.UtcNow;
+            LastResult = "";
             Running = true;
             File.WriteAllText(Path.Combine(folder, "readme.txt"),
                 "Owner-only ETW capture. The ETL may contain private system paths and process information. " +
@@ -66,7 +73,7 @@ internal static class OwnerMemoryTrace
             _capture = Task.Run(() => SampleAsync(folder, _cancel.Token));
             _ = Task.Run(async () =>
             {
-                await Task.Delay(TimeSpan.FromSeconds(60));
+                await Task.Delay(Length);
                 if (Running) await StopAsync();
             });
             return "Windows trace started for 60 seconds. Play and switch clients as normal, with the memory cleaner on.";
@@ -196,9 +203,11 @@ internal static class OwnerMemoryTrace
             string etl = Path.Combine(_folder, "windows-memory.etl");
             var stopped = await Wpr("-stop \"" + etl + "\"");
             _cancel?.Dispose(); _cancel = null; _capture = null; _folder = null;
-            return stopped.Ok ? "Trace saved locally. Open the trace folder to view it." :
+            LastResult = stopped.Ok ? "Trace saved. Open the trace folder to view it." :
                 "ETW stop failed: " + stopped.Text + ". Try 'wpr -cancel' in an elevated terminal.";
+            return LastResult;
         }
         finally { Gate.Release(); }
     }
 }
+
