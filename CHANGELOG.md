@@ -1,5 +1,14 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.19.97 - Smarter memory cleaner, channel list
+- Intel chat channels are now a list: type a name and press Add (or Enter), click a channel and press Remove.
+- Jabber has one button: Connect when disconnected, Disconnect when connected. The status line no longer shows two states at once.
+- The Ansiblex Network and Sov Upgrades cards have links to the Goonfleet forum post on the right, next to Clear.
+- Trim when memory use exceeds: the biggest programs are trimmed first, one at a time, and it stops as soon as memory use is back under your limit. It checks every 5 seconds instead of every 30, with no 3-minute wait.
+- Programs you used in the last few minutes (5 by default) are left alone, so switching back to them stays smooth. A trimmed program isn't trimmed again for 3 minutes.
+- Clear system cache when memory use exceeds: only clears when memory is still high after trimming and the standby cache is over a size you set (1024 MB by default). It also merges identical memory pages on Windows 10 and later.
+- New option: Aggressive clears the whole standby cache, not only its low-priority part. Off by default.
+- The memory trace now saves the 15 biggest other programs, the standby and modified cache sizes, EVE page faults, and every trim and cache clear.
 ## v0.19.96 - Ansiblex network and sov upgrades
 - Intel > Settings has two new cards: Ansiblex Network and Sov Upgrades. Copy the alliance list, paste it in, press Read, then Import. Apply or Save keeps it with the profile.
 - The bridge list accepts the copied bridge page or in-game Ansiblex names. Both directions of a bridge count once, and offline bridges are skipped.

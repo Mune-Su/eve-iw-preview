@@ -6,6 +6,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Controls.Primitives;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using AUTZ.IronWorks.Preview.Core;
@@ -53,7 +55,7 @@ public partial class SettingsWindow
 
         var jbCard = Card("ANSIBLEX NETWORK", "Copy the alliance Ansiblex list (Ctrl+A, Ctrl+C) and paste it here.",
             _jbPaste, _jbImport, _jbStatus, _jbRows,
-            () => Read(_jbPaste, true), () => ImportPending(true), () => ClearList(true));
+            () => Read(_jbPaste, true), () => ImportPending(true), () => ClearList(true), "Ansiplex Bridges");
         var opacityRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
         opacityRow.Children.Add(new TextBlock { Text = "Line opacity", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
         opacityRow.Children.Add(_jbOpacity);
@@ -65,7 +67,7 @@ public partial class SettingsWindow
 
         var svCard = Card("SOV UPGRADES", "Copy the alliance sov upgrades list and paste it here.",
             _svPaste, _svImport, _svStatus, _svRows,
-            () => Read(_svPaste, false), () => ImportPending(false), () => ClearList(false));
+            () => Read(_svPaste, false), () => ImportPending(false), () => ClearList(false), "SoV Upgrades");
         ((StackPanel)svCard.Content!).Children.Add(_svShow);
 
         page.Children.Add(jbCard);
@@ -73,13 +75,15 @@ public partial class SettingsWindow
         return new Control[] { jbCard, svCard };
     }
 
+    private const string ForumListUrl = "https://goonfleet.com/index.php/topic/386078-equinox-upgrade-information-station-v3/";
+
     private static Expander Card(string header, string hint, TextBox paste, Button import, TextBlock status, StackPanel rows,
-        Action read, Action doImport, Action clear)
+        Action read, Action doImport, Action clear, string linkText)
     {
         var body = new StackPanel();
         body.Children.Add(new SelectableTextBlock { Classes = { "desc" }, Text = hint });
         body.Children.Add(paste);
-        var buttons = new WrapPanel();
+        var buttons = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
         var readBtn = new Button { Content = "Read", Margin = new Thickness(0, 0, 6, 0) };
         var clearBtn = new Button { Content = "Clear", Classes = { "danger" } };
         readBtn.Click += (_, _) => read();
@@ -88,7 +92,19 @@ public partial class SettingsWindow
         buttons.Children.Add(readBtn);
         buttons.Children.Add(import);
         buttons.Children.Add(clearBtn);
-        body.Children.Add(buttons);
+        var link = new Button
+        {
+            Content = linkText + "  ↗", Classes = { "compact" }, Background = Brushes.Transparent, BorderThickness = new Thickness(0),
+            Foreground = IronTheme.Info, Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center
+        };
+        ToolTip.SetTip(link, "Opens the Goonfleet forum post.");
+        link.Click += (_, _) => OpenUrl(ForumListUrl);
+        var bar = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        Grid.SetColumn(link, 1);
+        bar.Children.Add(buttons);
+        bar.Children.Add(link);
+        body.Children.Add(bar);
         body.Children.Add(status);
         body.Children.Add(new Border
         {
@@ -218,6 +234,148 @@ public partial class SettingsWindow
         }
         row.Inlines = inlines;
         return row;
+    }
+
+    private static void OpenUrl(string url)
+    {
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true })?.Dispose(); }
+        catch (Exception ex) { Log.Write("Couldn't open link: " + ex.Message); }
+    }
+
+    // ---------- Intel chat channels: add, select, remove ----------
+
+    private readonly List<string> _channels = new();
+    private int _channelSelected = -1;
+    private bool _channelsWired;
+
+    private TextBox ChannelInput => this.FindControl<TextBox>("IntelChannelInput") ?? throw new InvalidOperationException("Missing IntelChannelInput");
+    private Button ChannelRemoveBtn => this.FindControl<Button>("IntelChannelRemoveBtn") ?? throw new InvalidOperationException("Missing IntelChannelRemoveBtn");
+    private StackPanel ChannelList => this.FindControl<StackPanel>("IntelChannelList") ?? throw new InvalidOperationException("Missing IntelChannelList");
+    private TextBlock ChannelError => this.FindControl<TextBlock>("IntelChannelError") ?? throw new InvalidOperationException("Missing IntelChannelError");
+
+    private void WireChannels()
+    {
+        if (_channelsWired) return;
+        _channelsWired = true;
+        (this.FindControl<Button>("IntelChannelAddBtn") ?? throw new InvalidOperationException("Missing IntelChannelAddBtn")).Click += (_, _) => AddChannel();
+        ChannelRemoveBtn.Click += (_, _) => RemoveChannel();
+        ChannelInput.AddHandler(InputElement.KeyDownEvent, (object? _, Avalonia.Input.KeyEventArgs e) =>
+        {
+            if (e.Key == Avalonia.Input.Key.Enter) { AddChannel(); e.Handled = true; }
+        }, RoutingStrategies.Tunnel);
+    }
+
+    private void ChannelMessage(string text)
+    {
+        ChannelError.Text = text;
+        ChannelError.IsVisible = text.Length > 0;
+    }
+
+    private void AddChannel()
+    {
+        string name = (ChannelInput.Text ?? "").Trim();
+        if (name.Length == 0) { ChannelMessage("Type a channel name first."); return; }
+        if (name.Length > 100) { ChannelMessage("Channel names are 1 to 100 characters."); return; }
+        if (name.Contains('/') || name.Contains('\\')) { ChannelMessage("No / or \\ in channel names."); return; }
+        if (_channels.Contains(name, StringComparer.OrdinalIgnoreCase)) { ChannelMessage("Already in the list."); return; }
+        _channels.Add(name);
+        _channelSelected = -1;
+        ChannelInput.Text = "";
+        ChannelMessage("");
+        DrawChannels();
+        ChannelInput.Focus();
+    }
+
+    private void RemoveChannel()
+    {
+        if (_channelSelected < 0 || _channelSelected >= _channels.Count) return;
+        _channels.RemoveAt(_channelSelected);
+        _channelSelected = -1;
+        ChannelMessage("");
+        DrawChannels();
+    }
+
+    private void DrawChannels()
+    {
+        var list = ChannelList;
+        list.Children.Clear();
+        ChannelRemoveBtn.IsEnabled = _channelSelected >= 0;
+        if (_channels.Count == 0)
+        {
+            list.Children.Add(new TextBlock { Text = "No channels yet", Foreground = IronTheme.Dim, Margin = new Thickness(10, 8) });
+            return;
+        }
+        for (int i = 0; i < _channels.Count; i++)
+        {
+            int index = i;
+            bool selected = i == _channelSelected;
+            var row = new Border
+            {
+                Background = selected ? IronTheme.Selected : Brushes.Transparent,
+                BorderBrush = selected ? IronTheme.Accent : Brushes.Transparent,
+                BorderThickness = new Thickness(3, 0, 0, 0),
+                Padding = new Thickness(8, 6),
+                Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand),
+                Child = new TextBlock { Text = _channels[i], Foreground = IronTheme.Text, TextWrapping = TextWrapping.Wrap }
+            };
+            row.PointerEntered += (_, _) => { if (index != _channelSelected) row.Background = IronTheme.Hover; };
+            row.PointerExited += (_, _) => { if (index != _channelSelected) row.Background = Brushes.Transparent; };
+            row.PointerPressed += (_, _) =>
+            {
+                _channelSelected = index == _channelSelected ? -1 : index;
+                DrawChannels();
+            };
+            list.Children.Add(row);
+        }
+    }
+
+    private void LoadChannels(AppSettings s)
+    {
+        WireChannels();
+        _channels.Clear();
+        foreach (string c in s.IntelChannels ?? new List<string>())
+            if (!string.IsNullOrWhiteSpace(c) && !_channels.Contains(c.Trim(), StringComparer.OrdinalIgnoreCase)) _channels.Add(c.Trim());
+        _channelSelected = -1;
+        ChannelInput.Text = "";
+        ChannelMessage("");
+        DrawChannels();
+    }
+
+    private List<string> ReadChannels() => _channels.ToList();
+
+    // ---------- Jabber: one button that connects or disconnects ----------
+
+    private void UpdateJabberToggle()
+    {
+        var button = this.FindControl<Button>("JabberToggleBtn");
+        if (button is null) return;
+        var jabber = JabberHub.Instance;
+        bool live = jabber.IsConnected || jabber.IsBusy;
+        button.Content = live ? "Disconnect" : "Connect";
+        SetClass(button, "primary", !live);
+        SetClass(button, "danger", live);
+    }
+
+    private static void SetClass(Control control, string name, bool on)
+    {
+        if (on && !control.Classes.Contains(name)) control.Classes.Add(name);
+        else if (!on) control.Classes.Remove(name);
+    }
+
+    private void JabberToggle_Click(object sender, RoutedEventArgs e)
+    {
+        var jabber = JabberHub.Instance;
+        if (jabber.IsConnected || jabber.IsBusy) jabber.Disconnect();
+        else
+        {
+            if (!SaveJabberSettings(false))
+            {
+                Dialogs.Info(this, "Enter a username and domain separately.");
+                return;
+            }
+            jabber.Connect();
+        }
+        UpdateJabberToggle();
     }
 
     /// <summary>Fills the import cards from a profile.</summary>

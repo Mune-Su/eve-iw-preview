@@ -410,6 +410,12 @@ public sealed class MemoryCleanerSettings
     public int TrimUsagePercent { get; set; } = 80;
     public bool ClearCacheAboveUsage { get; set; } = false;
     public int CacheUsagePercent { get; set; } = 80;
+    /// <summary>The memory-use cache clear only runs when the standby cache is at least this big (MB).</summary>
+    public int CacheMinStandbyMb { get; set; } = 1024;
+    /// <summary>Clear the whole standby cache, not only its low-priority part. Can cause a short hitch.</summary>
+    public bool CacheAggressive { get; set; } = false;
+    /// <summary>Programs used in the last this-many minutes are not trimmed by the automatic options (0 = off).</summary>
+    public int SkipRecentMinutes { get; set; } = 5;
     /// <summary>True = EVE clients are never trimmed (a trimmed background client stutters for a moment when you switch to it).</summary>
     public bool SkipEveClients { get; set; } = true;
     /// <summary>True = EVE clients in the background are trimmed once they have been idle for EveIdleMinutes (never the one in front). Overrides SkipEveClients.</summary>

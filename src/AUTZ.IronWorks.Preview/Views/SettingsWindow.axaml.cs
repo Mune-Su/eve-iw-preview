@@ -557,7 +557,7 @@ public partial class SettingsWindow : Window
         BuildAlertRows(s);
         UpdateMiningRow();
         LogKeywordsBox.Text = (s.LogKeywords ?? "").Replace("\r", "").Replace("\n", Environment.NewLine);
-        IntelChannelsBox.Text = string.Join(Environment.NewLine, s.IntelChannels ?? new List<string>());
+        LoadChannels(s);
         LoadIntelImport(s);
         LogSystemBox.IsChecked = s.ShowSystemName;
         LogStatusText.Text = _manager.LogStatus;
@@ -1734,10 +1734,12 @@ public partial class SettingsWindow : Window
     {
         var jabber = JabberHub.Instance;
         bool ok = jabber.IsConnected;
+        JabberStatus.Text = null;
         JabberStatus.Lines().Clear();
         JabberStatus.Lines().Add(new Run(jabber.StatusGlyph + " ")
             { FontFamily = new FontFamily("Segoe UI Symbol"), Foreground = IronTheme.Get(ok ? "BrushSuccess" : jabber.IsBusy ? "BrushMuted" : "BrushDanger", Brushes.Gray) });
         JabberStatus.Lines().Add(new Run(text ?? jabber.Status));
+        UpdateJabberToggle();
     }
     private void LoadJabberFrom()
     {
@@ -2131,6 +2133,9 @@ public partial class SettingsWindow : Window
     private static int ParseOr(string? text, int min, int max, int fallback) =>
         int.TryParse((text ?? "").Trim(), out int value) && value >= min && value <= max ? value : fallback;
 
+    private TextBox MemBox(string name) => this.FindControl<TextBox>(name) ?? throw new InvalidOperationException("Missing memory box: " + name);
+    private CheckBox MemCheck(string name) => this.FindControl<CheckBox>(name) ?? throw new InvalidOperationException("Missing memory checkbox: " + name);
+
     /// <summary>Puts the saved memory-cleaner settings on screen.</summary>
     private void LoadMemoryControls()
     {
@@ -2143,6 +2148,9 @@ public partial class SettingsWindow : Window
         MemTrimPercentBox.Text = m.TrimUsagePercent.ToString();
         MemCacheAboveBox.IsChecked = m.ClearCacheAboveUsage;
         MemCachePercentBox.Text = m.CacheUsagePercent.ToString();
+        MemBox("MemCacheMinStandbyBox").Text = m.CacheMinStandbyMb.ToString();
+        MemCheck("MemCacheAggressiveBox").IsChecked = m.CacheAggressive;
+        MemBox("MemSkipRecentBox").Text = m.SkipRecentMinutes.ToString();
         (m.EveIdleTrim ? MemEveIdleRadio : m.SkipEveClients ? MemEveNeverRadio : MemEveAllRadio).IsChecked = true;
         MemEveIdleBox.Text = m.EveIdleMinutes.ToString();
         MemMinMbBox.Text = m.MinTrimMb.ToString();
@@ -2158,6 +2166,8 @@ public partial class SettingsWindow : Window
         MemCacheMinutesBox.IsEnabled = admin;
         MemCacheAboveBox.IsEnabled = admin;
         MemCachePercentBox.IsEnabled = admin;
+        MemBox("MemCacheMinStandbyBox").IsEnabled = admin;
+        MemCheck("MemCacheAggressiveBox").IsEnabled = admin;
         MemAdminNote.IsVisible = !(admin);
         MemAdminPanel.IsVisible = !(admin);
     }
@@ -2176,6 +2186,9 @@ public partial class SettingsWindow : Window
             TrimUsagePercent = ParseOr(MemTrimPercentBox.Text, 50, 99, old.TrimUsagePercent),
             ClearCacheAboveUsage = MemCacheAboveBox.IsChecked == true,
             CacheUsagePercent = ParseOr(MemCachePercentBox.Text, 50, 99, old.CacheUsagePercent),
+            CacheMinStandbyMb = ParseOr(MemBox("MemCacheMinStandbyBox").Text, 0, 65536, old.CacheMinStandbyMb),
+            CacheAggressive = MemCheck("MemCacheAggressiveBox").IsChecked == true,
+            SkipRecentMinutes = ParseOr(MemBox("MemSkipRecentBox").Text, 0, 120, old.SkipRecentMinutes),
             SkipEveClients = MemEveNeverRadio.IsChecked == true,
             EveIdleTrim = MemEveIdleRadio.IsChecked == true,
             EveIdleMinutes = ParseOr(MemEveIdleBox.Text, 1, 1440, old.EveIdleMinutes),
@@ -3149,7 +3162,7 @@ public partial class SettingsWindow : Window
         ReadAlertRows(_work);
         _work.LogKeywords = string.Join("\n", (LogKeywordsBox.Text ?? "")
             .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-        var channels = (IntelChannelsBox.Text ?? "").Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        var channels = ReadChannels();
         if (channels.Any(c => c.Length > 100 || c.Contains('/') || c.Contains('\\')))
             return Fail(PageIntelSettings_, "Each Intel channel must be 1 to 100 characters and can't contain a path separator.");
         _work.IntelChannels = channels.Distinct(StringComparer.OrdinalIgnoreCase).ToList();

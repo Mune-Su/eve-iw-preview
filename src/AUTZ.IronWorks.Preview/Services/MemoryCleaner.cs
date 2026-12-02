@@ -51,6 +51,14 @@ public sealed class TrimScope
     public bool Explicit;
     /// <summary>False = the never-trim list is ignored too (the Trim button next to a program).</summary>
     public bool HonourNeverList = true;
+    /// <summary>Programs used recently (by name): skipped so switching back to them stays smooth.</summary>
+    public IReadOnlySet<string>? RecentNames;
+    /// <summary>Processes trimmed a short while ago: skipped until their cool-down ends.</summary>
+    public IReadOnlySet<int>? CoolingPids;
+    /// <summary>Above 0: trim largest first and stop as soon as memory use is under this percent.</summary>
+    public int StopBelowPercent;
+    /// <summary>Filled with the processes that were trimmed.</summary>
+    public List<int> TrimmedPids = new();
 }
 
 /// <summary>Average, lowest and highest memory use over the readings taken so far (while the Memory page is open and by the automatic checks).</summary>
@@ -89,6 +97,13 @@ public sealed class MemoryUsageStats
 /// </summary>
 internal static class MemoryCleaner
 {
+    /// <summary>Each cleaner action as it happens. Only the owner memory trace listens (written to its local folder, not the log).</summary>
+    public static event Action<string>? Acted;
+    private static void Note(string text)
+    {
+        try { Acted?.Invoke(text); } catch { }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct MEMORYSTATUSEX
     {
@@ -132,6 +147,28 @@ internal static class MemoryCleaner
     private const int SystemMemoryListInformation = 80;
     private const int MemoryFlushModifiedList = 3;
     private const int MemoryPurgeLowPriorityStandbyList = 5;
+    private const int MemoryPurgeStandbyList = 4;
+    private const int SystemCombinePhysicalMemoryInformation = 130;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MEMORY_COMBINE_INFORMATION_EX { public nint Handle; public nuint PagesCombined; public uint Flags; }
+    [DllImport("ntdll.dll")] private static extern int NtSetSystemInformation(int infoClass, ref MEMORY_COMBINE_INFORMATION_EX info, int length);
+
+    private static bool CombineMemoryLists()
+    {
+        try
+        {
+            if (Environment.OSVersion.Version.Major < 10) return false;
+            var info = new MEMORY_COMBINE_INFORMATION_EX();
+            bool ok = NtSetSystemInformation(SystemCombinePhysicalMemoryInformation, ref info, Marshal.SizeOf<MEMORY_COMBINE_INFORMATION_EX>()) == 0;
+            if (ok) Note($"combine memory lists: {info.PagesCombined} pages");
+            return ok;
+        }
+        catch
+        {
+            return false;
+        }
+    }
 
     // Windows' own core processes are never touched (trimming them gains nothing and can make the desktop stutter),
     // and neither is the audio engine (trimming it can crackle the sound)
@@ -240,6 +277,7 @@ internal static class MemoryCleaner
             return new CleanResult(false, "Couldn't list the running programs: " + ex.Message, 0, 0);
         }
         var counted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var candidates = new List<(int Pid, string Name, long Bytes)>();
         foreach (var process in all)
         {
             try
@@ -255,23 +293,11 @@ internal static class MemoryCleaner
                     if (settings.EveIdleTrim) { if (!scope.EveIdlePids.Contains((uint)pid)) continue; }
                     else if (settings.SkipEveClients) continue;
                 }
-                if (minBytes > 0 && process.WorkingSet64 < minBytes) continue;
-                nint handle = OpenProcess(ProcessQueryInformation | ProcessSetQuota, false, pid);
-                if (handle == 0) continue;                          // not ours to trim (needs administrator)
-                try
-                {
-                    // dryRun: only work out what a trim would reach (nothing is trimmed)
-                    if (dryRun || EmptyWorkingSet(handle))
-                    {
-                        processes++;
-                        counted.Add(name);
-                        trimmedBytes += process.WorkingSet64;       // what it held just before the trim
-                    }
-                }
-                finally
-                {
-                    CloseHandle(handle);
-                }
+                if (!scope.Explicit && scope.RecentNames is not null && scope.RecentNames.Contains(name)) continue;
+                if (scope.CoolingPids is not null && scope.CoolingPids.Contains(pid)) continue;
+                long bytes = process.WorkingSet64;
+                if (minBytes > 0 && bytes < minBytes) continue;
+                candidates.Add((pid, name, bytes));
             }
             catch
             {
@@ -280,6 +306,40 @@ internal static class MemoryCleaner
             finally
             {
                 process.Dispose();
+            }
+        }
+
+        // largest first, one at a time. With a stop level it ends as soon as memory use is back under it,
+        // and a short pause between programs keeps the desktop from hitching.
+        candidates.Sort((a, b) => b.Bytes.CompareTo(a.Bytes));
+        foreach (var c in candidates)
+        {
+            if (!dryRun && scope.StopBelowPercent > 0 && processes > 0 && Read().LoadPercent < scope.StopBelowPercent) break;
+            nint handle = OpenProcess(ProcessQueryInformation | ProcessSetQuota, false, c.Pid);
+            if (handle == 0) continue;                              // not ours to trim (needs administrator)
+            try
+            {
+                // dryRun: only work out what a trim would reach (nothing is trimmed)
+                if (dryRun || EmptyWorkingSet(handle))
+                {
+                    processes++;
+                    counted.Add(c.Name);
+                    trimmedBytes += c.Bytes;                        // what it held just before the trim
+                    if (!dryRun)
+                    {
+                        scope.TrimmedPids.Add(c.Pid);
+                        Note($"trim {c.Name} pid {c.Pid} {c.Bytes / 1048576} MB");
+                        if (scope.StopBelowPercent > 0) Thread.Sleep(80);
+                    }
+                }
+            }
+            catch
+            {
+                // a program that closed while we were looking at it
+            }
+            finally
+            {
+                CloseHandle(handle);
             }
         }
         trimmed = counted.Count;
@@ -317,7 +377,10 @@ internal static class MemoryCleaner
     // ---------- clearing the system cache ----------
 
     /// <summary>Flushes Windows' file cache and low-priority cached pages. Needs admin. Runs in the background.</summary>
-    public static CleanResult ClearSystemCache()
+    public static CleanResult ClearSystemCache() => ClearSystemCache(false);
+
+    /// <summary>Clears the system cache. Aggressive also drops the whole standby list (can cause a short hitch).</summary>
+    public static CleanResult ClearSystemCache(bool aggressive)
     {
         if (!IsAdministrator)
             return new CleanResult(false, "Clearing the system cache needs the app to run as administrator.", 0, 0);
@@ -333,6 +396,8 @@ internal static class MemoryCleaner
         {
             if (MemoryListCommand(MemoryFlushModifiedList)) steps++;          // modified pages are written to disk
             if (MemoryListCommand(MemoryPurgeLowPriorityStandbyList)) steps++; // low-priority cached pages are dropped
+            if (aggressive && MemoryListCommand(MemoryPurgeStandbyList)) steps++;   // the whole standby list
+            if (CombineMemoryLists()) steps++;                                  // identical pages merged (Windows 10 and later)
         }
         if (steps == 0)
         {

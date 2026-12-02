@@ -84,7 +84,13 @@ public sealed class PreviewManager : IDisposable
     private DateTime _lastCacheAt = DateTime.UtcNow;
     private bool _memoryBusy;
     private bool _cacheNoAdminLogged;
-    private static readonly TimeSpan ThresholdCooldown = TimeSpan.FromMinutes(3);   // at most one "memory use is high" clean per 3 minutes
+    private static readonly TimeSpan ThresholdCooldown = TimeSpan.FromMinutes(3);   // a program trimmed for high memory use is left alone this long
+    private static readonly TimeSpan ThresholdGap = TimeSpan.FromSeconds(20);       // shortest gap between two "memory use is high" trims
+    private static readonly TimeSpan CacheGap = TimeSpan.FromSeconds(60);           // shortest gap between two "memory use is high" cache clears
+    private readonly Dictionary<string, DateTime> _recentUse = new(StringComparer.OrdinalIgnoreCase);   // memory cleaner: programs that were in front, and when
+    private readonly Dictionary<int, DateTime> _pidTrimmedAt = new();                // memory cleaner: when each process was last trimmed for high memory use
+    private uint _lastForegroundPid;
+    private string _lastForegroundName = "";
     private IReadOnlyList<EveClientWindow> _lastScan = Array.Empty<EveClientWindow>();   // what the latest scan found, before ordering
     private bool _scanDirty = true;                    // true = the next scan must redo the whole layout even if no client changed
     private static readonly TimeSpan IdleScan = TimeSpan.FromSeconds(3);                // scan interval while no EVE client is open
@@ -1116,7 +1122,8 @@ public sealed class PreviewManager : IDisposable
         _lastCacheAt = DateTime.UtcNow;
         _cacheNoAdminLogged = false;
         bool quick = m.TrimAboveUsage || m.ClearCacheAboveUsage || (m.UseProgramLimits && !string.IsNullOrWhiteSpace(m.ProgramLimits));
-        _memoryTimer.Interval = TimeSpan.FromSeconds(quick ? 30 : 60);
+        // the check itself is one cheap Windows call; the running programs are only listed when something is due
+        _memoryTimer.Interval = TimeSpan.FromSeconds(quick ? 5 : 30);
         _memoryTimer.Start();
         Log.Debug("MEMORY", $"automatic cleaning on (checks every {(int)_memoryTimer.Interval.TotalSeconds} s)");
     }
@@ -1133,24 +1140,25 @@ public sealed class PreviewManager : IDisposable
                 return;
             }
             var now = DateTime.UtcNow;
+            NoteForeground(now);
             var status = SampleMemory();
-            int freePercent = status.IsValid ? 100 - status.LoadPercent : 100;
             bool trim = m.TrimEveryMinutes && now - _lastTrimAt >= TimeSpan.FromMinutes(Math.Max(1, m.TrimMinutes));
             bool cache = m.ClearCacheEvery && now - _lastCacheAt >= TimeSpan.FromMinutes(Math.Max(1, m.CacheMinutes));
-            if (!trim && m.TrimAboveUsage && status.LoadPercent >= m.TrimUsagePercent)
+            bool thresholdTrim = false;
+            if (!trim && m.TrimAboveUsage && status.IsValid && status.LoadPercent >= m.TrimUsagePercent && now - _lastTrimAt >= ThresholdGap)
             {
-                if (now - _lastTrimAt >= ThresholdCooldown) trim = true;
-                else AutoCleanNote = $"Memory at {status.LoadPercent}%. Next auto trim after {(_lastTrimAt + ThresholdCooldown).ToLocalTime():HH:mm:ss} (3 min gap).";
+                trim = true;
+                thresholdTrim = true;
             }
-            if (!cache && m.ClearCacheAboveUsage && status.LoadPercent >= m.CacheUsagePercent && now - _lastCacheAt >= ThresholdCooldown) cache = true;
+            bool thresholdCache = !cache && m.ClearCacheAboveUsage && status.IsValid && status.LoadPercent >= m.CacheUsagePercent && now - _lastCacheAt >= CacheGap;
             Dictionary<string, int> limits = new();
             bool useLimits = m.UseProgramLimits && MemoryCleaner.TryParseLimits(m.ProgramLimits, out limits, out _) && limits.Count > 0;
-            if (!trim && !cache && !useLimits) return;
+            if (!trim && !cache && !thresholdCache && !useLimits) return;
             _memoryBusy = true;
             var messages = new List<string>();
             if (trim)
             {
-                var result = await TrimNowAsync(m);
+                var result = thresholdTrim ? await TrimForUsageAsync(m) : await TrimNowAsync(m);
                 messages.Add(result.Message);
                 var after = SampleMemory();
                 AutoCleanNote = $"{DateTime.Now:HH:mm:ss}  Auto trim at {status.LoadPercent}%: {result.Message}" +
@@ -1161,6 +1169,16 @@ public sealed class PreviewManager : IDisposable
             {
                 var overLimit = await TrimOverLimitsAsync(m, limits);
                 if (overLimit is not null) messages.Add(overLimit.Message);
+            }
+            if (thresholdCache && !cache)
+            {
+                // like ISLC: only when memory is still high after trimming and the standby cache is big enough to be worth it
+                var nowStatus = SampleMemory();
+                var lists = MemoryCleaner.IsAdministrator ? MemoryCleaner.ReadCacheLists() : default;
+                long minStandby = Math.Max(0, m.CacheMinStandbyMb) * 1048576L;
+                cache = nowStatus.IsValid && nowStatus.LoadPercent >= m.CacheUsagePercent &&
+                        (!lists.Ok || lists.StandbyBytes >= minStandby);
+                if (!cache) _lastCacheAt = DateTime.UtcNow;
             }
             if (cache)
             {
@@ -1233,6 +1251,48 @@ public sealed class PreviewManager : IDisposable
             if (pid != 0) pids.Add(pid);
         }
         return pids;
+    }
+
+    /// <summary>Remembers which program is in front, so the automatic trim leaves recently used programs alone.</summary>
+    private void NoteForeground(DateTime now)
+    {
+        try
+        {
+            NativeMethods.GetWindowThreadProcessId(NativeMethods.GetForegroundWindow(), out uint pid);
+            if (pid == 0) return;
+            if (pid != _lastForegroundPid)
+            {
+                _lastForegroundPid = pid;
+                using var process = System.Diagnostics.Process.GetProcessById((int)pid);
+                _lastForegroundName = process.ProcessName;
+            }
+            if (_lastForegroundName.Length > 0) _recentUse[_lastForegroundName] = now;
+        }
+        catch
+        {
+            _lastForegroundPid = 0;
+            _lastForegroundName = "";
+        }
+    }
+
+    /// <summary>Memory use is over the limit: trim the biggest programs first, one at a time, until it is back under.</summary>
+    private async Task<CleanResult> TrimForUsageAsync(MemoryCleanerSettings settings)
+    {
+        var now = DateTime.UtcNow;
+        var recentLimit = TimeSpan.FromMinutes(Math.Max(0, settings.SkipRecentMinutes));
+        foreach (var key in _recentUse.Where(x => now - x.Value > recentLimit).Select(x => x.Key).ToList()) _recentUse.Remove(key);
+        foreach (var key in _pidTrimmedAt.Where(x => now - x.Value > ThresholdCooldown).Select(x => x.Key).ToList()) _pidTrimmedAt.Remove(key);
+
+        var scope = NewScope(settings);
+        scope.RecentNames = settings.SkipRecentMinutes > 0 ? new HashSet<string>(_recentUse.Keys, StringComparer.OrdinalIgnoreCase) : null;
+        scope.CoolingPids = new HashSet<int>(_pidTrimmedAt.Keys);
+        scope.StopBelowPercent = settings.TrimUsagePercent;
+        var result = await RunLow(() => MemoryCleaner.TrimWorkingSets(settings, scope));
+        _lastTrimAt = DateTime.UtcNow;
+        foreach (int pid in scope.TrimmedPids) _pidTrimmedAt[pid] = _lastTrimAt;
+        LearnTrimRatio(result);
+        RememberMemoryResult(result);
+        return result;
     }
 
     /// <summary>Trims the working set of the running programs (see MemoryCleaner). Used by the button and by the automatic options.</summary>
@@ -1353,7 +1413,8 @@ public sealed class PreviewManager : IDisposable
     /// <summary>Flushes Windows' file cache and standby lists (needs administrator rights).</summary>
     public async Task<CleanResult> ClearCacheNowAsync()
     {
-        var result = await RunLow(MemoryCleaner.ClearSystemCache);
+        bool aggressive = _state.Memory.CacheAggressive;
+        var result = await RunLow(() => MemoryCleaner.ClearSystemCache(aggressive));
         _lastCacheAt = DateTime.UtcNow;
         RememberMemoryResult(result);
         return result;
