@@ -2159,7 +2159,6 @@ public partial class SettingsWindow : Window
         MemCachePercentBox.Text = m.CacheUsagePercent.ToString();
         MemBox("MemCacheMinStandbyBox").Text = (m.CacheMinStandbyMb / 1024.0).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture);
         MemCheck("MemCacheAggressiveBox").IsChecked = m.CacheAggressive;
-        MemBox("MemSkipRecentBox").Text = m.SkipRecentMinutes.ToString();
         (m.EveIdleTrim ? MemEveIdleRadio : m.SkipEveClients ? MemEveNeverRadio : MemEveAllRadio).IsChecked = true;
         MemEveIdleBox.Text = m.EveIdleMinutes.ToString();
         MemMinMbBox.Text = m.MinTrimMb.ToString();
@@ -2197,7 +2196,6 @@ public partial class SettingsWindow : Window
             CacheUsagePercent = ParseOr(MemCachePercentBox.Text, 50, 99, old.CacheUsagePercent),
             CacheMinStandbyMb = ParseGbToMb(MemBox("MemCacheMinStandbyBox").Text, old.CacheMinStandbyMb),
             CacheAggressive = MemCheck("MemCacheAggressiveBox").IsChecked == true,
-            SkipRecentMinutes = ParseOr(MemBox("MemSkipRecentBox").Text, 0, 120, old.SkipRecentMinutes),
             SkipEveClients = MemEveNeverRadio.IsChecked == true,
             EveIdleTrim = MemEveIdleRadio.IsChecked == true,
             EveIdleMinutes = ParseOr(MemEveIdleBox.Text, 1, 1440, old.EveIdleMinutes),
@@ -3004,8 +3002,8 @@ public partial class SettingsWindow : Window
     {
         if (warn) OwnerTraceStatus.Foreground = IronTheme.Warn;
         else OwnerTraceStatus.ClearValue(TextBlock.ForegroundProperty);
-        if (warn) OwnerTraceStopBtn.Classes.Add("primary");
-        else OwnerTraceStopBtn.Classes.Remove("primary");
+        if (warn && !OwnerTraceStopBtn.Classes.Contains("primary")) OwnerTraceStopBtn.Classes.Add("primary");
+        else if (!warn) OwnerTraceStopBtn.Classes.Remove("primary");
     }
 
     private DispatcherTimer? _traceClock;
@@ -3243,5 +3241,6 @@ public partial class SettingsWindow : Window
         return true;
     }
 }
+
 
 

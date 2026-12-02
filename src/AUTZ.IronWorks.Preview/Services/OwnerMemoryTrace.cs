@@ -26,7 +26,6 @@ internal static class OwnerMemoryTrace
     private static string? _folder;
     private static CancellationTokenSource? _cancel;
     private static Task? _capture;
-    private static bool _etw;      // true = Windows Performance Recorder is recording too; false = memory CSVs only
 
     private static async Task<(bool Ok, string Text)> Wpr(string args, int timeoutSeconds = 35)
     {
@@ -75,7 +74,6 @@ internal static class OwnerMemoryTrace
                     : "ETW could not start: " + started.Text;
             }
             NeedsClear = false;
-            _etw = true;
             _folder = folder;
             LastFolder = folder;
             _cancel = new CancellationTokenSource();
@@ -227,21 +225,16 @@ internal static class OwnerMemoryTrace
             _cancel?.Cancel();
             if (_capture is not null) await _capture;
             string etl = Path.Combine(_folder, "windows-memory.etl");
-            (bool Ok, string Text) stopped = (true, "");
-            if (_etw)
-            {
-                // saving the ETL can take a while on a busy PC
-                stopped = await Wpr("-stop \"" + etl + "\"", 180);
-                if (!stopped.Ok) await Wpr("-cancel");          // never leave a recording running
-            }
+            // saving the ETL can take a while on a busy PC
+            var stopped = await Wpr("-stop \"" + etl + "\"", 180);
+            if (!stopped.Ok) await Wpr("-cancel");              // never leave a recording running
             _cancel?.Dispose(); _cancel = null; _capture = null; _folder = null;
-            LastResult = !_etw ? "Memory CSVs saved (no Windows trace this time). Open the trace folder."
-                : stopped.Ok ? "Trace saved. Open the trace folder to view it."
+            LastResult = stopped.Ok ? "Trace saved. Open the trace folder to view it."
                 : "Memory CSVs saved. The Windows trace could not be saved: " + stopped.Text;
-            _etw = false;
             return LastResult;
         }
         finally { Gate.Release(); }
     }
 }
+
 

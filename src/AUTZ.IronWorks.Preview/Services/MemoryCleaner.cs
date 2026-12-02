@@ -51,8 +51,6 @@ public sealed class TrimScope
     public bool Explicit;
     /// <summary>False = the never-trim list is ignored too (the Trim button next to a program).</summary>
     public bool HonourNeverList = true;
-    /// <summary>Programs used recently (by name): skipped so switching back to them stays smooth.</summary>
-    public IReadOnlySet<string>? RecentNames;
     /// <summary>Processes trimmed a short while ago: skipped until their cool-down ends.</summary>
     public IReadOnlySet<int>? CoolingPids;
     /// <summary>Above 0: trim largest first and stop as soon as memory use is under this percent.</summary>
@@ -293,7 +291,6 @@ internal static class MemoryCleaner
                     if (settings.EveIdleTrim) { if (!scope.EveIdlePids.Contains((uint)pid)) continue; }
                     else if (settings.SkipEveClients) continue;
                 }
-                if (!scope.Explicit && scope.RecentNames is not null && scope.RecentNames.Contains(name)) continue;
                 if (scope.CoolingPids is not null && scope.CoolingPids.Contains(pid)) continue;
                 long bytes = process.WorkingSet64;
                 if (minBytes > 0 && bytes < minBytes) continue;
@@ -594,4 +591,5 @@ internal static class MemoryCleaner
         return names;
     }
 }
+
 

@@ -414,8 +414,6 @@ public sealed class MemoryCleanerSettings
     public int CacheMinStandbyMb { get; set; } = 1024;
     /// <summary>Clear the whole standby cache, not only its low-priority part. Can cause a short hitch.</summary>
     public bool CacheAggressive { get; set; } = false;
-    /// <summary>Programs used in the last this-many minutes are not trimmed by the automatic options (0 = off).</summary>
-    public int SkipRecentMinutes { get; set; } = 5;
     /// <summary>True = EVE clients are never trimmed (a trimmed background client stutters for a moment when you switch to it).</summary>
     public bool SkipEveClients { get; set; } = true;
     /// <summary>True = EVE clients in the background are trimmed once they have been idle for EveIdleMinutes (never the one in front). Overrides SkipEveClients.</summary>
@@ -511,5 +509,6 @@ public sealed class AppState
     public AppState Clone() =>
         JsonSerializer.Deserialize<AppState>(JsonSerializer.Serialize(this)) ?? new AppState();
 }
+
 
 

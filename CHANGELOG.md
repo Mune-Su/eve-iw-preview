@@ -1,9 +1,13 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
-## v0.19.99 - Trace warning
-- Memory trace: if an older Windows recording is still running and blocks a new one, the status turns orange with a warning. Press Stop trace to clear it, then Start again.
-- Stop trace now also clears an old Windows recording when no trace of ours is running.
-- Saving a trace now waits up to 3 minutes (was 35 seconds) and never leaves a recording running if saving fails.
+## v0.20.0 - Memory cleaner restrictions removed, trace warning
+- Removed the "Don't auto-trim programs used in the last X minutes" setting and the check that watched which program was in front every 5 seconds.
+- A "trim when memory use exceeds" pass no longer waits 20 seconds after another trim. Only the "trim every X minutes" option moves its own timer; the Trim button and the memory-use trim no longer reset it.
+- A pass no longer blocks the next check: the memory check runs every 5 seconds even while a trim is still working.
+- Fixed the cache timer: a skipped "memory use exceeds" cache check (standby under the size you set) no longer resets the "every X minutes" cache timer.
+- A program over its own limit is no longer held back for 3 minutes between trims.
+- Memory trace: if an older Windows recording is still running and blocks a new one, the status turns orange with a warning. Press Stop trace to clear it, then Start again. Stop trace also clears an old recording when no trace of ours is running.
+- Saving a trace now waits up to 3 minutes (was 35 seconds) and cancels the recording if saving fails, so one is never left running.
 ## v0.19.98 - Cache size in GB, trace timer
 - The standby cache size for the memory-use cache clear is now set in GB (1 GB by default, decimals like 1.5 allowed) instead of MB.
 - The memory trace shows a live timer while it records (time so far, total and seconds left), then the result once it has saved. Start is greyed out while a trace runs.
@@ -696,5 +700,6 @@ Every version of EVE-IW-Preview, newest first. The app shows the same list under
 
 - AUTZ IronWorks emblem for the exe, tray and windows.
 - Drag the bottom-right corner to resize, colour pickers, and updates that never touch a running app.
+
 
 
