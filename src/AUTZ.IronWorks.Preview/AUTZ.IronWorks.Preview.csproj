@@ -60,6 +60,14 @@
     <EmbeddedResource Include="Assets\Sounds\*.wav" LogicalName="IWSound.%(Filename).wav" />
   </ItemGroup>
 
+  <!-- HISA's map databases (MIT, see THIRD-PARTY-NOTICES.md). They stay next to the app because SQLite opens them as files. -->
+  <ItemGroup>
+    <Content Include="Data\*.db">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+    </Content>
+  </ItemGroup>
+
   <!-- Offline New Eden snapshots, regenerated only when preparing an app update. -->
   <ItemGroup>
     <EmbeddedResource Include="Assets\Universe\universe.json" LogicalName="IWUniverse.json" />

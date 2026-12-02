@@ -220,6 +220,8 @@ public sealed partial class MapControl : Control
         AvaloniaProperty.Register<MapControl, bool>(nameof(ShowIndicatorSovUpgradeIcon), true);
     public static readonly StyledProperty<bool> ShowIndicatorIncursionIconProperty =
         AvaloniaProperty.Register<MapControl, bool>(nameof(ShowIndicatorIncursionIcon), true);
+    public static readonly StyledProperty<bool> ShowIndicatorPharoluxCynoBeaconProperty =
+        AvaloniaProperty.Register<MapControl, bool>(nameof(ShowIndicatorPharoluxCynoBeacon), true);
     public static readonly StyledProperty<bool> ShowIndicatorSystemJumpsProperty =
         AvaloniaProperty.Register<MapControl, bool>(nameof(ShowIndicatorSystemJumps), true);
     public static readonly StyledProperty<bool> ShowIndicatorShipKillsProperty =
@@ -288,6 +290,8 @@ public sealed partial class MapControl : Control
         AvaloniaProperty.Register<MapControl, bool>(nameof(InfoBoxShowSovUpgradeIcon), true);
     public static readonly StyledProperty<bool> InfoBoxShowIncursionIconProperty =
         AvaloniaProperty.Register<MapControl, bool>(nameof(InfoBoxShowIncursionIcon), true);
+    public static readonly StyledProperty<bool> InfoBoxShowPharoluxCynoBeaconProperty =
+        AvaloniaProperty.Register<MapControl, bool>(nameof(InfoBoxShowPharoluxCynoBeacon), true);
     public static readonly StyledProperty<bool> InfoBoxShowSystemJumpsProperty =
         AvaloniaProperty.Register<MapControl, bool>(nameof(InfoBoxShowSystemJumps), true);
     public static readonly StyledProperty<bool> InfoBoxShowShipKillsProperty =
@@ -308,6 +312,10 @@ public sealed partial class MapControl : Control
         AvaloniaProperty.Register<MapControl, bool>(nameof(AlwaysShowHubWormholes), false);
     public static readonly StyledProperty<bool> AlwaysShowIncursionsProperty =
         AvaloniaProperty.Register<MapControl, bool>(nameof(AlwaysShowIncursions), false);
+    public static readonly StyledProperty<bool> AlwaysShowPharoluxCynoBeaconsProperty =
+        AvaloniaProperty.Register<MapControl, bool>(nameof(AlwaysShowPharoluxCynoBeacons), false);
+    public static readonly StyledProperty<bool> ShowNpcStationShapesProperty =
+        AvaloniaProperty.Register<MapControl, bool>(nameof(ShowNpcStationShapes), true);
     public static readonly StyledProperty<bool> ShowUserSystemMarksProperty =
         AvaloniaProperty.Register<MapControl, bool>(nameof(ShowUserSystemMarks), true);
     public static readonly StyledProperty<IReadOnlyDictionary<long, UserSystemMarkDisplay>?> UserSystemMarksByNodeIdProperty =
@@ -634,6 +642,12 @@ public sealed partial class MapControl : Control
         get => GetValue(ShowIndicatorIncursionIconProperty);
         set => SetValue(ShowIndicatorIncursionIconProperty, value);
     }
+
+    public bool ShowIndicatorPharoluxCynoBeacon
+    {
+        get => GetValue(ShowIndicatorPharoluxCynoBeaconProperty);
+        set => SetValue(ShowIndicatorPharoluxCynoBeaconProperty, value);
+    }
     public bool ShowIndicatorSystemJumps
     {
         get => GetValue(ShowIndicatorSystemJumpsProperty);
@@ -834,6 +848,12 @@ public sealed partial class MapControl : Control
         get => GetValue(InfoBoxShowIncursionIconProperty);
         set => SetValue(InfoBoxShowIncursionIconProperty, value);
     }
+
+    public bool InfoBoxShowPharoluxCynoBeacon
+    {
+        get => GetValue(InfoBoxShowPharoluxCynoBeaconProperty);
+        set => SetValue(InfoBoxShowPharoluxCynoBeaconProperty, value);
+    }
     public bool InfoBoxShowSystemJumps
     {
         get => GetValue(InfoBoxShowSystemJumpsProperty);
@@ -889,6 +909,18 @@ public sealed partial class MapControl : Control
     {
         get => GetValue(AlwaysShowIncursionsProperty);
         set => SetValue(AlwaysShowIncursionsProperty, value);
+    }
+
+    public bool AlwaysShowPharoluxCynoBeacons
+    {
+        get => GetValue(AlwaysShowPharoluxCynoBeaconsProperty);
+        set => SetValue(AlwaysShowPharoluxCynoBeaconsProperty, value);
+    }
+
+    public bool ShowNpcStationShapes
+    {
+        get => GetValue(ShowNpcStationShapesProperty);
+        set => SetValue(ShowNpcStationShapesProperty, value);
     }
 
     public bool ShowUserSystemMarks
@@ -1115,6 +1147,7 @@ public sealed partial class MapControl : Control
             ShowIndicatorWormholeIconProperty,
             ShowIndicatorSovUpgradeIconProperty,
             ShowIndicatorIncursionIconProperty,
+            ShowIndicatorPharoluxCynoBeaconProperty,
             ShowIndicatorSystemJumpsProperty,
             ShowIndicatorShipKillsProperty,
             ShowIndicatorPodKillsProperty,
@@ -1147,6 +1180,7 @@ public sealed partial class MapControl : Control
             InfoBoxShowWormholeIconProperty,
             InfoBoxShowSovUpgradeIconProperty,
             InfoBoxShowIncursionIconProperty,
+            InfoBoxShowPharoluxCynoBeaconProperty,
             InfoBoxShowSystemJumpsProperty,
             InfoBoxShowShipKillsProperty,
             InfoBoxShowPodKillsProperty,
@@ -1157,6 +1191,8 @@ public sealed partial class MapControl : Control
             OverlayPlanetFilterTypeIdsProperty,
             AlwaysShowHubWormholesProperty,
             AlwaysShowIncursionsProperty,
+            AlwaysShowPharoluxCynoBeaconsProperty,
+            ShowNpcStationShapesProperty,
             ShowUserSystemMarksProperty,
             UserSystemMarksByNodeIdProperty,
             HubWormholeMarkerModeProperty,
@@ -2614,7 +2650,7 @@ public sealed partial class MapControl : Control
             if (!_universeOverlayOnly || isSelected || isHovered ||
                 isSearchHighlighted || isInActiveRegion || isSelectedRegionNode)
             {
-                context.DrawEllipse(brush, NodeOutlinePen, p, radius, radius);
+                DrawMapNodeBody(context, brush, NodeOutlinePen, p, radius, node);
             }
 
             var hostileScoreForNode = 0;
@@ -2755,6 +2791,10 @@ public sealed partial class MapControl : Control
                 }
 
                 DrawIncursionBeacon(context, new Point(incursionX, badgeY));
+            }
+            if (AlwaysShowPharoluxCynoBeacons && node.HasPharoluxCynoBeacon)
+            {
+                DrawPharoluxCynoBeaconMarker(context, new Point(p.X, p.Y - radius - 5));
             }
             if (ShowIndicatorCharacterPresence &&
                 CharacterPresenceCountsByNodeId is not null &&
@@ -3001,8 +3041,13 @@ public sealed partial class MapControl : Control
             var point = TileLocalPoint(node, plot, viewCenterX, viewCenterY, originX, originY);
             if (IsPointVisible(point, clearRect, 24))
             {
-                context.DrawEllipse(GetCachedBrush(GetNodeBaseColor(node, NodeColorMode)),
-                    NodeOutlinePen, point, nodeRadius, nodeRadius);
+                DrawMapNodeBody(
+                    context,
+                    GetCachedBrush(GetNodeBaseColor(node, NodeColorMode)),
+                    NodeOutlinePen,
+                    point,
+                    nodeRadius,
+                    node);
             }
         }
     }
@@ -3069,6 +3114,11 @@ public sealed partial class MapControl : Control
         }
 
         if (NodeBackgroundColorMode == MapNodeColorMode.Incursions && !node.HasActiveIncursion)
+        {
+            return false;
+        }
+
+        if (NodeBackgroundColorMode == MapNodeColorMode.PharoluxCynoBeacon && !node.HasPharoluxCynoBeacon)
         {
             return false;
         }
@@ -3473,6 +3523,7 @@ public sealed partial class MapControl : Control
         if (ShowIndicatorStormIcon) iconCount += node.StormEffects.Count;
         if (ShowIndicatorWormholeIcon && node.HubWormholeConnections.Count > 0) iconCount++;
         if (ShowIndicatorIncursionIcon && node.HasActiveIncursion) iconCount++;
+        if (ShowIndicatorPharoluxCynoBeacon && node.HasPharoluxCynoBeacon) iconCount++;
         var iconRowWidth = iconCount * (IndicatorIconSize + IndicatorIconSlotGap);
         foreach (var count in new[]
                  {
@@ -3578,6 +3629,25 @@ public sealed partial class MapControl : Control
                (isSelected || isHovered || isSearchHighlighted)
             ? Math.Max(5.0, radius)
             : radius;
+    }
+
+    private void DrawMapNodeBody(
+        DrawingContext context,
+        IBrush brush,
+        IPen? outlinePen,
+        Point center,
+        double radius,
+        MapNode node)
+    {
+        if (ShowNpcStationShapes && node.HasNpcStation)
+        {
+            var side = radius * 2.0;
+            var rect = new Rect(center.X - radius, center.Y - radius, side, side);
+            context.DrawRectangle(brush, outlinePen, rect);
+            return;
+        }
+
+        context.DrawEllipse(brush, outlinePen, center, radius, radius);
     }
 
     private double GetVoronoiZoomThreshold()
@@ -5520,6 +5590,7 @@ public sealed partial class MapControl : Control
             MapNodeColorMode.Wormholes => GetHubWormholeColor(node),
             MapNodeColorMode.SovUpgrades => GetSovUpgradeColor(GetVisibleSovUpgrades(node.SovUpgrades, IndicatorSovUpgradeFilterKeys).ToList()),
             MapNodeColorMode.Incursions => node.HasActiveIncursion ? Color.Parse("#A77BFF") : Color.Parse("#98A6B8"),
+            MapNodeColorMode.PharoluxCynoBeacon => node.HasPharoluxCynoBeacon ? Color.Parse("#3EE0FF") : Color.Parse("#98A6B8"),
             MapNodeColorMode.SystemJumps => GetActivityHeatColor(MapNodeColorMode.SystemJumps, node.SystemJumps),
             MapNodeColorMode.ShipKills => GetActivityHeatColor(MapNodeColorMode.ShipKills, node.ShipKills),
             MapNodeColorMode.PodKills => GetActivityHeatColor(MapNodeColorMode.PodKills, node.PodKills),
@@ -5531,11 +5602,6 @@ public sealed partial class MapControl : Control
 
     private Color GetActivityHeatColor(MapNodeColorMode mode, int value)
     {
-        if (mode == MapNodeColorMode.NpcKills)
-        {
-            return GetNpcKillsBandColor(value);
-        }
-
         EnsureActivityRanges();
         if (!_activityRangesByMode.TryGetValue(mode, out var range))
         {
@@ -5549,57 +5615,26 @@ public sealed partial class MapControl : Control
             max = min + 1;
         }
 
-        var t = Math.Clamp((value - min) / (double)(max - min), 0.0, 1.0);
-        return GetFourBandRampColor(t);
+        var logMin = Math.Log(1.0 + min);
+        var logMax = Math.Log(1.0 + max);
+        var logValue = Math.Log(1.0 + Math.Max(value, 0));
+        var t = Math.Clamp((logValue - logMin) / (logMax - logMin), 0.0, 1.0);
+        return GetHeatRampColor(t);
     }
 
-    private Color GetNpcKillsBandColor(int value)
-    {
-        if (value <= 10)
-        {
-            return Color.Parse("#98A6B8");
-        }
-
-        if (value <= 500)
-        {
-            var t = Math.Clamp((value - 11) / (double)(500 - 11), 0.0, 1.0);
-            return BlendColors(Color.Parse("#DDF6E6"), Color.Parse("#3DBB67"), t);
-        }
-
-        if (value <= 1000)
-        {
-            var t = Math.Clamp((value - 501) / (double)(1000 - 501), 0.0, 1.0);
-            return BlendColors(Color.Parse("#FFF6BF"), Color.Parse("#F3E66E"), t);
-        }
-
-        if (value <= 1900)
-        {
-            var t = Math.Clamp((value - 1001) / (double)(1900 - 1001), 0.0, 1.0);
-            return BlendColors(Color.Parse("#FFD5A8"), Color.Parse("#F29B38"), t);
-        }
-
-        if (value <= 2400)
-        {
-            var t = Math.Clamp((value - 1901) / (double)(2400 - 1901), 0.0, 1.0);
-            return BlendColors(Color.Parse("#FF8A8A"), Color.Parse("#FF2D2D"), t);
-        }
-
-        var maxUpper = 3000;
-        var tRed = Math.Clamp((value - 2401) / (double)(maxUpper - 2401), 0.0, 1.0);
-        return BlendColors(Color.Parse("#963b73"), Color.Parse("#860053"), tRed);
-    }
-
-    private static Color GetFourBandRampColor(double t)
+    private static Color GetHeatRampColor(double t)
     {
         var c0 = Color.Parse("#DDF6E6");
-        var c1 = Color.Parse("#F3E66E");
-        var c2 = Color.Parse("#F29B38");
-        var c3 = Color.Parse("#FF2D2D");
+        var c1 = Color.Parse("#A8E6A0");
+        var c2 = Color.Parse("#F3E66E");
+        var c3 = Color.Parse("#F29B38");
+        var c4 = Color.Parse("#FF2D2D");
         return t switch
         {
-            <= 1.0 / 3.0 => BlendColors(c0, c1, t * 3.0),
-            <= 2.0 / 3.0 => BlendColors(c1, c2, (t - (1.0 / 3.0)) * 3.0),
-            _ => BlendColors(c2, c3, (t - (2.0 / 3.0)) * 3.0)
+            <= 0.25 => BlendColors(c0, c1, t * 4.0),
+            <= 0.5 => BlendColors(c1, c2, (t - 0.25) * 4.0),
+            <= 0.75 => BlendColors(c2, c3, (t - 0.5) * 4.0),
+            _ => BlendColors(c3, c4, (t - 0.75) * 4.0)
         };
     }
 
@@ -5623,6 +5658,7 @@ public sealed partial class MapControl : Control
         BuildActivityRange(currentGraph.Nodes, MapNodeColorMode.SystemJumps, static n => n.SystemJumps);
         BuildActivityRange(currentGraph.Nodes, MapNodeColorMode.ShipKills, static n => n.ShipKills);
         BuildActivityRange(currentGraph.Nodes, MapNodeColorMode.PodKills, static n => n.PodKills);
+        BuildActivityRange(currentGraph.Nodes, MapNodeColorMode.NpcKills, static n => n.NpcKills);
     }
 
     private void BuildActivityRange(IReadOnlyList<MapNode> nodes, MapNodeColorMode mode, Func<MapNode, int> selector)
@@ -6176,6 +6212,11 @@ public sealed partial class MapControl : Control
         if (ShowIndicatorIncursionIcon && node.HasActiveIncursion)
         {
             DrawIncursionIcon(context, new Point(indicatorIconCursorX, rect.Bottom), IndicatorIconSize);
+            indicatorIconCursorX += IndicatorIconSize + IndicatorIconSlotGap;
+        }
+        if (ShowIndicatorPharoluxCynoBeacon && node.HasPharoluxCynoBeacon)
+        {
+            DrawPharoluxCynoBeaconIcon(context, new Point(indicatorIconCursorX, rect.Bottom), IndicatorIconSize);
             indicatorIconCursorX += IndicatorIconSize + IndicatorIconSlotGap;
         }
         if (ShowIndicatorSystemJumps && node.SystemJumps > 0)
@@ -7156,6 +7197,43 @@ public sealed partial class MapControl : Control
         {
             context.DrawGeometry(GetCachedBrush(color), null, geometry);
         }
+    }
+
+    private static readonly StreamGeometry PharoluxBeaconGeometry = CreatePharoluxBeaconGeometry();
+    private static readonly IBrush PharoluxBeaconFill = new ImmutableSolidColorBrush(Color.Parse("#3EE0FF"));
+    private static readonly IBrush PharoluxBeaconCore = new ImmutableSolidColorBrush(Color.Parse("#F7FEFF"));
+    private static readonly IBrush PharoluxBeaconBacking = new ImmutableSolidColorBrush(Color.FromArgb(220, 8, 16, 24));
+
+    private static StreamGeometry CreatePharoluxBeaconGeometry()
+    {
+        var geometry = new StreamGeometry();
+        using (var ctx = geometry.Open())
+        {
+            ctx.BeginFigure(new Point(8, 0.8), true);
+            ctx.LineTo(new Point(14.6, 8));
+            ctx.LineTo(new Point(8, 15.2));
+            ctx.LineTo(new Point(1.4, 8));
+            ctx.EndFigure(true);
+        }
+
+        return geometry;
+    }
+
+    private static void DrawPharoluxCynoBeaconIcon(DrawingContext context, Point topLeft, double size)
+    {
+        var scale = size / 16.0;
+        using (context.PushTransform(Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation(topLeft.X, topLeft.Y)))
+        {
+            context.DrawGeometry(PharoluxBeaconFill, null, PharoluxBeaconGeometry);
+            context.DrawEllipse(PharoluxBeaconCore, null, new Point(8, 8), 2.1, 2.1);
+        }
+    }
+
+    private static void DrawPharoluxCynoBeaconMarker(DrawingContext context, Point center)
+    {
+        const double size = 9;
+        context.DrawEllipse(PharoluxBeaconBacking, null, center, 5.2, 5.2);
+        DrawPharoluxCynoBeaconIcon(context, new Point(center.X - (size / 2), center.Y - (size / 2)), size);
     }
 
     private static void DrawIncursionBeacon(DrawingContext context, Point topLeft)
