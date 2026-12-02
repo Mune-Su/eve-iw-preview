@@ -1,5 +1,14 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.6 - Hammer Fleet link
+- Doctrine links: "Hammer Fleet" (with a space) now links to the HammerFleet strategy thread, like "HammerFleet" and "FNI" already did.
+## v0.20.5 - Jabber duplicate lines
+- Jabber chat: a room line is no longer shown twice. When the server replayed it on joining, its time differed slightly from the copy that came in live, so it was saved again. Replays are now matched to the saved line by room, sender and text within a few minutes.
+- Duplicates already saved are merged when the app starts. Two identical lines from the same person within two minutes of each other count as one.
+## v0.20.4 - Jabber tabs removed
+- Jabber: the row of tabs across the top of the window is gone. Everything you picked or added is in the drop-down list.
+- Jabber: the header no longer overlaps when the window is narrow. The drop-down shrinks first, then the add box.
+- Empty space in a window's header (next to the Jabber drop-down) now drags the window.
 ## v0.20.3 - Settings layout fix
 - Fixed the Performance page failing to load: a quote mark in a Top Programs note broke the settings layout.
 ## v0.20.2 - Client speed options

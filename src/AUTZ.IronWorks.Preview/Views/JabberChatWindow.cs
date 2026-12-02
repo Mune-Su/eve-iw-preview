@@ -54,15 +54,13 @@ internal sealed class JabberChatWindow : Window
     private string _topicText = "";
     private string? _displayedTopic;
     private string? _channelSignature;
-    private string? _tabSignature;
     private string? _conversationSignature;
     private long _chatRevision = -1;
     private string _conversationPeer = "";
     private bool _noticeActive;
     private readonly ComboBox _channelBox = new() { Width = 170, Height = 22, FontSize = 11, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), Classes = { "compact" } };
     private readonly TextBox _newAddress = new() { Width = 112, Height = 22, FontSize = 11, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0), [ToolTip.TipProperty] = "Full Jabber address or room", Classes = { "compact" } };
-    private readonly StackPanel _tabPanel = new() { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-    private readonly ScrollViewer _tabScroll = new() { Content = null, Height = 22, MinWidth = 0, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+    /// <summary>Addresses you picked or added, remembered between runs. They show in the dropdown (there is no tab strip).</summary>
     private readonly List<string> _tabJids = new();
     private readonly HashSet<string> _roomJids = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Regex TopicFields = new(
@@ -80,13 +78,10 @@ internal sealed class JabberChatWindow : Window
         _service = service; Title = "Jabber"; Width = 560; Height = 550; MinWidth = 400; MinHeight = 330;
         Background = IronTheme.Get("BrushBg", Brushes.Gray); Foreground = Brushes.White;
         _topicHost.Content = _topic;
-        _tabScroll.Content = _tabPanel;
 
-        // Header: dropdown, saved tabs, and a compact add-address control. No separate contacts pane.
-        // A Grid keeps the fixed-width dropdown and add-address box apart: a DockPanel let them overlap
-        // once the window was narrow enough that the two fixed widths exceeded the title bar.
+        // Header: the dropdown (rooms, contacts and added addresses) and a compact add-address control. No tab strip and no separate contacts pane.
+        // A Grid keeps the dropdown and the add-address box apart; the dropdown shrinks first when the window gets narrow.
         var headerSlot = new Grid { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
-        headerSlot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         headerSlot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         headerSlot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var addButton = new Button { Content = "+", Width = 22, Height = 22, Padding = new Thickness(0), FontSize = 12, [ToolTip.TipProperty] = "Add full Jabber address" };
@@ -101,19 +96,18 @@ internal sealed class JabberChatWindow : Window
         addRow.Children.Add(addButton);
         addRow.Children.Add(_connection);
         Grid.SetColumn(_channelBox, 0);
-        Grid.SetColumn(_tabScroll, 1);
-        Grid.SetColumn(addRow, 2);
+        Grid.SetColumn(addRow, 1);
+        _channelBox.HorizontalAlignment = HorizontalAlignment.Left;
         headerSlot.Children.Add(_channelBox);
-        headerSlot.Children.Add(_tabScroll);
         headerSlot.Children.Add(addRow);
-        // Shrink the fixed-width header controls on narrow windows instead of letting them collide.
+        // Shrink the header controls on narrow windows instead of letting them collide: the add box first, then the dropdown.
         void FitHeader()
         {
             double width = headerSlot.Bounds.Width;
             if (width <= 0) return;
-            if (width < 300) { _channelBox.Width = 120; _newAddress.Width = 78; }
-            else if (width < 360) { _channelBox.Width = 140; _newAddress.Width = 92; }
-            else { _channelBox.Width = 170; _newAddress.Width = 112; }
+            _newAddress.Width = width < 300 ? 78 : width < 360 ? 92 : 112;
+            double addWidth = _newAddress.Width + 4 + 22 + 22;          // box, gap, + button, status mark
+            _channelBox.Width = Math.Clamp(width - addWidth - 12, 90, 170);
         }
         headerSlot.SizeChanged += (_, _) => FitHeader();
         _channelBox.SelectionChanged += (_, _) =>
@@ -213,7 +207,6 @@ internal sealed class JabberChatWindow : Window
         _roomJids.Clear();
         foreach (string room in _service.Rooms) _roomJids.Add(room);
         RefreshChannels();
-        DrawTabs();
         ShowConversation();
     }
     private void RefreshChannels()
@@ -288,42 +281,23 @@ internal sealed class JabberChatWindow : Window
         return string.Join(" ", words);
     }
     private string TabLabel(string jid) => (IsRoom(jid) ? "# " : "") + DisplayName(jid);
-    private void DrawTabs()
-    {
-        string signature = string.Join("\n", _tabJids.Select(jid =>
-            jid + "|" + TabLabel(jid) + "|" + (jid.Equals(_selected, StringComparison.OrdinalIgnoreCase) ? "active" : "")));
-        if (signature == _tabSignature && _tabPanel.Children.Count == _tabJids.Count) return;
-        _tabSignature = signature;
-        _tabPanel.Children.Clear();
-        foreach (string jid in _tabJids.ToList())
-        {
-            var button = new Button { Content = TabLabel(jid), Tag = jid, FontSize = 11, Padding = new Thickness(7, 2, 7, 2),
-                Margin = new Thickness(0, 0, 4, 0), [ToolTip.TipProperty] = jid + "  (right-click to remove)",
-                Background = jid.Equals(_selected, StringComparison.OrdinalIgnoreCase) ? IronTheme.Selected : IronTheme.Card };
-            button.Click += (_,_) => SelectConversation(jid, false);
-            button.PointerReleased += (_, e) => { if (e.InitialPressMouseButton == MouseButton.Right) RemoveTab(jid); };
-            _tabPanel.Children.Add(button);
-        }
-    }
     private void AddTab(string jid)
     {
-        if (_tabJids.Any(x => x.Equals(jid, StringComparison.OrdinalIgnoreCase))) { DrawTabs(); return; }
+        if (_tabJids.Any(x => x.Equals(jid, StringComparison.OrdinalIgnoreCase))) return;
         if (_tabJids.Count >= 12) _tabJids.RemoveAt(0);
         _tabJids.Add(jid);
         _service.SaveTabs(_tabJids);
-        DrawTabs();
     }
     private void RemoveTab(string jid)
     {
         _tabJids.RemoveAll(x => x.Equals(jid, StringComparison.OrdinalIgnoreCase));
         _service.SaveTabs(_tabJids);
-        DrawTabs();
         RefreshChannels();
     }
     private void SelectConversation(string jid, bool addTab)
     {
         _selected = jid;
-        if (addTab) AddTab(jid); else DrawTabs();
+        if (addTab) AddTab(jid);
         RefreshChannels();
         ShowConversation(true);
     }
@@ -419,7 +393,7 @@ internal sealed class JabberChatWindow : Window
         {
             ChannelKind.Room => "Leave #" + DisplayName(choice.Jid),
             ChannelKind.Contact => "Remove " + DisplayName(choice.Jid),
-            _ => "Remove tab " + TabLabel(choice.Jid)
+            _ => "Remove " + TabLabel(choice.Jid)
         };
         var menu = new ContextMenu
         {
@@ -531,4 +505,5 @@ internal sealed class JabberChatWindow : Window
         _ => Brushes.LightGray
     };
 }
+
 

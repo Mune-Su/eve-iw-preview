@@ -182,6 +182,13 @@ internal sealed class JabberService : IDisposable
     private const int ChatDedupeLimit = 200;
     private readonly Dictionary<string, DateTime> _recentChats = new(StringComparer.Ordinal);
     private List<JabberChatMessage> _chats = new();
+    // A replayed room line (the server sends the last messages again every time we join) can carry the server's time, which differs
+    // from the time we stored when the same line arrived live. A replay is matched to the saved line within this window, and each saved
+    // line can be matched once per replay batch, so two real identical lines are still both kept.
+    private static readonly TimeSpan ReplayTolerance = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan ReplayBatchGap = TimeSpan.FromSeconds(30);
+    private readonly HashSet<JabberChatMessage> _replayMatched = new(ReferenceEqualityComparer.Instance);
+    private DateTime _replayLastAt = DateTime.MinValue;
     private long _chatRevision = 1;                         // bumped whenever the saved chat list changes
     private readonly Dictionary<string,JabberContact> _contacts = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _rooms = new(StringComparer.OrdinalIgnoreCase);
@@ -717,10 +724,44 @@ internal sealed class JabberService : IDisposable
       private void PruneChats()
       {
           bool changed = MergeExactChatCopies();
+          changed |= MergeNearChatCopies();
           changed |= RepairReplayedChatAuthors();
           if (!changed) return;
           SaveChatData();
           Log.Debug("JABBER", "saved chat history repaired: exact duplicates merged and replayed authors recovered");
+      }
+      /// <summary>
+      /// Saved lines that are the same message stored twice: same room, sender and text, up to two minutes apart (the live copy and
+      /// a server replay of it). Each line is merged at most once, so a real pair of identical lines is not collapsed further.
+      /// </summary>
+      private bool MergeNearChatCopies()
+      {
+          var drop = new HashSet<int>();
+          var groups = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+          for (int i = 0; i < _chats.Count; i++)
+          {
+              var chat = _chats[i];
+              if (chat.Outgoing || string.IsNullOrWhiteSpace(chat.Body)) continue;
+              string key = Fingerprint(chat.Peer.ToLowerInvariant() + "\0" + (chat.Author ?? "").ToLowerInvariant() + "\0" + chat.Body);
+              if (!groups.TryGetValue(key, out var list)) groups[key] = list = new List<int>();
+              list.Add(i);
+          }
+          foreach (var list in groups.Values)
+          {
+              if (list.Count < 2) continue;
+              var ordered = list.OrderBy(i => _chats[i].Time).ToList();
+              for (int k = 0; k + 1 < ordered.Count; k++)
+              {
+                  if ((_chats[ordered[k + 1]].Time - _chats[ordered[k]].Time).Duration() > TimeSpan.FromMinutes(2)) continue;
+                  drop.Add(ordered[k + 1]);
+                  k++;                                                   // both lines of this pair are used up
+              }
+          }
+          if (drop.Count == 0) return false;
+          _chats = _chats.Where((_, i) => !drop.Contains(i)).ToList();
+          _chatRevision++;
+          Log.Debug("JABBER", "saved chat history repaired: live and replayed copies merged: " + drop.Count);
+          return true;
       }
       private bool MergeExactChatCopies()
       {
@@ -780,35 +821,47 @@ internal sealed class JabberService : IDisposable
       {
           lock (_gate)
           {
-              // Delayed stanzas are MUC history. The server replays them with their original
-              // timestamp each time the room is joined, so they must only be stored once.
-              // Author is deliberately ignored: replayed copies can arrive with an empty sender.
-              int duplicate = -1;
-              if (!string.IsNullOrWhiteSpace(stamp))
+              // Delayed stanzas are MUC history. The server replays them each time the room is joined, so they must only be stored once.
+              // The saved copy may have come in live (our own clock) or from an earlier replay (the server's clock), so the time is
+              // matched within a few minutes, not exactly. Author is matched too, but an empty one (a replayed copy) matches any.
+              bool replay = !string.IsNullOrWhiteSpace(stamp);
+              if (replay)
+              {
+                  if (now - _replayLastAt > ReplayBatchGap) _replayMatched.Clear();
+                  _replayLastAt = now;
+                  int twin = -1;
+                  TimeSpan best = TimeSpan.MaxValue;
                   for (int i = 0; i < _chats.Count; i++)
                   {
                       var saved = _chats[i];
-                      if (!saved.Outgoing && saved.Time == when &&
-                          saved.Peer.Equals(peer, StringComparison.OrdinalIgnoreCase) && saved.Body == body)
-                      { duplicate = i; break; }
+                      if (saved.Outgoing || _replayMatched.Contains(saved)) continue;
+                      if (!saved.Peer.Equals(peer, StringComparison.OrdinalIgnoreCase) || saved.Body != body) continue;
+                      if (HasAuthor(saved) && !string.IsNullOrWhiteSpace(author) && !saved.Author.Equals(author, StringComparison.OrdinalIgnoreCase)) continue;
+                      var gap = (saved.Time - when).Duration();
+                      if (gap <= ReplayTolerance && gap < best) { best = gap; twin = i; }
                   }
-              if (duplicate >= 0)
-              {
-                  var saved = _chats[duplicate];
-                  if (string.IsNullOrWhiteSpace(saved.Author) && !string.IsNullOrWhiteSpace(author))
+                  if (twin >= 0)
                   {
-                      _chats[duplicate] = saved with { Author = author };
-                      _chatRevision++;
-                      return true; // the caller saves and notifies, so the history shows the real name
+                      var saved = _chats[twin];
+                      _replayMatched.Add(saved);
+                      if (string.IsNullOrWhiteSpace(saved.Author) && !string.IsNullOrWhiteSpace(author))
+                      {
+                          var withAuthor = saved with { Author = author };
+                          _replayMatched.Remove(saved);
+                          _replayMatched.Add(withAuthor);
+                          _chats[twin] = withAuthor;
+                          _chatRevision++;
+                          return true; // the caller saves and notifies, so the history shows the real name
+                      }
+                      return false;
                   }
-                  return false;
               }
               if (groupChat && string.IsNullOrWhiteSpace(author))
               {
                   // An unattributed room replay must not become a second "unknown" row when
                   // the authored original is already saved.
-                  string replay = ReplayKey(peer, body);
-                  if (_chats.Any(x => !x.Outgoing && HasAuthor(x) && ReplayKey(x) == replay)) return false;
+                  string replayKey = ReplayKey(peer, body);
+                  if (_chats.Any(x => !x.Outgoing && HasAuthor(x) && ReplayKey(x) == replayKey)) return false;
               }
               string key = (string.IsNullOrWhiteSpace(stamp) ? "" : "stamp=" + stamp + "\0") +
                   (string.IsNullOrWhiteSpace(stanzaId)
@@ -828,7 +881,9 @@ internal sealed class JabberService : IDisposable
                       _recentChats.Remove(oldest.Key);
                   }
               }
-              _chats.Add(new JabberChatMessage(when, peer, body, false, author));
+              var added = new JabberChatMessage(when, peer, body, false, author);
+              _chats.Add(added);
+              if (replay) _replayMatched.Add(added);          // a second identical line in the same replay is a real second line
               _chatRevision++;
               TrimChats();
               if (!groupChat) _contacts.TryAdd(peer, new JabberContact(peer, peer.Split('@')[0], false));
@@ -914,3 +969,4 @@ internal sealed class JabberService : IDisposable
     }
     public void Dispose() { _stop.Cancel(); _stop.Dispose(); }
 }
+

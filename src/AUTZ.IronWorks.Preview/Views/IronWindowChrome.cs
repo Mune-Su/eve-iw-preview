@@ -37,8 +37,13 @@ internal static class IronWindowChrome
         DockPanel.SetDock(name, Dock.Left); titleArea.Children.Add(name);
         if (headerSlot is not null)
         {
-            // Clicks on the dropdown or tabs belong to those controls, not to window dragging.
-            headerSlot.PointerPressed += (_, e) => e.Handled = true;
+            // Clicks on the dropdown, the text box or a button belong to those controls; empty space still drags the window.
+            headerSlot.PointerPressed += (_, e) =>
+            {
+                var source = e.Source as Visual;
+                if (source?.FindAncestorOfType<Button>(true) is not null || source?.FindAncestorOfType<ComboBox>(true) is not null
+                    || source?.FindAncestorOfType<TextBox>(true) is not null) e.Handled = true;
+            };
             titleArea.Children.Add(headerSlot);
         }
         header.Children.Add(titleArea);

@@ -20,6 +20,7 @@ internal static class DoctrineLinks
         ["HarpyFleet"] = "https://goonfleet.com/index.php/topic/346057-active-strat-harpyfleet/",
         ["Sacrileges"] = "https://goonfleet.com/index.php/topic/381392-active-strat-sacrileges/",
         ["HammerFleet"] = "https://goonfleet.com/index.php/topic/357801-active-strat-hammerfleet-fni/",
+        ["Hammer Fleet"] = "https://goonfleet.com/index.php/topic/357801-active-strat-hammerfleet-fni/",
         ["FNI"] = "https://goonfleet.com/index.php/topic/357801-active-strat-hammerfleet-fni/",
         ["Snail"] = "https://goonfleet.com/index.php/topic/366187-active-strat-snail-fleet/",
         ["Void Rays"] = "https://goonfleet.com/index.php/topic/345055-active-strat-void-rays-mwd-kikis/",
@@ -34,3 +35,4 @@ internal static class DoctrineLinks
         ["TFI"] = "https://goonfleet.com/index.php/topic/349435-active-peacetime-tfis/"
     };
 }
+
