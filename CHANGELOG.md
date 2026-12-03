@@ -1,5 +1,9 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.8 - Jabber status build fix
+- Jabber: fix the room status build error.
+## v0.20.7 - Jabber status
+- Jabber: show No New Beacons status variants in the existing yellow.
 ## v0.20.6 - Hammer Fleet link
 - Doctrine links: "Hammer Fleet" (with a space) now links to the HammerFleet strategy thread, like "HammerFleet" and "FNI" already did.
 ## v0.20.5 - Jabber duplicate lines
@@ -723,7 +727,3 @@ Every version of EVE-IW-Preview, newest first. The app shows the same list under
 
 - AUTZ IronWorks emblem for the exe, tray and windows.
 - Drag the bottom-right corner to resize, colour pickers, and updates that never touch a running app.
-
-
-
-

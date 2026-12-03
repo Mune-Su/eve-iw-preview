@@ -64,10 +64,14 @@ internal sealed class JabberChatWindow : Window
     private readonly List<string> _tabJids = new();
     private readonly HashSet<string> _roomJids = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Regex TopicFields = new(
-        @"(?<key>FC|Status|Doctrine)\s*:\s*(?<value>.*?)(?=\s+(?:FC|Status|Doctrine)\s*:|$)",
+        @"\b(?<key>FC|Status|Doctrine)[ \t]*:[ \t]*(?<value>[^\r\n]*?)(?=[ \t]+(?:FC|Status|Doctrine)[ \t]*:|[\r\n]|$)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    // Only classify a complete status, not a sentence that happens to mention beacons.
+    private static readonly Regex NoNewBeaconsStatus = new(
+        @"^[^\w\r\n]*(?:CURRENTLY[^\w\r\n]+)?NO[^\w\r\n]+(?:NEW[^\w\r\n]+)?BEACONS?(?:[^\w\r\n]+(?:YET|RIGHT[^\w\r\n]+NOW|AT[^\w\r\n]+THE[^\w\r\n]+MOMENT))?[^\w\r\n]*$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Compiled);
     private static readonly Regex StatusWords = new(
-        @"\b(?<status>NO NEW BEACONS|THREATS INCOMING|OFFLINE|GREEN|BLUE|YELLOW|RED)\b",
+        @"\b(?<status>THREATS INCOMING|OFFLINE|GREEN|BLUE|YELLOW|RED)\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex WelcomeName = new(@"^Welcome to\s+(?<name>[^!]+)!", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly HashSet<string> ShortWords = new(StringComparer.OrdinalIgnoreCase) { "gs", "gsf", "isk", "fc", "pap", "sir", "c-j", "dreads", "fax" };
@@ -465,6 +469,17 @@ internal sealed class JabberChatWindow : Window
         var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (Match match in TopicFields.Matches(topic))
             fields[match.Groups["key"].Value] = match.Groups["value"].Value.Trim();
+        if (!fields.TryGetValue("Status", out var status) || string.IsNullOrWhiteSpace(status))
+        {
+            // Some rooms send a standalone beacon status without the Status label.
+            foreach (string line in TopicFields.Replace(topic, " ").Split('\n'))
+            {
+                string candidate = line.Trim();
+                if (!NoNewBeaconsStatus.IsMatch(candidate)) continue;
+                fields["Status"] = candidate;
+                break;
+            }
+        }
         if (fields.Count == 0)
         {
             // Plain room topics still get status words coloured (e.g. "Beehive is OFFLINE.").
@@ -495,15 +510,16 @@ internal sealed class JabberChatWindow : Window
         }
         if (cursor < text.Length) LinkUi.AddLinkedText(_topic.Lines(), text[cursor..]);
     }
-    private static IBrush StatusBrush(string value) => value.Trim().ToUpperInvariant() switch
+    private static IBrush StatusBrush(string value)
     {
-        "GREEN" => IronTheme.Success,
-        "THREATS INCOMING" or "BLUE" => IronTheme.Info,
-        "NO NEW BEACONS" => IronTheme.Accent,
-        "YELLOW" => IronTheme.Yellow,
-        "OFFLINE" or "RED" => IronTheme.Danger,
-        _ => Brushes.LightGray
-    };
+        if (NoNewBeaconsStatus.IsMatch(value.Trim())) return IronTheme.Yellow;
+        return value.Trim().ToUpperInvariant() switch
+        {
+            "GREEN" => IronTheme.Success,
+            "THREATS INCOMING" or "BLUE" => IronTheme.Info,
+            "YELLOW" => IronTheme.Yellow,
+            "OFFLINE" or "RED" => IronTheme.Danger,
+            _ => Brushes.LightGray
+        };
+    }
 }
-
-

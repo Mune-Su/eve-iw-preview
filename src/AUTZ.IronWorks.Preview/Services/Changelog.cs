@@ -11,6 +11,8 @@ internal static class Changelog
 {
     public static readonly ChangelogEntry[] Entries =  
       {
+        new("0.20.8", "Jabber status build fix", new[] { "Jabber: fix the room status build error." }),
+        new("0.20.7", "Jabber status", new[] { "Jabber: show No New Beacons status variants in the existing yellow." }),
         new("0.20.6", "Hammer Fleet link", new[] { "Doctrine links: \"Hammer Fleet\" (with a space) now links to the HammerFleet strategy thread, like \"HammerFleet\" and \"FNI\" already did." }),
         new("0.20.5", "Jabber duplicate lines", new[] { "Jabber chat: a room line is no longer shown twice. When the server replayed it on joining, its time differed slightly from the copy that came in live, so it was saved again. Replays are now matched to the saved line by room, sender and text within a few minutes.", "Duplicates already saved are merged when the app starts. Two identical lines from the same person within two minutes of each other count as one." }),
         new("0.20.4", "Jabber tabs removed", new[] { "Jabber: the row of tabs across the top of the window is gone. Everything you picked or added is in the drop-down list.", "Jabber: the header no longer overlaps when the window is narrow. The drop-down shrinks first, then the add box.", "Empty space in a window's header (next to the Jabber drop-down) now drags the window." }),
@@ -590,7 +592,3 @@ internal static class Changelog
         })
     };
 }
-
-
-
-
