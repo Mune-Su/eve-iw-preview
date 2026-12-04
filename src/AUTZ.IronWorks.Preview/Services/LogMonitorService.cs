@@ -176,7 +176,9 @@ public sealed class LogMonitorService : IDisposable
     {
         if (!Directory.Exists(folder)) return;
 
-        var since = DateTime.Now.AddHours(-12);
+        // Local chat logs may be unchanged for many hours while a pilot remains in-system.
+        // Only game-event logs use the 12-hour activity window.
+        var since = chat ? DateTime.UnixEpoch.ToLocalTime() : DateTime.Now.AddHours(-12);
         var covered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // characters whose newest log is already taken
         foreach (string path in RecentFiles(folder, since, chat))              // newest first, so a new login is never the one skipped
         {
@@ -206,7 +208,7 @@ public sealed class LogMonitorService : IDisposable
 
         // drop files that haven't been written to for a long while
         foreach (var stale in _tails.Values.Where(t => t.IsChat == chat && File.Exists(t.Path) &&
-                     File.GetLastWriteTime(t.Path) < since.AddHours(-12)).ToList())
+                     !chat && File.GetLastWriteTime(t.Path) < since.AddHours(-12)).ToList())
             _tails.Remove(stale.Path);
     }
 
@@ -273,20 +275,22 @@ public sealed class LogMonitorService : IDisposable
         try
         {
             using var stream = new FileStream(tail.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            long start = Math.Max(0, stream.Length - 300_000);
-            if (start % 2 == 1) start--;
-            stream.Seek(start, SeekOrigin.Begin);
-            var buffer = new byte[stream.Length - start];
-            int read = stream.Read(buffer, 0, buffer.Length);
-            string text = tail.Encoding.GetString(buffer, 0, read);
-
+            // Stream the whole log so an old Local system-change line is not lost
+            // when more than 300 KB of chat follows it. Memory stays bounded.
+            using var reader = new StreamReader(stream, tail.Encoding, detectEncodingFromByteOrderMarks: true);
             string? last = null;
-            foreach (string line in text.Split('\n'))
+            string? line;
+            while ((line = reader.ReadLine()) is not null)
             {
-                var match = SystemRx.Match(line.TrimEnd('\r'));
-                if (match.Success) last = match.Groups[1].Value;
+                var match = SystemRx.Match(line);
+                if (match.Success) last = match.Groups[1].Value.Trim();
             }
-            if (last is not null) PostSystem(tail.Listener, last);
+            if (!string.IsNullOrWhiteSpace(last))
+            {
+                Log.Debug("MAP-FOCUS", $"initial Local system: character='{tail.Listener}' system='{last}' file='{Path.GetFileName(tail.Path)}'");
+                PostSystem(tail.Listener, last);
+            }
+            else Log.Debug("MAP-FOCUS", $"no Local system entry: character='{tail.Listener}' file='{Path.GetFileName(tail.Path)}'");
         }
         catch { }
     }
@@ -492,4 +496,5 @@ public sealed class LogMonitorService : IDisposable
         }
     }
 }
+
 
