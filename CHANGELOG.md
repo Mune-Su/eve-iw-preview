@@ -1,5 +1,9 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.13 - Map report rings
+- Map: thick glowing report rings, nearby ship-class brackets, brighter character rings, and centre at 40% on active character system changes.
+## v0.20.12 - Map toolbar and legend
+- Map: compact search, filter and focus icons beside the title; floating menus; legend top-left; no Reset.
 ## v0.20.11 - Scanner, Jabber and map zoom fixes
 - Intel Scanner: remove SYSTEM and INTEL labels while keeping links.
 - Jabber: show seconds in visible chat timestamps.
@@ -739,4 +743,5 @@ Every version of EVE-IW-Preview, newest first. The app shows the same list under
 
 - AUTZ IronWorks emblem for the exe, tray and windows.
 - Drag the bottom-right corner to resize, colour pickers, and updates that never touch a running app.
+
 

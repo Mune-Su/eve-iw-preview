@@ -99,8 +99,8 @@ public sealed partial class MapControl : Control
 
     // Character presence: an orange ring marks any system holding your characters, green marks
     // the active character's system (matches the map legend).
-    private static readonly Pen CharacterPresenceRingPen = new(new ImmutableSolidColorBrush(Color.Parse("#F97316")), 2.0);
-    private static readonly Pen ActiveCharacterRingPen = new(new ImmutableSolidColorBrush(Color.Parse("#4ADE80")), 2.0);
+    private static readonly Pen CharacterPresenceRingPen = new(new ImmutableSolidColorBrush(Color.Parse("#FF9C35")), 3.5);
+    private static readonly Pen ActiveCharacterRingPen = new(new ImmutableSolidColorBrush(Color.Parse("#5FFF91")), 3.5);
 
     private static readonly IBrush SelectedBrush = new ImmutableSolidColorBrush(Color.Parse("#E8B75E"));
     private static readonly IBrush HoveredBrush = new ImmutableSolidColorBrush(Color.Parse("#7CC8FF"));

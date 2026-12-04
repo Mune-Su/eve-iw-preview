@@ -131,49 +131,67 @@ internal sealed class NewEdenMapWindow : Window
         _search.BorderBrush = _filterButton.BorderBrush = ToolBorder;
         _search.BorderThickness = _filterButton.BorderThickness = new Thickness(1);
 
-        // Header slot in the chrome (same pattern as the jabber chat window): search + Find and
-        // the transient Find result on the left, the Filter dropdown and Reset on the right.
-        // Empty space in the title bar still drags the window.
-        var headerSlot = new Grid { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
-        headerSlot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        headerSlot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        headerSlot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var searchRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
-        searchRow.Children.Add(_search);
-        var find = new Button
+        // Keep the original compact title-bar chrome. Flyouts overlay the map and legend.
+        var headerSlot = new StackPanel
         {
-            Content = "Find",
-            FontSize = 11,
-            Padding = new Thickness(8, 2),
-            Background = ButtonBackground,
-            Foreground = ToolForeground,
-            BorderBrush = ToolBorder,
-            BorderThickness = new Thickness(1),
-            VerticalAlignment = VerticalAlignment.Center
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Spacing = 5,
+            Margin = new Thickness(0, 0, 4, 0)
         };
+        Button Icon(string glyph) => new()
+        {
+            Content = glyph,
+            Width = 24, Height = 22, FontSize = 13,
+            Padding = new Thickness(0), Background = ButtonBackground,
+            Foreground = ToolForeground, BorderBrush = ToolBorder,
+            BorderThickness = new Thickness(1),
+            HorizontalContentAlignment = HorizontalAlignment.Center,
+            VerticalContentAlignment = VerticalAlignment.Center
+        };
+        var searchButton = Icon("⌕");
+        ToolTip.SetTip(searchButton, "Search");
+        var searchRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        searchRow.Children.Add(_search);
+        var find = Icon("Find");
+        find.Width = 42;
+        find.FontSize = 11;
         find.Click += (_, _) => SearchAsync();
         searchRow.Children.Add(find);
         searchRow.Children.Add(_findFeedback);
-        BuildFilterControl();
-        var reset = new Button
+        var searchFlyout = new Flyout
         {
-            Content = "Reset",
-            FontSize = 11,
-            Margin = new Thickness(6, 0, 0, 0),
-            Padding = new Thickness(8, 2),
-            Background = ButtonBackground,
-            Foreground = ToolForeground,
-            BorderBrush = ToolBorder,
-            BorderThickness = new Thickness(1),
-            VerticalAlignment = VerticalAlignment.Center
+            Placement = PlacementMode.BottomEdgeAlignedLeft,
+            Content = new Border
+            {
+                Background = ToolBackground, BorderBrush = ToolBorder,
+                BorderThickness = new Thickness(1), Padding = new Thickness(6),
+                Child = searchRow
+            }
         };
-        reset.Click += (_, _) => _map.FitToView();
-        Grid.SetColumn(searchRow, 0);
-        Grid.SetColumn(_filterButton, 1);
-        Grid.SetColumn(reset, 2);
-        headerSlot.Children.Add(searchRow);
+        FlyoutBase.SetAttachedFlyout(searchButton, searchFlyout);
+        searchButton.Click += (_, _) =>
+        {
+            FlyoutBase.ShowAttachedFlyout(searchButton);
+            _search.Focus();
+        };
+        headerSlot.Children.Add(searchButton);
+        BuildFilterControl();
+        _filterButton.Content = "▽";
+        _filterButton.Width = 24;
+        _filterButton.FontSize = 14;
+        _filterButton.Padding = new Thickness(0);
+        _filterButton.Margin = new Thickness(0);
+        ToolTip.SetTip(_filterButton, "Map filters");
         headerSlot.Children.Add(_filterButton);
-        headerSlot.Children.Add(reset);
+        var focus = Icon("⊕");
+        focus.Click += (_, _) =>
+        {
+            if (_map.ActiveCharacterNodeId is long id)
+                _map.FocusOnNodeWithZoom(id, _map.GetViewportState().Zoom);
+        };
+        ToolTip.SetTip(focus, "Centre on active character");
+        headerSlot.Children.Add(focus);
 
         // No toolbar row: the map fills the window, with only the corner legend and the zoom bar overlaid.
         var root = new Grid { Margin = new Thickness(10) };
@@ -305,7 +323,7 @@ internal sealed class NewEdenMapWindow : Window
         if (_syncingFilter) return;
         _manager?.SaveMapSecurityColoring(_filterSecurity.IsChecked == true);
         _manager?.SaveShowSovIconsOnMap(_filterSov.IsChecked == true);
-        _filterButton.Content = FilterLabel();
+        _filterButton.Content = "▽";
         ApplyColorModes();
     }
 
@@ -323,7 +341,7 @@ internal sealed class NewEdenMapWindow : Window
     {
         _filterSecurity.IsChecked = _manager?.Settings.MapSecurityColoring != false;
         _filterSov.IsChecked = _manager?.Settings.ShowSovIconsOnMap != false;
-        _filterButton.Content = FilterLabel();
+        _filterButton.Content = "▽";
         _filterSecurity.IsCheckedChanged += (_, _) => FilterChanged();
         _filterSov.IsCheckedChanged += (_, _) => FilterChanged();
         var list = new StackPanel { Margin = new Thickness(8, 6, 8, 6), Spacing = 4 };
@@ -335,7 +353,7 @@ internal sealed class NewEdenMapWindow : Window
         _showKills.IsCheckedChanged += (_, _) => RefreshMapReports();
         var flyout = new Flyout
         {
-            Placement = PlacementMode.BottomEdgeAlignedRight,
+            Placement = PlacementMode.BottomEdgeAlignedLeft,
             Content = list
         };
         // The button reads as pressed only while the checklist is open; the state it summarises
@@ -356,7 +374,7 @@ internal sealed class NewEdenMapWindow : Window
         _filterSecurity.IsChecked = security;
         _filterSov.IsChecked = sov;
         _syncingFilter = false;
-        _filterButton.Content = FilterLabel();
+        _filterButton.Content = "▽";
         ApplyColorModes();
     }
 
@@ -474,9 +492,19 @@ internal sealed class NewEdenMapWindow : Window
     private void ApplyPendingActive()
     {
         _activeDelay.Stop();
+        var previousCharacter = _activeCharacter;
+        var previousSystem = _activeSystem;
         _activeCharacter = _pendingActiveCharacter;
         _activeSystem = _characters.TryGetValue(_activeCharacter, out string? system) ? system : "";
         _map.ActiveCharacterNodeId = SystemId(_activeSystem) is int id ? id : null;
+        if (_map.ActiveCharacterNodeId is long nodeId &&
+            (!string.Equals(previousCharacter, _activeCharacter, StringComparison.OrdinalIgnoreCase) ||
+             !string.Equals(previousSystem, _activeSystem, StringComparison.OrdinalIgnoreCase)))
+        {
+            var (min, max) = _map.GetZoomRange();
+            var target = min * Math.Pow(max / min, 0.40);
+            _map.FocusOnNodeWithZoom(nodeId, target);
+        }
     }
 
     private void SearchAsync()
@@ -573,8 +601,8 @@ internal sealed class NewEdenMapWindow : Window
             Padding = new Thickness(8, 5),
             Child = rows,
             HorizontalAlignment = HorizontalAlignment.Left,
-            VerticalAlignment = VerticalAlignment.Bottom,
-            Margin = new Thickness(0, 0, 0, 4),
+            VerticalAlignment = VerticalAlignment.Top,
+            Margin = new Thickness(0, 4, 0, 0),
             IsHitTestVisible = false
         };
     }
