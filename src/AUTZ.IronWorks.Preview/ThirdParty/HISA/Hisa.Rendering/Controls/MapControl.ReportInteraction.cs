@@ -168,8 +168,12 @@ public sealed partial class MapControl
         _reportMarkerHits.Clear();
         if (Graph is not null && ViewMode != MapViewMode.UniverseRegions)
         {
+            // Report halos must remain visible in the reduced-detail map too.
             DrawReportMarkers(context);
-            DrawNodeOverlays(context);
+            if (!HasReducedIntelDetail)
+                DrawNodeOverlays(context);
+            else
+                UpdateReportOverlayTimer();
         }
         else UpdateReportOverlayTimer();
     }
@@ -419,3 +423,5 @@ public sealed partial class MapControl
         return view is null ? null : _intelOverlayLinks.LastOrDefault(link => link.NodeId == view.NodeId && link.Bounds.Contains(point)).Url;
     }
 }
+
+

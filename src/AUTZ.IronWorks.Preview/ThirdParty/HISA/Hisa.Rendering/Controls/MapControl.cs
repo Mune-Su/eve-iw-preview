@@ -1868,24 +1868,14 @@ public sealed partial class MapControl : Control
             }
         }
         if (!showGates) DrawUniverseRegionLabels(context);
-        // Character presence and intel alert rings must remain visible at every zoom.
-        // Draw them after the reduced-detail base map, outside its dimming opacity.
+        // Character presence remains visible in the reduced-detail map.
+        // Recent intel/kill report halos are drawn by DrawReportOverlays after this method.
         for (var i = 0; i < graph.Nodes.Count; i++)
         {
             var node = graph.Nodes[i];
             var point = _screenPositions[i];
             if (!IsPointVisible(point, bounds, 48)) continue;
             var radius = GetMapNodeRadius(false, false);
-            if (IntelHostileScoresByNodeId is not null &&
-                IntelHostileScoresByNodeId.TryGetValue(node.Id, out var hostileScore) && hostileScore > 0)
-            {
-                IReadOnlyList<string> icons = ["crosshair"];
-                if (IntelIconKeysByNodeId is not null &&
-                    IntelIconKeysByNodeId.TryGetValue(node.Id, out var configuredIcons) &&
-                    configuredIcons.Count > 0)
-                    icons = configuredIcons;
-                DrawIntelRingWithIcons(context, point, radius, icons, hostileScore, false);
-            }
             if (ShowIndicatorCharacterPresence &&
                 (ActiveCharacterNodeId == node.Id ||
                  (CharacterPresenceCountsByNodeId is not null &&

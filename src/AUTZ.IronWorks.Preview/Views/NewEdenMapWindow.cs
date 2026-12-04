@@ -448,7 +448,7 @@ internal sealed class NewEdenMapWindow : Window
         _map.CharacterPresenceCountsByNodeId = counts;
         _map.CharacterPresenceNamesByNodeId = names;
         _map.CharacterPresenceLastUpdatedUtcByNodeId = updated;
-        _map.ActiveCharacterNodeId = SystemId(_activeCharacter) is int activeId ? activeId : null;
+        _map.ActiveCharacterNodeId = (_characters.TryGetValue(_activeCharacter, out var activeSystem) ? SystemId(activeSystem) : null) is int activeId ? activeId : null;
     }
 
     private void RefreshCharacters()
