@@ -296,10 +296,10 @@ public sealed partial class MapControl
         var killReports = ZkillRecentReportsByNodeId?.GetValueOrDefault(node.Id) ?? [];
         void AddIntel(IntelMapHoverReport intel)
         {
-            AddHeading($"Intel · {intel.HostileCount} hostile{(intel.HostileCount == 1 ? "" : "s")}", FormatRelativeAge(intel.TimestampUtc),
+            AddHeading("Intel report", FormatRelativeAge(intel.TimestampUtc),
                 GetCachedBrush(MapTypography.ReadableColor(GetIntelHostileColor(intel.HostileCount))));
             foreach (var ship in intel.Ships.Where(s => !string.IsNullOrWhiteSpace(s.ShipDisplayName) && !string.Equals(s.ShipDisplayName, "Unknown", StringComparison.OrdinalIgnoreCase)))
-                AddIconText($"{ship.Count}× {ship.ShipDisplayName}", ShipIcon(ship), weight: FontWeight.Medium);
+                AddIconText(ship.Count > 0 ? $"{ship.Count}× {ship.ShipDisplayName}" : ship.ShipDisplayName, ShipIcon(ship), weight: FontWeight.Medium);
             foreach (var hostile in intel.Hostiles.Take(4)) AddIdentity(hostile);
             var overflow = new List<string>();
             if (intel.HiddenShipCount > 0) overflow.Add($"+{intel.HiddenShipCount} ships");
@@ -311,7 +311,9 @@ public sealed partial class MapControl
         {
             var count = kill.AttackerCount > 0 ? kill.AttackerCount : kill.Attackers.Count + kill.HiddenAttackerCount;
             var value = kill.IskLostLabel.Replace("ISK Lost: ", "", StringComparison.OrdinalIgnoreCase);
-            AddHeading($"Killmail · {count} involved", FormatRelativeAge(kill.TimestampUtc), icon: new((context, rect) =>
+            var source = kill.IsNpcLoss ? "NPC loss"
+                : kill.IsPlayerFinalBlow ? "Player kill" : "Cause unconfirmed";
+            AddHeading($"zKillboard · {source} · {count} involved", FormatRelativeAge(kill.TimestampUtc), icon: new((context, rect) =>
             {
                 if (KillmailIcon.Value is { } bitmap) DrawBitmap(context, bitmap, rect.TopLeft, MapOverlayLayout.HeadingIconSize);
             }, string.IsNullOrWhiteSpace(kill.KillmailUrl) ? null : kill.KillmailUrl, "Open killmail",
@@ -322,7 +324,7 @@ public sealed partial class MapControl
             AddText(lossLabel, brush: new SolidColorBrush(Color.Parse("#E8A0A0")));
             AddIdentity(new IntelMapHoverHostile { Name = kill.VictimName, CharacterId = kill.VictimCharacterId,
                 CorporationId = kill.VictimCorporationId, AllianceId = kill.VictimAllianceId,
-                ShipTypeId = kill.VictimShipTypeId, ShipDisplayName = kill.VictimShipDisplayName }, kill.VictimMembership, loss: true);
+                ShipTypeId = kill.VictimShipTypeId, ShipDisplayName = kill.VictimShipDisplayName, ShipIconKey = kill.VictimShipIconKey }, kill.VictimMembership, loss: true);
             if (kill.Attackers.Count > 0 || kill.HiddenAttackerCount > 0)
             {
                 Separator();

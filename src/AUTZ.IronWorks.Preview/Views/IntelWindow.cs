@@ -24,7 +24,7 @@ internal sealed class IntelWindow : Window
     private static readonly string CacheFile = Path.Combine(AppInfo.DataFolder, "intel-id-cache.json");
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(25) };
     // EVE writes "[ 2026.11.30 10:05:41 ] Sender > ..." into chat logs.
-    private static readonly Regex LogTime = new(@"^[^\w\[]*\[\s*(?<t>\d{4}\.\d{2}\.\d{2}\s+\d{2}:\d{2}:\d{2})\s*\]");
+    internal static readonly Regex LogTime = new(@"^[^\w\[]*\[\s*(?<t>\d{4}\.\d{2}\.\d{2}\s+\d{2}:\d{2}:\d{2})\s*\]");
     private static readonly Regex Tokens = new(@"[A-Za-z0-9][A-Za-z0-9'’._-]*");
     private static readonly Regex Urls = new(@"https?://[^\s<>]+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex CodeSystem = new(@"(?<system>[A-Z0-9]{2,8}-[A-Z0-9]{1,4}\*?)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -37,10 +37,8 @@ internal sealed class IntelWindow : Window
     };
     private readonly AppSettings _settings;
     private readonly SemaphoreSlim _limit = new(8);
-    private readonly Dictionary<string, long> _offsets = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
-    private readonly Queue<string> _seenOrder = new();
-    private readonly List<string> _channels = new();
+    private readonly IntelLogFeed _logFeed;
+    private long _lastSerial;
     private readonly Dictionary<string, IdLink?> _ids = new(StringComparer.OrdinalIgnoreCase);
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(2) };
     private const int FeedLimit = 500;
@@ -56,7 +54,7 @@ internal sealed class IntelWindow : Window
         _settings = settings ?? ProfileStore.LoadActive().Settings;
         Title = "Intel Scanner"; Width = 850; Height = 650;
         Background = IronTheme.Get("BrushBg", Brushes.Black); Foreground = IronTheme.Text;
-        _channels.AddRange((_settings.IntelChannels ?? new List<string>()).Where(x => !string.IsNullOrWhiteSpace(x)));
+        _logFeed = IntelLogFeed.For(_settings);
         try
         {
             if (File.Exists(CacheFile))
@@ -83,12 +81,7 @@ internal sealed class IntelWindow : Window
         }
         catch (Exception ex) { Log.Debug("INTEL", "ID cache save failed: " + ex.GetType().Name); }
     }
-    private bool Selected(string filename)
-    {
-        string stem = Path.GetFileNameWithoutExtension(filename);
-        return _channels.Any(c => stem.Equals(c, StringComparison.OrdinalIgnoreCase) || stem.StartsWith(c + "_", StringComparison.OrdinalIgnoreCase));
-    }
-    private static DateTime ParseTime(string line)
+    internal static DateTime ParseTime(string line)
     {
         var match = LogTime.Match(line);
         // EVE chat logs write UTC timestamps. Convert to local time before display.
@@ -96,12 +89,12 @@ internal sealed class IntelWindow : Window
             CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
             out DateTime time) ? time.ToLocalTime() : DateTime.Now;
     }
-    private static string Body(string line)
+    internal static string Body(string line)
     {
         int at = line.IndexOf('>');
         return at < 0 ? line : line[(at + 1)..].Trim();
     }
-    private static string Sender(string line)
+    internal static string Sender(string line)
     {
         int at = line.IndexOf('>');
         if (at < 0) return "?";
@@ -120,7 +113,7 @@ internal sealed class IntelWindow : Window
                 return known.Name;
         return null;
     }
-    private static IEnumerable<string> Candidates(string body)
+    internal static IEnumerable<string> Candidates(string body)
     {
         string cleaned = Urls.Replace(body, " ");
         var tokens = Tokens.Matches(cleaned);
@@ -277,47 +270,9 @@ internal sealed class IntelWindow : Window
         _polling = true;
         try
         {
-            string folder = string.IsNullOrWhiteSpace(_settings.ChatLogFolder)
-                ? LogMonitorService.DefaultChatFolder
-                : _settings.ChatLogFolder.Trim();
-            if (!Directory.Exists(folder) || _channels.Count == 0) return;
-            var files = Directory.EnumerateFiles(folder, "*.txt").Select(x => new FileInfo(x))
-                .Where(x => x.LastWriteTimeUtc > DateTime.UtcNow.AddDays(-2) && Selected(x.Name))
-                .OrderByDescending(x => x.LastWriteTimeUtc).Take(250);
-            var pending = new List<(string Channel, string Line, DateTime Time)>();
-            foreach (var file in files)
-            {
-                long offset = _offsets.TryGetValue(file.FullName, out long saved) ? saved : 0;
-                if (file.Length < offset) offset = 0;
-                long available = file.Length - offset;
-                if (available < 2) continue;
-                using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                stream.Seek(offset, SeekOrigin.Begin);
-                int readSize = (int)Math.Min(available, 512 * 1024);
-                if (readSize % 2 != 0) readSize--;
-                if (readSize <= 0) continue;
-                byte[] bytes = new byte[readSize]; int read = stream.Read(bytes, 0, readSize); read -= read % 2;
-                if (read <= 0) continue;
-                string text = Encoding.Unicode.GetString(bytes, 0, read);
-                int end = text.LastIndexOf('\n');
-                if (end < 0) continue;
-                string complete = text[..(end + 1)];
-                _offsets[file.FullName] = offset + Encoding.Unicode.GetByteCount(complete);
-                string channel = _channels.First(c => Path.GetFileNameWithoutExtension(file.Name).Equals(c, StringComparison.OrdinalIgnoreCase) ||
-                    Path.GetFileNameWithoutExtension(file.Name).StartsWith(c + "_", StringComparison.OrdinalIgnoreCase));
-                foreach (string raw in complete.Split('\n'))
-                {
-                    string line = raw.Trim().TrimStart('\uFEFF');
-                    if (!LogTime.IsMatch(line) || !line.Contains('>')) continue;
-                    // The same report can be written into several clients' channel logs.
-                    string key = channel.ToLowerInvariant() + "|" + line;
-                    if (!_seen.Add(key)) continue;
-                    _seenOrder.Enqueue(key);
-                    while (_seenOrder.Count > 10000) _seen.Remove(_seenOrder.Dequeue());
-                    pending.Add((channel, line, ParseTime(line)));
-                }
-            }
-            if (pending.Count == 0) return;
+            var pending = _logFeed.Read().Where(row => row.Serial > _lastSerial).ToArray();
+            if (pending.Length == 0) return;
+            _lastSerial = pending[^1].Serial;
             var names = pending.SelectMany(x => Candidates(Body(x.Line))).ToList();
             foreach (var item in pending)
             {
@@ -332,7 +287,7 @@ internal sealed class IntelWindow : Window
             if (followLatest)
                 Dispatcher.UIThread.Post(new Action(() => _feed.ScrollToEnd()), DispatcherPriority.Loaded);
             SaveCache();
-            Log.Debug("INTEL", "new unique chat lines=" + pending.Count);
+            Log.Debug("INTEL", "new unique chat lines=" + pending.Length);
         }
         catch (Exception ex)
         {

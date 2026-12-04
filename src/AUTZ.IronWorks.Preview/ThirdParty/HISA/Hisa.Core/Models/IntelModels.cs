@@ -131,6 +131,9 @@ public sealed class IntelMapHoverKillmail
     public int? VictimAllianceId { get; init; }
     public required string VictimShipDisplayName { get; init; }
     public int? VictimShipTypeId { get; init; }
+    public string VictimShipIconKey { get; init; } = "unknown";
+    public bool IsNpcLoss { get; init; }
+    public bool IsPlayerFinalBlow { get; init; }
     public required IReadOnlyList<IntelMapHoverHostile> Attackers { get; init; }
     public int HiddenAttackerCount { get; init; }
     public required string IskLostLabel { get; init; }

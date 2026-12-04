@@ -1,5 +1,8 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.10 - Intel and zKillboard map markers
+- Map: show recent Intel Scanner reports with ship brackets and hover details without the reporter name.
+- Map: show zKillboard losses with one marker style for player and NPC kills; hover for the cause and killmail details.
 ## v0.20.9 - Intel Scanner and map fixes
 - Intel Scanner: show each report on its own row and scroll once per update.
 - New Eden Map: darken system dots and show zoom from 0% to 100%.

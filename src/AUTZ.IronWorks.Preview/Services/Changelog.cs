@@ -11,6 +11,7 @@ internal static class Changelog
 {
     public static readonly ChangelogEntry[] Entries =  
       {
+        new("0.20.10", "Intel and zKillboard map markers", new[] { "Map: show recent Intel Scanner reports with ship brackets and hover details without the reporter name.", "Map: show zKillboard losses with one marker style for player and NPC kills; hover for the cause and killmail details." }),
         new("0.20.9", "Intel Scanner and map fixes", new[] { "Intel Scanner: show each report on its own row and scroll once per update.", "New Eden Map: darken system dots and show zoom from 0% to 100%.", "Sov upgrades: prioritize existing icons and accept pasted left arrows." }),
         new("0.20.8", "Jabber status build fix", new[] { "Jabber: fix the room status build error." }),
         new("0.20.7", "Jabber status", new[] { "Jabber: show No New Beacons status variants in the existing yellow." }),

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // This program is free software, licensed under the GNU GPL version 3. It comes with NO WARRANTY. See the LICENSE file.
 using AUTZ.IronWorks.Preview.Services;
+using AUTZ.IronWorks.Preview.Models;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -37,6 +38,52 @@ internal sealed class NewEdenMapWindow : Window
     private static readonly IReadOnlySet<int> DimmedRegions = new HashSet<int> { 10000017, 10000019 };
 
     private readonly PreviewManager? _manager;
+    private readonly MapReportFeed _intelFeed = new();
+    private readonly MapReportFeed _killFeed = new();
+    private readonly CancellationTokenSource _reportLifetime = new();
+    private readonly CheckBox _showIntel = new() { Content = "Intel Reports", IsChecked = true, FontSize = 11, Classes = { "compact" } };
+    private readonly CheckBox _showKills = new() { Content = "zKillboard", IsChecked = true, FontSize = 11, Classes = { "compact" } };
+    private bool _readingIntel, _readingKills;
+    private AppSettings? _fallbackReportSettings;
+
+    private void RefreshMapReports()
+    {
+        if (_reportLifetime.IsCancellationRequested) return;
+        if (_showIntel.IsChecked == true) _ = RefreshIntelReportsAsync(_reportLifetime.Token);
+        else _map.IntelRecentReportsByNodeId = null;
+        if (_showKills.IsChecked == true) _ = RefreshKillReportsAsync(_reportLifetime.Token);
+        else _map.ZkillRecentReportsByNodeId = null;
+    }
+
+    private async Task RefreshIntelReportsAsync(CancellationToken ct)
+    {
+        if (_readingIntel) return;
+        _readingIntel = true;
+        try
+        {
+            var settings = _manager?.Settings ?? (_fallbackReportSettings ??= ProfileStore.LoadActive().Settings);
+            var rows = IntelLogFeed.For(settings).Read().ToArray();
+            var reports = await _intelFeed.IntelAsync(rows, ct);
+            if (!ct.IsCancellationRequested && _showIntel.IsChecked == true) _map.IntelRecentReportsByNodeId = reports;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) { Log.Debug("MAP", "Intel reports: " + ex.Message); }
+        finally { _readingIntel = false; }
+    }
+
+    private async Task RefreshKillReportsAsync(CancellationToken ct)
+    {
+        if (_readingKills) return;
+        _readingKills = true;
+        try
+        {
+            var reports = await _killFeed.KillsAsync(ct);
+            if (!ct.IsCancellationRequested && _showKills.IsChecked == true) _map.ZkillRecentReportsByNodeId = reports;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) { Log.Debug("MAP", "zKillboard: " + ex.Message); }
+        finally { _readingKills = false; }
+    }
     private readonly MapControl _map = new() { NodePaletteBrightness = 0.81 };
     private readonly TextBox _search = new() { Width = 150, Height = 22, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), Classes = { "compact" } };
     private readonly ToggleButton _filterButton = new() { Width = 132, Height = 22, FontSize = 11, Padding = new Thickness(8, 2), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
@@ -162,15 +209,19 @@ internal sealed class NewEdenMapWindow : Window
 
             ReadIntelOverlay();
             LoadLegacyUniverse();
-            _characterTimer.Tick += (_, _) => { RefreshCharacters(); CheckIntelOverlay(); };
+            _characterTimer.Tick += (_, _) => { RefreshCharacters(); CheckIntelOverlay(); RefreshMapReports(); };
             _activeDelay.Tick += (_, _) => ApplyPendingActive();
             _zoomTimer.Tick += (_, _) => SyncZoomBar();
             _characterTimer.Start();
             _zoomTimer.Start();
             RefreshCharacters();
+            RefreshMapReports();
         };
         Closed += (_, _) =>
         {
+            _reportLifetime.Cancel();
+            _map.IntelRecentReportsByNodeId = null;
+            _map.ZkillRecentReportsByNodeId = null;
             _characterTimer.Stop();
             _activeDelay.Stop();
             _zoomTimer.Stop();
@@ -276,6 +327,10 @@ internal sealed class NewEdenMapWindow : Window
         var list = new StackPanel { Margin = new Thickness(8, 6, 8, 6), Spacing = 4 };
         list.Children.Add(_filterSecurity);
         list.Children.Add(_filterSov);
+        list.Children.Add(_showIntel);
+        list.Children.Add(_showKills);
+        _showIntel.IsCheckedChanged += (_, _) => RefreshMapReports();
+        _showKills.IsCheckedChanged += (_, _) => RefreshMapReports();
         var flyout = new Flyout
         {
             Placement = PlacementMode.BottomEdgeAlignedRight,

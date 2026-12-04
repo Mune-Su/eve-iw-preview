@@ -156,6 +156,8 @@ public sealed partial class MapControl
         EndOverlayDrag(_lastPointerPosition);
     }
 
+    private bool? _hoveredReportIsKillmail;
+
     internal void DrawReportOverlays(DrawingContext context)
     {
         _nodeOverlayViews.Clear();
@@ -163,7 +165,12 @@ public sealed partial class MapControl
         _overlayScrollBars.Clear();
         _messageHits.Clear();
         _hasVisibleMarquee = false;
-        if (Graph is not null && ViewMode != MapViewMode.UniverseRegions) DrawNodeOverlays(context);
+        _reportMarkerHits.Clear();
+        if (Graph is not null && ViewMode != MapViewMode.UniverseRegions)
+        {
+            DrawReportMarkers(context);
+            DrawNodeOverlays(context);
+        }
         else UpdateReportOverlayTimer();
     }
 
@@ -180,7 +187,12 @@ public sealed partial class MapControl
         foreach (var id in new[] { SelectedNodeId, _hoveredNodeId }.Where(id => id is not null).Distinct())
         {
             if (!_nodeById.TryGetValue(id!.Value, out var node) || !_nodeIndexById.TryGetValue(node.Id, out var index)) continue;
-            var layout = BuildOpenNodeOverlay(node);
+            IReadOnlySet<string>? reports = null;
+            if (node.Id == _hoveredNodeId && _hoveredReportIsKillmail is bool isKillmail)
+                reports = isKillmail
+                    ? (ZkillRecentReportsByNodeId?.GetValueOrDefault(node.Id) ?? []).Select(KillReportId).ToHashSet(StringComparer.Ordinal)
+                    : (IntelRecentReportsByNodeId?.GetValueOrDefault(node.Id) ?? []).Select(IntelReportId).ToHashSet(StringComparer.Ordinal);
+            var layout = BuildOpenNodeOverlay(node, reports);
             var anchor = _screenPositions[index];
             manual.Add((node, anchor, layout, MapOverlayLayout.Place(anchor,
                 new Size(layout.Size.Width, Math.Min(480, layout.Size.Height)), Bounds.Size)));

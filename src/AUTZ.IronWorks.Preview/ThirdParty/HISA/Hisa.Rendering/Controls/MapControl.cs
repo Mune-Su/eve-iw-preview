@@ -4037,7 +4037,8 @@ public sealed partial class MapControl : Control
         }
 
         var hoveredRegionId = HitTestUniverseRegionLabel(point);
-        var hoverId = hoveredRegionId is null ? FindClosestNodeAt(point, 10.0) : null;
+        var marker = HitTestReportMarker(point);
+        var hoverId = marker?.System ?? (hoveredRegionId is null ? FindClosestNodeAt(point, 10.0) : null);
 
         var hoveredCluster = -1;
         for (var i = _systemMarkClusterHits.Count - 1; i >= 0; i--)
@@ -4050,9 +4051,10 @@ public sealed partial class MapControl : Control
         }
 
         var changed = false;
-        if (_hoveredNodeId != hoverId)
+        if (_hoveredNodeId != hoverId || _hoveredReportIsKillmail != marker?.IsKillmail)
         {
             _hoveredNodeId = hoverId;
+            _hoveredReportIsKillmail = marker?.IsKillmail;
             changed = true;
         }
 
@@ -7017,7 +7019,9 @@ public sealed partial class MapControl : Control
     private static void DrawIntelIcon(DrawingContext context, string iconKey, Point topLeft, double size)
     {
         Bitmap? icon;
-        if (string.Equals(iconKey, "question-mark", StringComparison.OrdinalIgnoreCase))
+        if (iconKey.StartsWith("bracket:", StringComparison.Ordinal))
+            icon = LoadBracket(iconKey);
+        else if (string.Equals(iconKey, "question-mark", StringComparison.OrdinalIgnoreCase))
         {
             icon = LoadIcon("crosshair.png");
         }
@@ -7044,7 +7048,7 @@ public sealed partial class MapControl : Control
     private void DrawIntelShipIcon(DrawingContext context, IntelMapHoverShip ship, Point topLeft, double size)
     {
         Bitmap? icon = null;
-        if (ship.ShipTypeId is int typeId && typeId > 0)
+        if (!ship.ShipIconKey.StartsWith("bracket:", StringComparison.Ordinal) && ship.ShipTypeId is int typeId && typeId > 0)
         {
             icon = GetShipTypeIcon(typeId);
         }
