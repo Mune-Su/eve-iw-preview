@@ -87,8 +87,19 @@ try {
     Write-Host 'Checking the code builds...' -ForegroundColor Cyan
     dotnet clean '.\AUTZ.IronWorks.Preview.sln' --configuration Release --nologo -v q
     if ($LASTEXITCODE -ne 0) { Stop-Update 'Clean failed. Build stopped.' }
-    dotnet build '.\AUTZ.IronWorks.Preview.sln' --configuration Release --nologo -v q
+    dotnet build '.\AUTZ.IronWorks.Preview.sln' --configuration Release --runtime win-x64 --self-contained false -p:UseAppHost=true --nologo -v q
     if ($LASTEXITCODE -ne 0) { Stop-Update 'Build failed. Copy the first error above and send it to me.' }
+
+    # Verify the executable Bala actually launches, not just the intermediate DLL.
+    $ExePath = Join-Path $Repo 'src\AUTZ.IronWorks.Preview\bin\Release\net8.0-windows\win-x64\EVE-IW-Preview.exe'
+    if (-not (Test-Path -LiteralPath $ExePath -PathType Leaf)) {
+        Stop-Update "Release executable missing: $ExePath"
+    }
+    $ExeVersion = (Get-Item -LiteralPath $ExePath).VersionInfo.ProductVersion
+    if ($ExeVersion -notmatch ('^' + [regex]::Escape($Version) + '(?:\+|$)')) {
+        Stop-Update "Release executable version '$ExeVersion' does not match v$Version."
+    }
+    Write-Host "Verified local executable v$Version at $ExePath" -ForegroundColor Green
     $Built = $true
 } finally { if (Test-Path $Temp) { Remove-Item $Temp -Recurse -Force -ErrorAction SilentlyContinue } }
 
@@ -105,4 +116,5 @@ if ($Built) {
     Write-Host ''; Write-Host "If anything in src/ shows as D (deleted) that you didn't expect, stop and check. Otherwise:" -ForegroundColor Cyan
     Write-Host '  git add --all'; Write-Host "  git commit -m `"v$Version`""; Write-Host '  ppush'
 }
+
 
