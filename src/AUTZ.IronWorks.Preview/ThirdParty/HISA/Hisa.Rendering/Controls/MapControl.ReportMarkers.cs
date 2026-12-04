@@ -33,27 +33,47 @@ public sealed partial class MapControl
             if (!viewport.Contains(point)) continue;
             var intel = IntelRecentReportsByNodeId?.GetValueOrDefault(id);
             var kills = ZkillRecentReportsByNodeId?.GetValueOrDefault(id);
-            var x = point.X + 8;
-            void Draw(Bitmap? icon, IBrush tint, bool isKillmail = false)
+            bool hasIntel = intel is { Count: > 0 };
+            bool hasKills = kills is { Count: > 0 };
+            bool hasNpc = hasKills && kills!.Any(k => k.IsNpcLoss);
+            bool hasPlayer = hasKills && kills!.Any(k => !k.IsNpcLoss);
+            if (!hasIntel && !hasKills) continue;
+            // Strong, screen-space halos remain visible at low map zoom.
+            void Ring(double radius, Color color)
             {
-                var rect = new Rect(x, point.Y - 19, 16, 16);
-                x += 17;
-                if (icon is null) context.DrawEllipse(tint, null, rect.Center, 3, 3);
-                else
+                context.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromArgb(45, color.R, color.G, color.B)), 16), point, radius, radius);
+                context.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromArgb(95, color.R, color.G, color.B)), 10), point, radius, radius);
+                context.DrawEllipse(null, new Pen(new SolidColorBrush(color), 4.5), point, radius, radius);
+            }
+            // Intel sightings are red. Killmail colours are event-type indicators;
+            // alliance-relative loss/kill classification requires alliance membership data.
+            if (hasIntel) Ring(17, Color.Parse("#FF344D"));
+            if (hasPlayer) Ring(hasIntel ? 29 : 19, Color.Parse("#368CFF"));
+            if (hasNpc) Ring(hasIntel || hasPlayer ? 40 : 19, Color.Parse("#FFFFFF"));
+            _reportMarkerHits.Add((new Rect(point.X - 45, point.Y - 45, 90, 90), id, hasKills));
+
+            var icons = hasIntel
+                ? intel!.SelectMany(r => r.Ships).Select(ship => ship.ShipIconKey)
+                    .Where(key => key.StartsWith("bracket:", StringComparison.Ordinal))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).Take(5).ToArray()
+                : Array.Empty<string>();
+            if (icons.Length > 0)
+            {
+                double left = point.X + 48;
+                double top = point.Y - 10;
+                var box = new Rect(left - 3, top - 3, icons.Length * 18 + 6, 22);
+                context.FillRectangle(new SolidColorBrush(Color.FromArgb(220, 12, 18, 28)), box);
+                context.DrawRectangle(null, new Pen(new SolidColorBrush(Color.Parse("#36506A")), 1), box);
+                for (int i = 0; i < icons.Length; i++)
                 {
-                    using var mask = context.PushOpacityMask(new ImageBrush(icon) { Stretch = Stretch.Fill }, rect);
-                    context.FillRectangle(tint, rect);
+                    var bitmap = LoadBracket(icons[i]);
+                    if (bitmap is null) continue;
+                    var dest = new Rect(left + i * 18, top, 16, 16);
+                    context.DrawImage(bitmap, new Rect(bitmap.Size), dest);
                 }
-                _reportMarkerHits.Add((rect, id, isKillmail));
+                _reportMarkerHits.Add((box, id, false));
             }
-            if (intel is { Count: > 0 })
-            {
-                var icons = intel.SelectMany(r => r.Ships).Select(s => s.ShipIconKey)
-                    .Where(k => k.StartsWith("bracket:", StringComparison.Ordinal)).Distinct().Take(5).ToArray();
-                if (icons.Length == 0) Draw(QuestionMarkIcon.Value, IntelBracketRed);
-                else foreach (var key in icons) Draw(LoadBracket(key) ?? QuestionMarkIcon.Value, IntelBracketRed);
-            }
-            if (kills is { Count: > 0 }) Draw(KillmailIcon.Value, KillmailBlue, isKillmail: true);
         }
     }
 }
+

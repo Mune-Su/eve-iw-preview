@@ -190,7 +190,6 @@ public sealed partial class MapControl : Control
     private static readonly Lazy<Bitmap?> PodKillsIcon = new(() => LoadIcon("pod.png"));
     private static readonly Lazy<Bitmap?> NpcKillsIcon = new(() => LoadIcon("npc_kills.png"));
     private static readonly Lazy<Bitmap?> KillmailIcon = new(() => LoadIcon("killmail.png"));
-    private static readonly Lazy<Bitmap?> QuestionMarkIcon = new(() => LoadIcon("question-mark.png"));
     private static readonly Lazy<Bitmap?> JumpRangeInRangeIcon = new(() => LoadIcon("jumpRange_onRange.png"));
     private static readonly Lazy<Bitmap?> JumpRangeOutRangeIcon = new(() => LoadIcon("jumpRange_outRange.png"));
     public double NodePaletteBrightness { get; init; } = 1.0;
@@ -7092,7 +7091,8 @@ public sealed partial class MapControl : Control
             icon = LoadBracket(iconKey);
         else if (string.Equals(iconKey, "question-mark", StringComparison.OrdinalIgnoreCase))
         {
-            icon = LoadIcon("crosshair.png");
+            // Legacy unknown-ship marker: do not render a placeholder.
+            return;
         }
         else
         {
@@ -7101,7 +7101,8 @@ public sealed partial class MapControl : Control
 
         if (icon is null)
         {
-            icon = LoadIcon("crosshair.png") ?? QuestionMarkIcon.Value;
+            // Missing icons must not reintroduce the old question-mark marker.
+            return;
         }
 
         if (icon is null)
