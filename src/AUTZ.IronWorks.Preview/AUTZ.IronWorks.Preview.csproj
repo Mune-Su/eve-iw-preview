@@ -10,7 +10,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>EVE-IW-Preview</AssemblyName>
     <RootNamespace>AUTZ.IronWorks.Preview</RootNamespace>
-    <Version>0.20.18</Version>
+    <Version>0.20.19</Version>
     <Product>EVE-IW-Preview</Product>
     <Company>AUTZ IronWorks</Company>
     <Authors>AUTZ IronWorks</Authors>
@@ -71,6 +71,7 @@
     <EmbeddedResource Include="Assets\Universe\hisa-map.json" LogicalName="IWHisaMap.json" />
   </ItemGroup>
 </Project>
+
 
 
 

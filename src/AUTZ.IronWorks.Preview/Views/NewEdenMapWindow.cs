@@ -96,7 +96,7 @@ internal sealed class NewEdenMapWindow : Window
     private readonly TextBlock _findFeedback = new() { FontSize = 11, IsVisible = false, MaxWidth = 240, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = LegendMuted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
     private readonly DispatcherTimer _feedbackTimer = new() { Interval = TimeSpan.FromSeconds(4) };
     private readonly DispatcherTimer _characterTimer = new() { Interval = TimeSpan.FromSeconds(2) };
-    private readonly DispatcherTimer _activeDelay = new() { Interval = TimeSpan.FromSeconds(3) };
+    private readonly DispatcherTimer _activeDelay = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly DispatcherTimer _zoomTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
 
     private IReadOnlyDictionary<string, string> _characters = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -458,6 +458,8 @@ internal sealed class NewEdenMapWindow : Window
         bool charactersChanged = !SameCharacters(_characters, snapshot.Characters);
         if (charactersChanged)
         {
+            var currentSystem = snapshot.Characters.TryGetValue(snapshot.ActiveCharacter, out var newSystem) ? newSystem : "(unknown)";
+            Log.Debug("MAP-FOCUS", $"roster refreshed: active='{snapshot.ActiveCharacter}' cachedSystem='{currentSystem}' previousActive='{_activeCharacter}'");
             _characters = snapshot.Characters;
             // New dictionaries make the HISA map rebuild its character-presence layer. Only hand it a new
             // set when something really changed; otherwise the 2 s refresh would invalidate the map forever.
@@ -469,6 +471,8 @@ internal sealed class NewEdenMapWindow : Window
         if (activeChanged)
         {
             _pendingActiveCharacter = pending;
+            var pendingSystem = _characters.TryGetValue(pending, out var location) ? location : "(unknown)";
+            Log.Debug("MAP-FOCUS", $"switch requested: previous='{_activeCharacter}' pending='{pending}' cachedSystem='{pendingSystem}' delay=2s");
             _activeDelay.Stop();
             if (pending.Length > 0) _activeDelay.Start();
             else ApplyPendingActive();
@@ -497,13 +501,20 @@ internal sealed class NewEdenMapWindow : Window
         _activeCharacter = _pendingActiveCharacter;
         _activeSystem = _characters.TryGetValue(_activeCharacter, out string? system) ? system : "";
         _map.ActiveCharacterNodeId = SystemId(_activeSystem) is int id ? id : null;
+        Log.Debug("MAP-FOCUS", $"focus decision: previous='{previousCharacter}' previousSystem='{previousSystem}' active='{_activeCharacter}' cachedSystem='{_activeSystem}' nodeId={_map.ActiveCharacterNodeId?.ToString() ?? "(unknown)"}");
         if (_map.ActiveCharacterNodeId is long nodeId &&
             (!string.Equals(previousCharacter, _activeCharacter, StringComparison.OrdinalIgnoreCase) ||
              !string.Equals(previousSystem, _activeSystem, StringComparison.OrdinalIgnoreCase)))
         {
             var (min, max) = _map.GetZoomRange();
             var target = min * Math.Pow(max / min, 0.60);
-            _map.FocusOnNodeWithZoom(nodeId, target);
+            var succeeded = _map.FocusOnNodeWithZoom(nodeId, target);
+            var viewport = _map.GetViewportState();
+            Log.Debug("MAP-FOCUS", $"focus result: active='{_activeCharacter}' system='{_activeSystem}' nodeId={nodeId} succeeded={succeeded} zoom={viewport.Zoom:0.###} panX={viewport.PanOffsetX:0.###} panY={viewport.PanOffsetY:0.###}");
+        }
+        else
+        {
+            Log.Debug("MAP-FOCUS", $"focus skipped: active='{_activeCharacter}' system='{_activeSystem}' resolved={_map.ActiveCharacterNodeId is not null}");
         }
     }
 
@@ -668,5 +679,6 @@ internal sealed class NewEdenMapWindow : Window
 
     private static string FormatZoom(double zoom) => $"{zoom:0}%";
 }
+
 
 

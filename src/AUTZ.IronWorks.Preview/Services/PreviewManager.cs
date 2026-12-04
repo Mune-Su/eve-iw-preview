@@ -2189,6 +2189,8 @@ public sealed class PreviewManager : IDisposable
 
     private void OnSystemChanged(string character, string system)
     {
+        var previousSystem = _systems.TryGetValue(character, out var previousLocation) ? previousLocation : "(unknown)";
+        Log.Debug("MAP-FOCUS", $"location update: character='{character}' old='{previousSystem}' new='{system}' source=system-monitor");
         _systems[character] = system;
         foreach (var w in _windows.Values)
         {
@@ -2603,6 +2605,7 @@ public sealed class PreviewManager : IDisposable
         _meta.Clear();
     }
 }
+
 
 
 

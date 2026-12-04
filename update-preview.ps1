@@ -85,9 +85,12 @@ try {
 
     # compile check only. Your own PC updates from the GitHub Latest release, like everyone else's.
     Write-Host 'Checking the code builds...' -ForegroundColor Cyan
-    dotnet clean '.\AUTZ.IronWorks.Preview.sln' --configuration Release --nologo -v q
-    if ($LASTEXITCODE -ne 0) { Stop-Update 'Clean failed. Build stopped.' }
-    dotnet build '.\AUTZ.IronWorks.Preview.sln' --configuration Release --runtime win-x64 --self-contained false -p:UseAppHost=true --nologo -v q
+    # Restore and build the Windows application project, not the solution (NETSDK1134).
+    # A clean before a RID-specific restore can fail with NETSDK1047.
+    $AppProject = Join-Path $Repo $ProjectRel
+    dotnet restore $AppProject --runtime win-x64 --nologo -v q
+    if ($LASTEXITCODE -ne 0) { Stop-Update 'Restore failed. Build stopped.' }
+    dotnet build $AppProject --configuration Release --runtime win-x64 --self-contained false -p:UseAppHost=true --no-restore --nologo -v q
     if ($LASTEXITCODE -ne 0) { Stop-Update 'Build failed. Copy the first error above and send it to me.' }
 
     # Verify the executable Bala actually launches, not just the intermediate DLL.
@@ -116,5 +119,6 @@ if ($Built) {
     Write-Host ''; Write-Host "If anything in src/ shows as D (deleted) that you didn't expect, stop and check. Otherwise:" -ForegroundColor Cyan
     Write-Host '  git add --all'; Write-Host "  git commit -m `"v$Version`""; Write-Host '  ppush'
 }
+
 
 
