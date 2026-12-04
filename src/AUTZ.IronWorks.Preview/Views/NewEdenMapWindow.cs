@@ -2,13 +2,13 @@
 // Copyright (C) 2026 Mune-Su
 // SPDX-License-Identifier: GPL-3.0-only
 // This program is free software, licensed under the GNU GPL version 3. It comes with NO WARRANTY. See the LICENSE file.
-using System.Net.Http;
-using System.Net.Http.Json;
-using System.Text.Json;
 using AUTZ.IronWorks.Preview.Services;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Controls.Shapes;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -18,13 +18,13 @@ using Hisa.Rendering.Controls;
 namespace AUTZ.IronWorks.Preview.Views;
 
 /// <summary>
-/// Host window for the real HISA map renderer. V5.0 and V5.1 read HISA's own SDE and layout databases;
-/// the older map versions keep using the bundled IronWorks snapshots.
+/// Host window for the real HISA map renderer: one continuous New Eden map built from the bundled
+/// IronWorks snapshot placed by HISA's layout data, with region detail reached by zooming in.
+/// Search, Find, the Filter dropdown and Reset live in the window header; a line-type legend
+/// sits in the map's bottom-left corner.
 /// </summary>
 internal sealed class NewEdenMapWindow : Window
 {
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(25) };
-
     private static readonly Brush ToolBackground = new SolidColorBrush(Color.FromRgb(18, 26, 38));
     private static readonly Brush ToolForeground = new SolidColorBrush(Color.FromRgb(196, 212, 234));
     private static readonly Brush ToolBorder = new SolidColorBrush(Color.FromRgb(38, 60, 85));
@@ -33,149 +33,123 @@ internal sealed class NewEdenMapWindow : Window
     private static readonly Brush CharacterRing = new SolidColorBrush(Color.FromRgb(249, 115, 22));
     private static readonly Brush ActiveRing = new SolidColorBrush(Color.FromRgb(74, 222, 128));
 
+    /// <summary>The unreachable Jove sub-galaxy (J7HZ-F, A821-A): real map data, drawn as background.</summary>
+    private static readonly IReadOnlySet<int> DimmedRegions = new HashSet<int> { 10000017, 10000019 };
+
     private readonly PreviewManager? _manager;
     private readonly MapControl _map = new();
-    private readonly ComboBox _regionBox = new() { Width = 190, Height = 24, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), Classes = { "compact" } };
-    private readonly ComboBox _versionBox = new() { Width = 205, Height = 24, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), Classes = { "compact" } };
-    private readonly TextBox _search = new() { Width = 160, Height = 24, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 5, 0), Classes = { "compact" } };
-    private readonly TextBlock _status = new() { FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
-    private readonly CheckBox _activity = new() { Content = "Activity", IsChecked = false, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
+    private readonly TextBox _search = new() { Width = 150, Height = 22, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), Classes = { "compact" } };
+    private readonly ToggleButton _filterButton = new() { Width = 132, Height = 22, FontSize = 11, Padding = new Thickness(8, 2), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
+    private readonly CheckBox _filterSecurity = new() { Content = "Security Status", FontSize = 11, Classes = { "compact" } };
+    private readonly CheckBox _filterSov = new() { Content = "Sov Upgrades", FontSize = 11, Classes = { "compact" } };
+    private readonly Slider _zoomSlider = new() { Width = 96, Minimum = 0, Maximum = 1, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _zoomText = new() { Text = "100%", FontSize = 10, MinWidth = 32, TextAlignment = TextAlignment.Right, Foreground = LegendMuted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+    private readonly TextBlock _findFeedback = new() { FontSize = 11, IsVisible = false, MaxWidth = 240, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = LegendMuted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+    private readonly DispatcherTimer _feedbackTimer = new() { Interval = TimeSpan.FromSeconds(4) };
     private readonly DispatcherTimer _characterTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly DispatcherTimer _activeDelay = new() { Interval = TimeSpan.FromSeconds(3) };
-    private readonly Dictionary<int, (int Jumps, int Kills)> _activityData = new();
-    private readonly Dictionary<int, string> _hisaRegionNames = new();
+    private readonly DispatcherTimer _zoomTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
 
     private IReadOnlyDictionary<string, string> _characters = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     private string _activeCharacter = "";
     private string _activeSystem = "";
     private string _pendingActiveCharacter = "";
-    private int? _region;
-    private MapVersion _version;
-    private bool _showActivity;
-    private bool _suppressRegionSelection;
     private bool _needsFit = true;
-    private long? _pendingFocusNodeId;
-    private CancellationTokenSource? _loadCts;
     private List<MapLink> _bridges = new();
-    private Dictionary<long, IReadOnlyList<SovUpgradeEntry>> _sov = new();
     private object? _bridgeSource;
+    private IReadOnlyDictionary<long, IReadOnlyList<SovUpgradeEntry>> _sovBySystem = new Dictionary<long, IReadOnlyList<SovUpgradeEntry>>();
     private object? _sovSource;
-
-    private sealed class RegionChoice
-    {
-        public int Id { get; init; }
-        public string Name { get; init; } = "";
-        public override string ToString() => Name;
-    }
-
-    private sealed class MapChoice
-    {
-        public MapVersion Version { get; init; }
-        public override string ToString() => VersionName(Version);
-    }
+    private bool _syncingFilter;
+    private bool _syncingZoom;
+    private bool _zoomDragging;
+    private readonly HashSet<int> _graphRegionIds = [];
+    private readonly HashSet<int> _graphSystemIds = [];
 
     public NewEdenMapWindow(PreviewManager? manager = null)
     {
         _manager = manager;
-        int savedVersion = _manager?.Settings.MapVersion ?? (int)MapVersion.V1;
-        _version = Enum.IsDefined(typeof(MapVersion), savedVersion) ? (MapVersion)savedVersion : MapVersion.V1;
 
         Title = "New Eden Map";
         Width = 1200;
         Height = 820;
         MinWidth = 660;
         MinHeight = 450;
-        Background = new SolidColorBrush(Color.FromRgb(13, 19, 29));
+        Background = new SolidColorBrush(Color.FromRgb(12, 12, 14));
         Foreground = ToolForeground;
 
-        _status.Foreground = ToolForeground;
-        _activity.Foreground = ToolForeground;
-        _versionBox.Background = _regionBox.Background = _search.Background = ToolBackground;
-        _versionBox.Foreground = _regionBox.Foreground = _search.Foreground = ToolForeground;
-        _versionBox.BorderBrush = _regionBox.BorderBrush = _search.BorderBrush = ToolBorder;
-        _versionBox.BorderThickness = _regionBox.BorderThickness = _search.BorderThickness = new Thickness(1);
+        _search.Background = _filterButton.Background = ToolBackground;
+        _search.Foreground = _filterButton.Foreground = ToolForeground;
+        _search.BorderBrush = _filterButton.BorderBrush = ToolBorder;
+        _search.BorderThickness = _filterButton.BorderThickness = new Thickness(1);
 
-        var root = new Grid { Margin = new Thickness(10) };
-        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-
-        var bar = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-        void Button(string text, Action action)
+        // Header slot in the chrome (same pattern as the jabber chat window): search + Find and
+        // the transient Find result on the left, the Filter dropdown and Reset on the right.
+        // Empty space in the title bar still drags the window.
+        var headerSlot = new Grid { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
+        headerSlot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        headerSlot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        headerSlot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var searchRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+        searchRow.Children.Add(_search);
+        var find = new Button
         {
-            var button = new Button
-            {
-                Content = text,
-                FontSize = 11,
-                Margin = new Thickness(0, 0, 6, 0),
-                Padding = new Thickness(8, 3),
-                Background = ButtonBackground,
-                Foreground = ToolForeground,
-                BorderBrush = ToolBorder,
-                BorderThickness = new Thickness(1)
-            };
-            button.Click += (_, _) => action();
-            bar.Children.Add(button);
-        }
-
-        var choices = Enum.GetValues<MapVersion>().Select(version => new MapChoice { Version = version }).ToArray();
-        _versionBox.ItemsSource = choices;
-        _versionBox.SelectedItem = choices.First(x => x.Version == _version);
-        _versionBox.SelectionChanged += (_, _) =>
-        {
-            if (_versionBox.SelectedItem is not MapChoice choice || choice.Version == _version) return;
-            _version = choice.Version;
-            _region = null;
-            _manager?.SaveMapVersion((int)_version);
-            _ = LoadUniverseAsync();
+            Content = "Find",
+            FontSize = 11,
+            Padding = new Thickness(8, 2),
+            Background = ButtonBackground,
+            Foreground = ToolForeground,
+            BorderBrush = ToolBorder,
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center
         };
+        find.Click += (_, _) => SearchAsync();
+        searchRow.Children.Add(find);
+        searchRow.Children.Add(_findFeedback);
+        BuildFilterControl();
+        var reset = new Button
+        {
+            Content = "Reset",
+            FontSize = 11,
+            Margin = new Thickness(6, 0, 0, 0),
+            Padding = new Thickness(8, 2),
+            Background = ButtonBackground,
+            Foreground = ToolForeground,
+            BorderBrush = ToolBorder,
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        reset.Click += (_, _) => _map.FitToView();
+        Grid.SetColumn(searchRow, 0);
+        Grid.SetColumn(_filterButton, 1);
+        Grid.SetColumn(reset, 2);
+        headerSlot.Children.Add(searchRow);
+        headerSlot.Children.Add(_filterButton);
+        headerSlot.Children.Add(reset);
 
-        Button("Universe", ShowUniverse);
-        bar.Children.Add(_versionBox);
-        bar.Children.Add(_regionBox);
-        Button("Region", () => { if (_regionBox.SelectedItem is RegionChoice region) ShowRegion(region.Id); });
-        bar.Children.Add(_search);
-        Button("Find", () => _ = SearchAsync());
-        Button("+", () => _map.ZoomBy(1.25));
-        Button("-", () => _map.ZoomBy(0.8));
-        Button("Reset", () => _map.FitToView());
-        bar.Children.Add(_activity);
-
-        var legend = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0) };
-        legend.Children.Add(new Ellipse { Width = 10, Height = 10, Stroke = CharacterRing, StrokeThickness = 2 });
-        legend.Children.Add(new TextBlock { Text = "your characters", Foreground = LegendMuted, FontSize = 11, Margin = new Thickness(3, 0, 9, 0), VerticalAlignment = VerticalAlignment.Center });
-        legend.Children.Add(new Ellipse { Width = 10, Height = 10, Stroke = ActiveRing, StrokeThickness = 2 });
-        legend.Children.Add(new TextBlock { Text = "active", Foreground = LegendMuted, FontSize = 11, Margin = new Thickness(3, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
-        bar.Children.Add(legend);
-        bar.Children.Add(_status);
-
-        Grid.SetRow(bar, 0);
-        Grid.SetRow(_map, 1);
-        root.Children.Add(bar);
+        // No toolbar row: the map fills the window, with only the corner legend and the zoom bar overlaid.
+        var root = new Grid { Margin = new Thickness(10) };
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(_map, 0);
         root.Children.Add(_map);
+        var legend = BuildLegend();
+        Grid.SetRow(legend, 0);
+        root.Children.Add(legend);
+        var zoomBar = BuildZoomBar();
+        Grid.SetRow(zoomBar, 0);
+        root.Children.Add(zoomBar);
         Content = root;
 
-        _regionBox.SelectionChanged += (_, _) =>
-        {
-            if (_suppressRegionSelection || _regionBox.SelectedItem is not RegionChoice region) return;
-            ShowRegion(region.Id);
-        };
-        _activity.IsCheckedChanged += (_, _) => _ = ActivityChanged();
-        _search.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Enter) { _ = SearchAsync(); e.Handled = true; } };
+        _search.KeyDown += (_, e) => { if (e.Key == Avalonia.Input.Key.Enter) { SearchAsync(); e.Handled = true; } };
+        _feedbackTimer.Tick += (_, _) => { _feedbackTimer.Stop(); _findFeedback.IsVisible = false; };
 
-        // HISA supplies pan, zoom, selection, links, labels and indicators. Only defaults are used here.
-        _map.NodeColorMode = MapNodeColorMode.None;
-        _map.NodeBackgroundColorMode = MapNodeColorMode.None;
+        // HISA supplies pan, zoom, selection, links, labels and indicators; only the colour modes are ours.
+        ApplyColorModes();
         _map.ShowIndicatorCharacterPresence = true;
         _map.LayoutUpdated += (_, _) =>
         {
             if (!_needsFit || !_map.IsLoaded || _map.Bounds.Width <= 1 || _map.Bounds.Height <= 1) return;
             _needsFit = false;
             _map.FitToView();
-            if (_pendingFocusNodeId is long nodeId)
-            {
-                _pendingFocusNodeId = null;
-                _map.FocusOnNodeWithZoom(nodeId, Math.Max(1.5, _map.GetViewportState().Zoom));
-            }
         };
 
         Opened += (_, _) =>
@@ -183,116 +157,64 @@ internal sealed class NewEdenMapWindow : Window
             if (Tag as string != "iron-chrome")
             {
                 Tag = "iron-chrome";
-                IronWindowChrome.Attach(this, "New Eden Map");
+                IronWindowChrome.Attach(this, "New Eden Map", headerSlot);
             }
 
             ReadIntelOverlay();
-            _ = LoadUniverseAsync();
+            LoadLegacyUniverse();
             _characterTimer.Tick += (_, _) => { RefreshCharacters(); CheckIntelOverlay(); };
             _activeDelay.Tick += (_, _) => ApplyPendingActive();
+            _zoomTimer.Tick += (_, _) => SyncZoomBar();
             _characterTimer.Start();
+            _zoomTimer.Start();
             RefreshCharacters();
         };
         Closed += (_, _) =>
         {
             _characterTimer.Stop();
             _activeDelay.Stop();
-            _loadCts?.Cancel();
+            _zoomTimer.Stop();
             // Hand the map's cached bitmaps and graph back right away instead of leaving a closed window's
             // map footprint in memory until the next collection.
             _map.Graph = null;
             _map.CharacterPresenceCountsByNodeId = null;
             _map.CharacterPresenceNamesByNodeId = null;
             _map.CharacterPresenceLastUpdatedUtcByNodeId = null;
+            _map.ActiveCharacterNodeId = null;
+            _map.DimmedRegionIds = null;
         };
 
         PopoutLayout.Track("Map", this);
     }
 
-    private UniverseSnapshot Universe => UniverseData.For(_version);
-    private bool IsHisa => _version is MapVersion.V5_0 or MapVersion.V5_1;
-    private static string VersionName(MapVersion version) => version switch
-    {
-        MapVersion.V2 => "MapV2 - DOTLAN",
-        MapVersion.V3 => "MapV3 - EVE Nexus",
-        MapVersion.V4 => "MapV4 - Circuit Neon",
-        MapVersion.V5_0 => "MapV5.0 - HISA",
-        MapVersion.V5_1 => "MapV5.1 - HISA Region",
-        _ => "MapV1 - IronWorks"
-    };
-    private string StatusPrefix => VersionName(_version) + " | ";
-
-    /// <summary>Cancels a graph load that is still in flight and hands out the token for the new one.</summary>
-    private CancellationToken BeginLoad()
-    {
-        var cts = new CancellationTokenSource();
-        var previous = _loadCts;
-        _loadCts = cts;
-        previous?.Cancel();
-        return cts.Token;
-    }
-
-    private async Task LoadUniverseAsync()
-    {
-        if (!IsHisa)
-        {
-            LoadLegacyUniverse();
-            return;
-        }
-
-        if (!HisaMapData.DatabasesPresent)
-        {
-            SetStatus("HISA map data is missing from Data");
-            return;
-        }
-
-        var token = BeginLoad();
-        try
-        {
-            SetStatus("Loading HISA map data...");
-            var regions = await HisaMapData.Instance.Service.GetRegionsAsync(token);
-            if (token.IsCancellationRequested) return;
-
-            _hisaRegionNames.Clear();
-            foreach (var region in regions) _hisaRegionNames[region.RegionId] = region.RegionName;
-
-            var choices = regions.Select(x => new RegionChoice { Id = x.RegionId, Name = x.RegionName }).ToArray();
-            _suppressRegionSelection = true;
-            _regionBox.ItemsSource = choices;
-            _regionBox.SelectedItem = null;
-
-            if (_version == MapVersion.V5_1 && choices.Length > 0)
-            {
-                var preferred = choices.FirstOrDefault(x => x.Name.Equals("The Forge", StringComparison.OrdinalIgnoreCase)) ?? choices[0];
-                _region = preferred.Id;
-                _regionBox.SelectedItem = preferred;
-            }
-            else
-            {
-                _region = null;
-            }
-
-            _suppressRegionSelection = false;
-            await LoadHisaGraphAsync(fit: true, token);
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            Log.Debug("MAP", "HISA region list failed: " + ex.GetType().Name);
-            SetStatus("HISA map data could not be opened");
-        }
-    }
+    private UniverseSnapshot Universe => UniverseData.Snapshot;
 
     private void LoadLegacyUniverse()
     {
-        var regions = Universe.Regions.Where(x => x.Systems.Length > 0).OrderBy(x => x.Name).ToArray();
-        _suppressRegionSelection = true;
-        _regionBox.ItemsSource = regions.Select(x => new RegionChoice { Id = x.Id, Name = x.Name }).ToArray();
-        _regionBox.SelectedItem = null;
-        _suppressRegionSelection = false;
+        LoadLegacyGraph();
+        _needsFit = true;
+    }
 
-        // Older dataset versions keep the region overview.
-        ShowRegionOverview();
+    /// <summary>Rebuilds the galaxy graph in place; the camera stays untouched.</summary>
+    private void LoadLegacyGraph()
+    {
+        _map.ViewMode = MapViewMode.Universe;
+        _map.Graph = HisaMapAdapter.BuildUniverseGraph(Universe, _sovBySystem);
+        ApplyHisaDefaults();
+        RefreshGraphTargets();
+    }
+
+    /// <summary>Regions and systems that actually exist on the rendered graph, so Find never flies at nothing.</summary>
+    private void RefreshGraphTargets()
+    {
+        _graphRegionIds.Clear();
+        _graphSystemIds.Clear();
+        if (_map.Graph is null) return;
+        foreach (var node in _map.Graph.Nodes)
+        {
+            _graphSystemIds.Add((int)node.Id);
+            if (node.RegionId is int regionId) _graphRegionIds.Add(regionId);
+        }
     }
 
     private void ApplyHisaDefaults()
@@ -300,22 +222,95 @@ internal sealed class NewEdenMapWindow : Window
         // HISA's MainWindowViewModel leaves this off, so the plot stays square and the galaxy keeps its aspect
         // instead of being stretched to the window rectangle.
         _map.StretchToWindow = false;
-        _map.NodeColorMode = MapNodeColorMode.None;
-        _map.NodeBackgroundColorMode = MapNodeColorMode.None;
-        _map.ShowIndicatorSystemJumps = _showActivity;
-        _map.ShowIndicatorShipKills = _showActivity;
+        ApplyColorModes();
         _map.ShowIndicatorCharacterPresence = true;
+        // Unreachable Jove regions read as background, not destinations.
+        _map.DimmedRegionIds = DimmedRegions;
         ApplyBridgeDisplay();
     }
 
-    /// <summary>Loads the Ansiblex bridges and sov upgrades imported in Settings > Intel > Settings.</summary>
+    /// <summary>The Filter checklist owns security visuals: tinted dots plus the colored status under
+    /// every system label, or neither. Territory cells (Voronoi backgrounds) stay off — the
+    /// reference maps carry the colour on the dots alone, over a plain background.</summary>
+    private void ApplyColorModes()
+    {
+        bool showSecurity = _filterSecurity.IsChecked == true;
+        bool showSov = _filterSov.IsChecked == true;
+        _map.NodeBackgroundColorMode = MapNodeColorMode.None;
+        // With both on, security wins on the dots (your choice); the sov upgrades still surface as
+        // the icons under the labels. Sov alone colours the dots by upgrade type.
+        _map.NodeColorMode = showSecurity ? MapNodeColorMode.Security
+            : showSov ? MapNodeColorMode.SovUpgrades
+            : MapNodeColorMode.None;
+        _map.ShowIndicatorSecurityStatus = showSecurity;
+        _map.ShowIndicatorSovUpgradeIcon = showSov;
+    }
+
+    private void FilterChanged()
+    {
+        if (_syncingFilter) return;
+        _manager?.SaveMapSecurityColoring(_filterSecurity.IsChecked == true);
+        _manager?.SaveShowSovIconsOnMap(_filterSov.IsChecked == true);
+        _filterButton.Content = FilterLabel();
+        ApplyColorModes();
+    }
+
+    private string FilterLabel() => (_filterSecurity.IsChecked == true, _filterSov.IsChecked == true) switch
+    {
+        (true, true) => "Security + Sov",
+        (true, false) => "Security Status",
+        (false, true) => "Sov Upgrades",
+        _ => "Filter"
+    };
+
+    /// <summary>The header's multi-select Filter: a checklist flyout instead of a single-select box, so
+    /// security colouring and the sov-upgrade view can be on together.</summary>
+    private void BuildFilterControl()
+    {
+        _filterSecurity.IsChecked = _manager?.Settings.MapSecurityColoring != false;
+        _filterSov.IsChecked = _manager?.Settings.ShowSovIconsOnMap != false;
+        _filterButton.Content = FilterLabel();
+        _filterSecurity.IsCheckedChanged += (_, _) => FilterChanged();
+        _filterSov.IsCheckedChanged += (_, _) => FilterChanged();
+        var list = new StackPanel { Margin = new Thickness(8, 6, 8, 6), Spacing = 4 };
+        list.Children.Add(_filterSecurity);
+        list.Children.Add(_filterSov);
+        var flyout = new Flyout
+        {
+            Placement = PlacementMode.BottomEdgeAlignedRight,
+            Content = list
+        };
+        // The button reads as pressed only while the checklist is open; the state it summarises
+        // lives on the checkboxes, not on ToggleButton.IsChecked.
+        flyout.Closed += (_, _) => _filterButton.IsChecked = false;
+        _filterButton.Flyout = flyout;
+    }
+
+    /// <summary>Brings the checklist back in line with the profile when Settings changes it.</summary>
+    private void SyncFilterFromSettings()
+    {
+        var s = _manager?.Settings;
+        if (s is null) return;
+        bool security = s.MapSecurityColoring;
+        bool sov = s.ShowSovIconsOnMap;
+        if (_filterSecurity.IsChecked == security && _filterSov.IsChecked == sov) return;
+        _syncingFilter = true;
+        _filterSecurity.IsChecked = security;
+        _filterSov.IsChecked = sov;
+        _syncingFilter = false;
+        _filterButton.Content = FilterLabel();
+        ApplyColorModes();
+    }
+
+    /// <summary>Loads the Ansiblex bridges and sov upgrades imported in Settings > Intel.</summary>
     private void ReadIntelOverlay()
     {
         var s = _manager?.Settings;
         _bridgeSource = s?.AnsiblexBridges;
-        _sovSource = s?.SovUpgrades;
         _bridges = IntelImport.ToLinks(s?.AnsiblexBridges);
-        _sov = IntelImport.ToSov(s?.SovUpgrades);
+        _sovSource = s?.SovUpgrades;
+        _sovBySystem = IntelImport.ToSov(s?.SovUpgrades);
+        Log.Debug("MAP", $"Ansiblex bridges loaded: {_bridges.Count}; sov systems: {_sovBySystem.Count}");
     }
 
     private void ApplyBridgeDisplay()
@@ -332,160 +327,28 @@ internal sealed class NewEdenMapWindow : Window
     {
         var s = _manager?.Settings;
         if (s is null) return;
+        bool bridgesChanged = !ReferenceEquals(_bridgeSource, s.AnsiblexBridges);
         bool sovChanged = !ReferenceEquals(_sovSource, s.SovUpgrades);
-        if (!ReferenceEquals(_bridgeSource, s.AnsiblexBridges) || sovChanged) ReadIntelOverlay();
+        if (bridgesChanged || sovChanged)
+        {
+            ReadIntelOverlay();
+        }
+
+        // Sov upgrades live on MapNode (init-only), so a new list means a graph rebuild — cheap enough
+        // on the 2 s tick only when the list actually changed. The camera is left where it is.
+        if (sovChanged)
+        {
+            LoadLegacyGraph();
+        }
+
         ApplyBridgeDisplay();
-        if (sovChanged && IsHisa) RebuildGraph();
+        SyncFilterFromSettings();
     }
-
-    private IReadOnlyDictionary<int, (int Jumps, int Kills)>? Activity => _showActivity && _activityData.Count > 0 ? _activityData : null;
-
-    private void ShowUniverse()
-    {
-        _region = null;
-        if (IsHisa)
-        {
-            _ = LoadHisaGraphAsync(fit: true, BeginLoad());
-            return;
-        }
-
-        _map.ViewMode = MapViewMode.Universe;
-        _map.Graph = HisaMapAdapter.BuildUniverseGraph(Universe, Activity);
-        ApplyHisaDefaults();
-        _needsFit = true;
-        SetStatus($"New Eden | {Universe.SystemsById.Count} systems | IronWorks snapshot");
-    }
-
-    private void ShowRegionOverview()
-    {
-        _region = null;
-        _map.ViewMode = MapViewMode.UniverseRegions;
-        _map.Graph = HisaMapAdapter.BuildRegionOverviewGraph(Universe);
-        ApplyHisaDefaults();
-        _needsFit = true;
-        SetStatus($"New Eden | {Universe.Regions.Count} regions | HISA region overview");
-    }
-
-    private void ShowRegion(int regionId)
-    {
-        _region = regionId;
-        if (IsHisa)
-        {
-            _ = LoadHisaGraphAsync(fit: true, BeginLoad());
-            return;
-        }
-
-        var region = Universe.Regions.FirstOrDefault(x => x.Id == regionId);
-        if (region is null) return;
-        _map.ViewMode = MapViewMode.Region;
-        _map.Graph = HisaMapAdapter.BuildRegionGraph(Universe, regionId, Activity);
-        ApplyHisaDefaults();
-        _needsFit = true;
-        SetStatus($"{region.Name} | {region.Systems.Length} systems | IronWorks snapshot");
-    }
-
-    /// <summary>Loads the current V5 graph from HISA's databases, keeping the camera unless <paramref name="fit"/>.</summary>
-    private async Task LoadHisaGraphAsync(bool fit, CancellationToken token, long? focusNodeId = null)
-    {
-        var viewport = _map.GetViewportState();
-        try
-        {
-            var (graph, viewMode, label) = _region is int regionId
-                ? (await HisaMapData.Instance.Service.GetRegionGraphAsync(regionId, MapCoordinateMode.SdePlanarXY, token),
-                   MapViewMode.Region,
-                   $"{RegionName(regionId)} | HISA region detail")
-                : (await HisaMapData.Instance.Service.GetUniverseGraphAsync(MapCoordinateMode.SdePlanarXY, token),
-                   MapViewMode.Universe,
-                   "New Eden | HISA universe");
-            if (token.IsCancellationRequested) return;
-
-            graph = HisaMapData.WithActivity(graph, Activity, _sov);
-            _map.ViewMode = viewMode;
-            _map.Graph = graph;
-            ApplyHisaDefaults();
-
-            if (fit)
-            {
-                _needsFit = true;
-                _pendingFocusNodeId = focusNodeId;
-            }
-            else
-            {
-                _needsFit = false;
-                _map.SetViewportState(viewport);
-                if (focusNodeId is long nodeId) _map.FocusOnNodeWithZoom(nodeId, Math.Max(1.5, _map.GetViewportState().Zoom));
-            }
-
-            SetStatus($"{label} | {graph.Nodes.Count} systems");
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            Log.Debug("MAP", "HISA graph failed: " + ex.GetType().Name);
-            SetStatus("HISA map data could not be loaded");
-        }
-    }
-
-    private string RegionName(int regionId) =>
-        _hisaRegionNames.TryGetValue(regionId, out var name) ? name
-        : Universe.Regions.FirstOrDefault(x => x.Id == regionId)?.Name
-        ?? regionId.ToString();
-
-    /// <summary>Rebuilds the current graph without throwing away the user's camera position.</summary>
-    private void RebuildGraph(bool fit = false)
-    {
-        if (IsHisa)
-        {
-            _ = LoadHisaGraphAsync(fit, BeginLoad());
-            return;
-        }
-
-        var viewport = _map.GetViewportState();
-        if (_region is int regionId) ShowRegion(regionId);
-        else ShowRegionOverview();
-
-        if (!fit && _map.Graph is not null)
-        {
-            _needsFit = false;
-            _map.SetViewportState(viewport);
-        }
-    }
-
-    private async Task ActivityChanged()
-    {
-        if (_activity.IsChecked == true)
-        {
-            await LoadActivity();
-            _showActivity = true;
-        }
-        else
-        {
-            _showActivity = false;
-        }
-
-        if (IsHisa) await LoadHisaGraphAsync(fit: false, BeginLoad(), _pendingFocusNodeId);
-        else RebuildGraph();
-    }
-
-    private void SetStatus(string text) => _status.Text = StatusPrefix + text + CharacterSummary();
-    private string StatusTextWithoutSummary() => (_status.Text ?? "").Split(" | Tracking ", StringSplitOptions.None)[0];
 
     private int? SystemId(string system)
     {
         string name = system.Trim().TrimEnd('*');
         return Universe.SystemsByName.TryGetValue(name, out var node) ? node.Id : null;
-    }
-
-    private string CharacterSummary()
-    {
-        if (_characters.Count == 0)
-            return " | Tracking online characters from Local chat: none with a known system";
-        var rows = _characters
-            .Select(pair => (pair.Key, pair.Value, Id: SystemId(pair.Value)))
-            .GroupBy(x => x.Value, StringComparer.OrdinalIgnoreCase)
-            .OrderBy(x => x.Key)
-            .Select(g => $"{g.Key}: {string.Join(", ", g.Select(x => x.Key + (x.Key.Equals(_activeCharacter, StringComparison.OrdinalIgnoreCase) ? " (active)" : "")))}");
-        return $" | Tracking {_characters.Count} online character(s): " + string.Join(" | ", rows);
     }
 
     private void ApplyCharacterPresence()
@@ -503,10 +366,11 @@ internal sealed class NewEdenMapWindow : Window
             updated[nodeId] = DateTime.UtcNow;
         }
 
-        // HISA draws its own character-presence badges; status text remains the detailed roster.
+        // HISA draws the presence rings; the header carries no roster any more.
         _map.CharacterPresenceCountsByNodeId = counts;
         _map.CharacterPresenceNamesByNodeId = names;
         _map.CharacterPresenceLastUpdatedUtcByNodeId = updated;
+        _map.ActiveCharacterNodeId = SystemId(_activeCharacter) is int activeId ? activeId : null;
     }
 
     private void RefreshCharacters()
@@ -531,10 +395,6 @@ internal sealed class NewEdenMapWindow : Window
             if (pending.Length > 0) _activeDelay.Start();
             else ApplyPendingActive();
         }
-        else if (charactersChanged)
-        {
-            UpdateStatusOnly();
-        }
     }
 
     private static bool SameCharacters(
@@ -556,138 +416,172 @@ internal sealed class NewEdenMapWindow : Window
         _activeDelay.Stop();
         _activeCharacter = _pendingActiveCharacter;
         _activeSystem = _characters.TryGetValue(_activeCharacter, out string? system) ? system : "";
-        UpdateStatusOnly();
+        _map.ActiveCharacterNodeId = SystemId(_activeSystem) is int id ? id : null;
     }
 
-    private void UpdateStatusOnly()
-    {
-        string prefix = StatusPrefix;
-        string text = _status.Text ?? "";
-        if (text.StartsWith(prefix, StringComparison.Ordinal)) text = text[prefix.Length..];
-        int split = text.IndexOf(" | Tracking ", StringComparison.Ordinal);
-        if (split >= 0) text = text[..split];
-        SetStatus(text);
-    }
-
-    private async Task LoadActivity()
-    {
-        try
-        {
-            using var jumps = await Json("universe/system_jumps/");
-            using var kills = await Json("universe/system_kills/");
-            if (jumps is not null)
-                foreach (var row in jumps.RootElement.EnumerateArray())
-                {
-                    int id = row.GetProperty("system_id").GetInt32();
-                    int count = row.GetProperty("ship_jumps").GetInt32();
-                    _activityData[id] = (count, _activityData.TryGetValue(id, out var previous) ? previous.Kills : 0);
-                }
-            if (kills is not null)
-                foreach (var row in kills.RootElement.EnumerateArray())
-                {
-                    int id = row.GetProperty("system_id").GetInt32();
-                    int count = row.GetProperty("ship_kills").GetInt32() + row.GetProperty("pod_kills").GetInt32();
-                    _activityData[id] = (_activityData.TryGetValue(id, out var previous) ? previous.Jumps : 0, count);
-                }
-        }
-        catch (Exception ex) { Log.Debug("MAP", "activity unavailable: " + ex.GetType().Name); }
-    }
-
-    private static async Task<JsonDocument?> Json(string route)
-    {
-        try { return await Http.GetFromJsonAsync<JsonDocument>("https://esi.evetech.net/latest/" + route + "?datasource=tranquility"); }
-        catch (Exception ex) { Log.Debug("MAP", "ESI request failed " + ex.GetType().Name); return null; }
-    }
-
-    private void SelectRegionInDropdown(int regionId)
-    {
-        var match = _regionBox.ItemsSource?.Cast<RegionChoice>().FirstOrDefault(x => x.Id == regionId);
-        if (match is null) return;
-        _suppressRegionSelection = true;
-        _regionBox.SelectedItem = match;
-        _suppressRegionSelection = false;
-    }
-
-    private async Task SearchAsync()
+    private void SearchAsync()
     {
         string term = _search.Text?.Trim() ?? "";
         if (term.Length == 0) return;
-        if (IsHisa)
-        {
-            await SearchHisaAsync(term);
-            return;
-        }
 
-        var region = Universe.Regions.FirstOrDefault(x => x.Name.Contains(term, StringComparison.OrdinalIgnoreCase));
+        var region = Universe.Regions.FirstOrDefault(x =>
+            x.Name.Contains(term, StringComparison.OrdinalIgnoreCase) && _graphRegionIds.Contains(x.Id));
         if (region is not null)
         {
-            SelectRegionInDropdown(region.Id);
-            ShowRegion(region.Id);
+            // Same map: fly to the region instead of swapping to a region graph.
+            _map.FocusOnRegion(region.Id);
+            ShowFindFeedback($"{region.Name} focused");
             return;
         }
 
         var system = Universe.SystemsByName.FirstOrDefault(x => x.Key.Contains(term, StringComparison.OrdinalIgnoreCase)).Value;
-        if (system is not null)
+        if (system is not null && _graphSystemIds.Contains(system.Id))
         {
-            var containing = Universe.Regions.FirstOrDefault(x => x.Systems.Contains(system.Id));
-            if (containing is not null)
-            {
-                SelectRegionInDropdown(containing.Id);
-                _region = containing.Id;
-                _map.ViewMode = MapViewMode.Region;
-                _map.Graph = HisaMapAdapter.BuildRegionGraph(Universe, containing.Id, Activity);
-                ApplyHisaDefaults();
-                _needsFit = true;
-                _pendingFocusNodeId = system.Id;
-                SetStatus($"{containing.Name} | Found {system.Name}");
-                return;
-            }
-        }
-
-        SetStatus("Search the loaded regions or systems");
-    }
-
-    /// <summary>Regions, constellations and systems come straight from HISA's SDE search.</summary>
-    private async Task SearchHisaAsync(string term)
-    {
-        if (!HisaMapData.DatabasesPresent)
-        {
-            SetStatus("HISA map data is missing from Data");
+            _map.FocusOnNodeWithZoom(system.Id, Math.Max(1.5, _map.GetViewportState().Zoom));
+            ShowFindFeedback($"Found {system.Name}");
             return;
         }
 
-        var token = BeginLoad();
-        try
-        {
-            var results = await HisaMapData.Instance.Service.SearchAsync(term, token);
-            if (token.IsCancellationRequested) return;
-
-            var system = results.FirstOrDefault(x => x.Kind == MapSearchKind.SolarSystem);
-            if (system?.SolarSystemId is long systemId && system.RegionId is int systemRegion)
-            {
-                _region = systemRegion;
-                SelectRegionInDropdown(systemRegion);
-                await LoadHisaGraphAsync(fit: true, token, systemId);
-                SetStatus($"{RegionName(systemRegion)} | Found {system.Name}");
-                return;
-            }
-
-            var region = results.FirstOrDefault(x => x.Kind == MapSearchKind.Region);
-            if (region?.RegionId is int regionId)
-            {
-                _region = regionId;
-                SelectRegionInDropdown(regionId);
-                await LoadHisaGraphAsync(fit: true, token);
-                return;
-            }
-
-            SetStatus($"HISA has no region or system matching \"{term}\"");
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex)
-        {
-            Log.Debug("MAP", "HISA search failed: " + ex.GetType().Name);
-            SetStatus("HISA search failed");
-        }
+        ShowFindFeedback($"Nothing on this map matches \"{term}\"");
     }
+
+    /// <summary>Transient Find result next to the button: the status line is gone, so this is the
+    /// only visible feedback for a search. Clears itself after a few seconds.</summary>
+    private void ShowFindFeedback(string text)
+    {
+        _findFeedback.Text = text;
+        _findFeedback.IsVisible = true;
+        _feedbackTimer.Stop();
+        _feedbackTimer.Start();
+    }
+
+    /// <summary>Corner legend: the three line types plus the character rings, stacked vertically.
+    /// Not hit-testable, so panning and clicking pass straight through to the map underneath.</summary>
+    private Control BuildLegend()
+    {
+        var rows = new StackPanel { Orientation = Orientation.Vertical };
+
+        static Control LineSample(Brush stroke, double[]? dash)
+        {
+            var canvas = new Canvas { Width = 16, Height = 8, VerticalAlignment = VerticalAlignment.Center };
+            var line = new Line
+            {
+                StartPoint = new Point(0, 4),
+                EndPoint = new Point(16, 4),
+                Stroke = stroke,
+                StrokeThickness = 2
+            };
+            if (dash is not null)
+            {
+                var dashes = new Avalonia.Collections.AvaloniaList<double>();
+                foreach (var d in dash) dashes.Add(d);
+                line.StrokeDashArray = dashes;
+            }
+
+            canvas.Children.Add(line);
+            return canvas;
+        }
+
+        void Row(Control sample, string text)
+        {
+            sample.VerticalAlignment = VerticalAlignment.Center;
+            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 1) };
+            row.Children.Add(sample);
+            row.Children.Add(new TextBlock
+            {
+                Text = text,
+                Foreground = LegendMuted,
+                FontSize = 10,
+                Margin = new Thickness(6, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            });
+            rows.Children.Add(row);
+        }
+
+        Row(LineSample(new SolidColorBrush(Color.Parse("#6699E0")), null), "Gates");
+        Row(LineSample(new SolidColorBrush(Color.Parse("#A687A8")), new[] { 3.4, 2.6 }), "Regional");
+        Row(LineSample(new SolidColorBrush(Color.Parse("#22C55E")), new[] { 4.2, 2.8 }), "Ansiblex");
+        Row(new Ellipse { Width = 9, Height = 9, Stroke = CharacterRing, StrokeThickness = 2 }, "Your characters");
+        Row(new Ellipse { Width = 9, Height = 9, Stroke = ActiveRing, StrokeThickness = 2 }, "Active");
+
+        return new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(200, 12, 12, 14)),
+            BorderBrush = ToolBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(8, 5),
+            Child = rows,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 0, 4),
+            IsHitTestVisible = false
+        };
+    }
+
+    /// <summary>Bottom-right zoom control: a draggable slider over the map's log zoom range with a live
+    /// percentage readout. A 100 ms poll keeps it in step with wheel, Find, Reset and Fit, which all
+    /// move the zoom without touching the slider.</summary>
+    private Control BuildZoomBar()
+    {
+        _zoomSlider.Foreground = LegendMuted;
+        _zoomSlider.AddHandler(InputElement.PointerPressedEvent, (_, _) => _zoomDragging = true, RoutingStrategies.Bubble);
+        _zoomSlider.AddHandler(InputElement.PointerReleasedEvent, (_, _) => _zoomDragging = false, RoutingStrategies.Bubble);
+        _zoomSlider.AddHandler(InputElement.PointerCaptureLostEvent, (_, _) => _zoomDragging = false, RoutingStrategies.Bubble);
+        _zoomSlider.ValueChanged += (_, _) => ApplyZoomTarget();
+
+        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        row.Children.Add(_zoomText);
+        row.Children.Add(_zoomSlider);
+
+        return new Border
+        {
+            Background = new SolidColorBrush(Color.FromArgb(200, 12, 12, 14)),
+            BorderBrush = ToolBorder,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(8, 5),
+            Child = row,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            Margin = new Thickness(0, 0, 0, 4)
+        };
+    }
+
+    /// <summary>Slider position (0..1) to zoom, logarithmically so each step is a ratio rather than a span.</summary>
+    private double ZoomAtSlider(double value)
+    {
+        var (min, max) = _map.GetZoomRange();
+        return min * Math.Pow(max / min, Math.Clamp(value, 0, 1));
+    }
+
+    /// <summary>Pushes the slider's target zoom onto the map, about the view centre like the wheel does.</summary>
+    private void ApplyZoomTarget()
+    {
+        if (_syncingZoom) return;
+        double target = ZoomAtSlider(_zoomSlider.Value);
+        double current = _map.GetViewportState().Zoom;
+        if (current <= 0) return;
+        double factor = target / current;
+        if (Math.Abs(factor - 1.0) > 1e-6) _map.ZoomBy(factor);
+        _zoomText.Text = FormatZoom(target);
+    }
+
+    /// <summary>Reads the real zoom back into the slider, unless the user is dragging it right now.</summary>
+    private void SyncZoomBar()
+    {
+        var (min, max) = _map.GetZoomRange();
+        double zoom = _map.GetViewportState().Zoom;
+        if (max > min && min > 0)
+        {
+            double value = Math.Clamp(Math.Log(zoom / min) / Math.Log(max / min), 0, 1);
+            _syncingZoom = true;
+            _zoomSlider.Value = value;
+            _syncingZoom = false;
+        }
+
+        if (!_zoomDragging) _zoomText.Text = FormatZoom(zoom);
+    }
+
+    private static string FormatZoom(double zoom) => $"{Math.Round(zoom * 100)}%";
 }

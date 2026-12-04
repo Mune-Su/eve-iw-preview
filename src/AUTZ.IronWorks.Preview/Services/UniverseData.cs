@@ -8,16 +8,7 @@ using Hisa.Core.Models;
 
 namespace AUTZ.IronWorks.Preview.Services;
 
-internal enum MapVersion
-{
-    V1 = 1,  // the app's original offline ESI snapshot
-    V2 = 2,  // DOTLAN-like rendering over the bundled snapshot
-    V3 = 3,  // bundled EVE Nexus base-map snapshot
-    V4 = 4,  // circuit-neon rendering over the bundled snapshot
-    V5_0 = 5,  // HISA default rendering over the bundled snapshot
-    V5_1 = 6   // HISA rendering opened in region detail setup
-}
-
+/// <summary>The app's original offline ESI snapshot, placed by HISA's layout data — the one map.</summary>
 internal sealed record UniverseSystem(int Id, string Name, double X, double Z, double Security, int[] Gates, int? ConstellationId = null);
 internal sealed record UniverseConstellation(int Id, string Name, double X, double Z, int[] Systems);
 internal sealed record UniverseRegion(int Id, string Name, int[] Systems, double X, double Z);
@@ -32,31 +23,21 @@ internal sealed class UniverseSnapshot
     public Dictionary<int, int> Gates { get; } = new();
 }
 
-/// <summary>Universe snapshots shipped inside the app, so opening the map never pulls fresh data.</summary>
+/// <summary>The bundled New Eden snapshot shipped inside the app, so opening the map never pulls fresh data.</summary>
 internal static class UniverseData
 {
     private const string IronWorksResource = "IWUniverse.json";
-    private const string NexusResource = "IWNexusUniverse.json";
 
-    private static readonly Dictionary<MapVersion, Lazy<UniverseSnapshot>> Snapshots = new()
-    {
-        [MapVersion.V1] = new(() => Load(IronWorksResource)),
-        [MapVersion.V2] = new(() => Load(IronWorksResource)),
-        [MapVersion.V3] = new(() => Load(NexusResource)),
-        [MapVersion.V4] = new(() => Load(IronWorksResource)),
-        [MapVersion.V5_0] = new(() => Load(IronWorksResource)),
-        [MapVersion.V5_1] = new(() => Load(IronWorksResource))
-    };
+    private static readonly Lazy<UniverseSnapshot> SnapshotLazy = new(() => Load(IronWorksResource));
 
-    public static UniverseSnapshot For(MapVersion version) =>
-        Snapshots.TryGetValue(version, out var snapshot) ? snapshot.Value : Snapshots[MapVersion.V1].Value;
+    public static UniverseSnapshot Snapshot => SnapshotLazy.Value;
 
-    // The Intel scanner and older callers use the original IronWorks snapshot.
-    public static IReadOnlyDictionary<int, UniverseSystem> SystemsById => For(MapVersion.V1).SystemsById;
-    public static IReadOnlyDictionary<string, UniverseSystem> SystemsByName => For(MapVersion.V1).SystemsByName;
-    public static IReadOnlyList<UniverseRegion> Regions => For(MapVersion.V1).Regions;
-    public static IReadOnlyDictionary<int, int> Gates => For(MapVersion.V1).Gates;
-    public static bool Available => For(MapVersion.V1).Regions.Count > 0;
+    // The Intel scanner and the map window share the same snapshot.
+    public static IReadOnlyDictionary<int, UniverseSystem> SystemsById => Snapshot.SystemsById;
+    public static IReadOnlyDictionary<string, UniverseSystem> SystemsByName => Snapshot.SystemsByName;
+    public static IReadOnlyList<UniverseRegion> Regions => Snapshot.Regions;
+    public static IReadOnlyDictionary<int, int> Gates => Snapshot.Gates;
+    public static bool Available => Snapshot.Regions.Count > 0;
 
     private static UniverseSnapshot Load(string resourceName)
     {

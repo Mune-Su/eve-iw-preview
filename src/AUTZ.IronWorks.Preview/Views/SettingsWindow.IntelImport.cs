@@ -55,7 +55,8 @@ public partial class SettingsWindow
 
         var jbCard = Card("ANSIBLEX NETWORK", "Copy the alliance Ansiblex list (Ctrl+A, Ctrl+C) and paste it here.",
             _jbPaste, _jbImport, _jbStatus, _jbRows,
-            () => Read(_jbPaste, true), () => ImportPending(true), () => ClearList(true), "Ansiplex Bridges");
+            () => Read(_jbPaste, true), () => ImportPending(true), () => ClearList(true), "Ansiplex Bridges",
+            StargateWikiUrl, "Opens the Goonswarm wiki Stargate page.");
         var opacityRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 0) };
         opacityRow.Children.Add(new TextBlock { Text = "Line opacity", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) });
         opacityRow.Children.Add(_jbOpacity);
@@ -67,7 +68,8 @@ public partial class SettingsWindow
 
         var svCard = Card("SOV UPGRADES", "Copy the alliance sov upgrades list and paste it here.",
             _svPaste, _svImport, _svStatus, _svRows,
-            () => Read(_svPaste, false), () => ImportPending(false), () => ClearList(false), "SoV Upgrades");
+            () => Read(_svPaste, false), () => ImportPending(false), () => ClearList(false), "SoV Upgrades",
+            ForumListUrl, "Opens the Goonfleet forum post.");
         ((StackPanel)svCard.Content!).Children.Add(_svShow);
 
         page.Children.Add(jbCard);
@@ -76,9 +78,10 @@ public partial class SettingsWindow
     }
 
     private const string ForumListUrl = "https://goonfleet.com/index.php/topic/386078-equinox-upgrade-information-station-v3/";
+    private const string StargateWikiUrl = "https://wiki.goonswarm.org/w/Alliance:Stargate";
 
     private static Expander Card(string header, string hint, TextBox paste, Button import, TextBlock status, StackPanel rows,
-        Action read, Action doImport, Action clear, string linkText)
+        Action read, Action doImport, Action clear, string linkText, string linkUrl, string linkTip)
     {
         var body = new StackPanel();
         body.Children.Add(new SelectableTextBlock { Classes = { "desc" }, Text = hint });
@@ -98,8 +101,8 @@ public partial class SettingsWindow
             Foreground = IronTheme.Info, Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand),
             HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center
         };
-        ToolTip.SetTip(link, "Opens the Goonfleet forum post.");
-        link.Click += (_, _) => OpenUrl(ForumListUrl);
+        ToolTip.SetTip(link, linkTip);
+        link.Click += (_, _) => OpenUrl(linkUrl);
         var bar = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
         Grid.SetColumn(link, 1);
         bar.Children.Add(buttons);

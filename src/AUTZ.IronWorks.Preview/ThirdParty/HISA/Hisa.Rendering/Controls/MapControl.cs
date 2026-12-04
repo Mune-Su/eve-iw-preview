@@ -72,23 +72,35 @@ public sealed partial class MapControl : Control
     private const string A0BlueSmallName = "Sun A0 (Blue Small)";
     private const int A0BlueSmallTypeId = 3801;
 
-    private static readonly IBrush BackgroundBrush = new ImmutableSolidColorBrush(Color.Parse("#0D131D"));
+    private const string MapBackgroundHex = "#0C0C0E";
 
-    private static readonly Pen LinksPen = new(new ImmutableSolidColorBrush(Color.Parse("#304762")), 1);
-    private static readonly Pen SameConstellationPen = new(new ImmutableSolidColorBrush(Color.Parse("#4D6FA2")), 1.1);
-    private static readonly Pen SameRegionPen = new(new ImmutableSolidColorBrush(Color.Parse("#3E8A7E")), 1.1);
-    private static readonly Pen CrossRegionPen = new(new ImmutableSolidColorBrush(Color.Parse("#8E5C8A")), 1.1);
+    private static readonly IBrush BackgroundBrush = new ImmutableSolidColorBrush(Color.Parse(MapBackgroundHex));
 
-    private static readonly Pen HighlightedDefaultPen = new(new ImmutableSolidColorBrush(Color.Parse("#8CB3DD")), 2.2);
-    private static readonly Pen HighlightedSameConstellationPen = new(new ImmutableSolidColorBrush(Color.Parse("#7FA7E3")), 2.2);
-    private static readonly Pen HighlightedSameRegionPen = new(new ImmutableSolidColorBrush(Color.Parse("#63C2B2")), 2.2);
-    private static readonly Pen HighlightedCrossRegionPen = new(new ImmutableSolidColorBrush(Color.Parse("#C28ABB")), 2.2);
+    // Hybrid palette: one calm gate blue for every stargate line (RIFT-style web), a dusty mauve
+    // dashed line for cross-region (regional) jumps so they recede into the dark theme and read as
+    // a distinct line type, and dashed green Ansiblex bridges. The tier pen fields stay separate
+    // even though the gate colours now match, so the highlight/animation lookups keep working.
+    private static readonly DashStyle CrossRegionDash = new([3.4, 2.6], 0);
+    private static readonly Pen LinksPen = new(new ImmutableSolidColorBrush(Color.Parse("#6699E0")), 1.4);
+    private static readonly Pen SameConstellationPen = new(new ImmutableSolidColorBrush(Color.Parse("#6699E0")), 1.4);
+    private static readonly Pen SameRegionPen = new(new ImmutableSolidColorBrush(Color.Parse("#6699E0")), 1.4);
+    private static readonly Pen CrossRegionPen = new(new ImmutableSolidColorBrush(Color.Parse("#A687A8")), 1.4, dashStyle: CrossRegionDash);
+
+    private static readonly Pen HighlightedDefaultPen = new(new ImmutableSolidColorBrush(Color.Parse("#9CC2F5")), 2.2);
+    private static readonly Pen HighlightedSameConstellationPen = new(new ImmutableSolidColorBrush(Color.Parse("#9CC2F5")), 2.2);
+    private static readonly Pen HighlightedSameRegionPen = new(new ImmutableSolidColorBrush(Color.Parse("#9CC2F5")), 2.2);
+    private static readonly Pen HighlightedCrossRegionPen = new(new ImmutableSolidColorBrush(Color.Parse("#C9AEC9")), 2.2, dashStyle: CrossRegionDash);
     private static readonly Pen HighlightedSearchConstellationPen = new(new ImmutableSolidColorBrush(Color.Parse("#E8B75E")), 2.4);
 
-    private static readonly Pen RegionEmphasisDefaultPen = new(new ImmutableSolidColorBrush(Color.Parse("#6F8FB6")), 1.8);
-    private static readonly Pen RegionEmphasisSameConstellationPen = new(new ImmutableSolidColorBrush(Color.Parse("#6F97D2")), 1.8);
-    private static readonly Pen RegionEmphasisSameRegionPen = new(new ImmutableSolidColorBrush(Color.Parse("#57AEA1")), 1.8);
-    private static readonly Pen RegionEmphasisCrossRegionPen = new(new ImmutableSolidColorBrush(Color.Parse("#A2749E")), 1.8);
+    private static readonly Pen RegionEmphasisDefaultPen = new(new ImmutableSolidColorBrush(Color.Parse("#86ADE0")), 1.8);
+    private static readonly Pen RegionEmphasisSameConstellationPen = new(new ImmutableSolidColorBrush(Color.Parse("#86ADE0")), 1.8);
+    private static readonly Pen RegionEmphasisSameRegionPen = new(new ImmutableSolidColorBrush(Color.Parse("#86ADE0")), 1.8);
+    private static readonly Pen RegionEmphasisCrossRegionPen = new(new ImmutableSolidColorBrush(Color.Parse("#B79CBB")), 1.8, dashStyle: CrossRegionDash);
+
+    // Character presence: an orange ring marks any system holding your characters, green marks
+    // the active character's system (matches the map legend).
+    private static readonly Pen CharacterPresenceRingPen = new(new ImmutableSolidColorBrush(Color.Parse("#F97316")), 2.0);
+    private static readonly Pen ActiveCharacterRingPen = new(new ImmutableSolidColorBrush(Color.Parse("#4ADE80")), 2.0);
 
     private static readonly IBrush SelectedBrush = new ImmutableSolidColorBrush(Color.Parse("#E8B75E"));
     private static readonly IBrush HoveredBrush = new ImmutableSolidColorBrush(Color.Parse("#7CC8FF"));
@@ -125,11 +137,11 @@ public sealed partial class MapControl : Control
         2.2,
         dashStyle: new DashStyle([2.2, 1.8], 0));
     private static readonly Pen AnsiblexLinkPen = new(
-        new ImmutableSolidColorBrush(Color.Parse("#e0bd3c")),
+        new ImmutableSolidColorBrush(Color.Parse("#22C55E")),
         2.2,
         dashStyle: new DashStyle([4.2, 2.8], 0));
     private static readonly Pen AnsiblexHighlightedLinkPen = new(
-        new ImmutableSolidColorBrush(Color.Parse("#fcdc73")),
+        new ImmutableSolidColorBrush(Color.Parse("#6EE7A0")),
         3.1,
         dashStyle: new DashStyle([4.2, 2.8], 0));
     private static readonly Pen[] AnsiblexZonePens = CreateAnsiblexZonePens(2.2, 0);
@@ -139,19 +151,19 @@ public sealed partial class MapControl : Control
         1.8,
         dashStyle: new DashStyle([2.0, 1.6], 0));
     private static readonly Color AnimatedSameConstellationColor = Color.Parse("#A9CBFF");
-    private static readonly Color AnimatedSameRegionColor = Color.Parse("#8DE5D7");
-    private static readonly Color AnimatedCrossRegionColor = Color.Parse("#D9A9D4");
-    private static readonly Color AnimatedDefaultLinkColor = Color.Parse("#AFC7E8");
-    private static readonly Color AnimatedAnsiblexColor = Color.Parse("#ffd34e");
+    private static readonly Color AnimatedSameRegionColor = Color.Parse("#A9CBFF");
+    private static readonly Color AnimatedCrossRegionColor = Color.Parse("#CBB4CE");
+    private static readonly Color AnimatedDefaultLinkColor = Color.Parse("#A9CBFF");
+    private static readonly Color AnimatedAnsiblexColor = Color.Parse("#6EE7A0");
     private static readonly IBrush JumpRouteNumberFillBrush = new ImmutableSolidColorBrush(Color.Parse("#63D3FF"));
-    private static readonly IBrush JumpRouteNumberTextBrush = new ImmutableSolidColorBrush(Color.Parse("#0D131D"));
+    private static readonly IBrush JumpRouteNumberTextBrush = new ImmutableSolidColorBrush(Color.Parse(MapBackgroundHex));
     private static readonly IBrush EditorCrossRegionConnectorBrush = new ImmutableSolidColorBrush(Color.Parse("#8E74D8"));
-    private static readonly IBrush NodeHoleBrush = new ImmutableSolidColorBrush(Color.Parse("#0D131D"));
+    private static readonly IBrush NodeHoleBrush = new ImmutableSolidColorBrush(Color.Parse(MapBackgroundHex));
     private static readonly IBrush NodeLabelBackgroundBrush = new ImmutableSolidColorBrush(Color.Parse("#B5000000"));
     private static readonly IBrush TooltipBackgroundBrush = new ImmutableSolidColorBrush(Color.Parse("#1A2536"));
     private static readonly IBrush HoverOverlayBackgroundBrush = new ImmutableSolidColorBrush(Color.Parse("#E6101722"));
     private static readonly Pen NodeOutlinePen = new(new ImmutableSolidColorBrush(Color.Parse("#88000000")), 1.1);
-    private static readonly IBrush VoronoiBorderBrush = new ImmutableSolidColorBrush(Color.Parse("#AA0D131D"));
+    private static readonly IBrush VoronoiBorderBrush = new ImmutableSolidColorBrush(Color.Parse("#AA0C0C0E"));
     private static readonly Pen TooltipBorderPen = new(new ImmutableSolidColorBrush(Color.Parse("#3B5678")), 1);
     private static readonly Pen HoverOverlayBorderPen = new(new ImmutableSolidColorBrush(Color.Parse("#465365")), 1);
     private static readonly IBrush EmptyTextBrush = new ImmutableSolidColorBrush(Color.Parse("#9FB4D2"));
@@ -370,6 +382,10 @@ public sealed partial class MapControl : Control
         AvaloniaProperty.Register<MapControl, IReadOnlyDictionary<long, IReadOnlyList<int>>?>(nameof(CharacterPresenceCharacterIdsByNodeId));
     public static readonly StyledProperty<IReadOnlyDictionary<long, DateTime>?> CharacterPresenceLastUpdatedUtcByNodeIdProperty =
         AvaloniaProperty.Register<MapControl, IReadOnlyDictionary<long, DateTime>?>(nameof(CharacterPresenceLastUpdatedUtcByNodeId));
+    public static readonly StyledProperty<long?> ActiveCharacterNodeIdProperty =
+        AvaloniaProperty.Register<MapControl, long?>(nameof(ActiveCharacterNodeId));
+    public static readonly StyledProperty<IReadOnlySet<int>?> DimmedRegionIdsProperty =
+        AvaloniaProperty.Register<MapControl, IReadOnlySet<int>?>(nameof(DimmedRegionIds));
     public static readonly StyledProperty<IReadOnlyDictionary<long, IReadOnlyList<string>>?> IntelIconKeysByNodeIdProperty =
         AvaloniaProperty.Register<MapControl, IReadOnlyDictionary<long, IReadOnlyList<string>>?>(nameof(IntelIconKeysByNodeId));
     public static readonly StyledProperty<IReadOnlyDictionary<long, IReadOnlyList<IntelMapHoverReport>>?> IntelRecentReportsByNodeIdProperty =
@@ -497,7 +513,6 @@ public sealed partial class MapControl : Control
     private MapGraph? _regionCentroidGraph;
     private List<UniverseRegionCentroid> _regionCentroids = [];
     private readonly List<(StreamGeometry Geometry, Pen Pen)> _highlightLinkBatches = [];
-    private readonly Dictionary<long, Pen> _worldPenCache = [];
     private long? _highlightBuiltSelected;
     private MapGraph? _highlightBuiltGraph;
     private long? _highlightBuiltHovered;
@@ -1085,6 +1100,20 @@ public sealed partial class MapControl : Control
         set => SetValue(CharacterPresenceLastUpdatedUtcByNodeIdProperty, value);
     }
 
+    /// <summary>System node holding the active character; drawn with the green presence ring.</summary>
+    public long? ActiveCharacterNodeId
+    {
+        get => GetValue(ActiveCharacterNodeIdProperty);
+        set => SetValue(ActiveCharacterNodeIdProperty, value);
+    }
+
+    /// <summary>Regions drawn at reduced opacity so unreachable space reads as background.</summary>
+    public IReadOnlySet<int>? DimmedRegionIds
+    {
+        get => GetValue(DimmedRegionIdsProperty);
+        set => SetValue(DimmedRegionIdsProperty, value);
+    }
+
     public IReadOnlyDictionary<long, IReadOnlyList<string>>? IntelIconKeysByNodeId
     {
         get => GetValue(IntelIconKeysByNodeIdProperty);
@@ -1220,6 +1249,8 @@ public sealed partial class MapControl : Control
             CharacterPresenceNamesByNodeIdProperty,
             CharacterPresenceCharacterIdsByNodeIdProperty,
             CharacterPresenceLastUpdatedUtcByNodeIdProperty,
+            ActiveCharacterNodeIdProperty,
+            DimmedRegionIdsProperty,
             IntelIconKeysByNodeIdProperty,
             IntelRecentReportsByNodeIdProperty,
             ZkillRecentReportsByNodeIdProperty,
@@ -1395,6 +1426,7 @@ public sealed partial class MapControl : Control
         property == StretchToWindowProperty ||
         property == NodeColorModeProperty ||
         property == NodeBackgroundColorModeProperty ||
+        property == DimmedRegionIdsProperty ||
         ((property == IntelHostileScoresByNodeIdProperty || property == HostileColorSettingsProperty) &&
          (NodeColorMode == MapNodeColorMode.Hostiles || NodeBackgroundColorMode == MapNodeColorMode.Hostiles)) ||
         (property == IndicatorSovUpgradeFilterKeysProperty &&
@@ -2475,7 +2507,7 @@ public sealed partial class MapControl : Control
                 const double margin = 220;
                 var worldToScreen = GetWorldToScreenMatrix(plot);
                 var worldScale = Math.Max(1e-9, ((plot.Width + plot.Height) * 0.5) * _zoom);
-                var voronoiBorderPen = _penCache.Get(Color.Parse("#AA0D131D"), 0.8 / worldScale);
+                var voronoiBorderPen = _penCache.Get(Color.Parse("#AA0C0C0E"), 0.8 / worldScale);
                 _visibleVoronoiNodeIndexes.Clear();
 
                 using (context.PushTransform(worldToScreen))
@@ -2566,7 +2598,7 @@ public sealed partial class MapControl : Control
                     ? GetHighlightedPen(basePen, LinksPen, SameConstellationPen, SameRegionPen, CrossRegionPen, HighlightedDefaultPen, HighlightedSameConstellationPen, HighlightedSameRegionPen, HighlightedCrossRegionPen)
                     : isRegionLink
                         ? GetHighlightedPen(basePen, LinksPen, SameConstellationPen, SameRegionPen, CrossRegionPen, RegionEmphasisDefaultPen, RegionEmphasisSameConstellationPen, RegionEmphasisSameRegionPen, RegionEmphasisCrossRegionPen)
-                        : basePen;
+                        : ApplyLinkFade(basePen);
 
             context.DrawLine(pen, from, to);
         }
@@ -2647,10 +2679,18 @@ public sealed partial class MapControl : Control
                                         ? EditorCrossRegionConnectorBrush
                                         : GetCachedBrush(GetNodeBaseColor(node, NodeColorMode));
 
-            if (!_universeOverlayOnly || isSelected || isHovered ||
-                isSearchHighlighted || isInActiveRegion || isSelectedRegionNode)
+            var bodyHighlighted = isSelected || isHovered || isSearchHighlighted || isInActiveRegion || isSelectedRegionNode;
+            if (!_universeOverlayOnly || bodyHighlighted)
             {
-                DrawMapNodeBody(context, brush, NodeOutlinePen, p, radius, node);
+                if (bodyHighlighted || !IsDimmedRegionNode(node))
+                {
+                    DrawMapNodeBody(context, brush, NodeOutlinePen, p, radius, node);
+                }
+                else
+                {
+                    using var dimmed = context.PushOpacity(DimmedRegionOpacity);
+                    DrawMapNodeBody(context, brush, NodeOutlinePen, p, radius, node);
+                }
             }
 
             var hostileScoreForNode = 0;
@@ -2797,11 +2837,15 @@ public sealed partial class MapControl : Control
                 DrawPharoluxCynoBeaconMarker(context, new Point(p.X, p.Y - radius - 5));
             }
             if (ShowIndicatorCharacterPresence &&
-                CharacterPresenceCountsByNodeId is not null &&
-                CharacterPresenceCountsByNodeId.TryGetValue(node.Id, out var localCharacterCount) &&
-                localCharacterCount > 0)
+                (ActiveCharacterNodeId == node.Id ||
+                 (CharacterPresenceCountsByNodeId is not null &&
+                  CharacterPresenceCountsByNodeId.TryGetValue(node.Id, out var localCharacterCount) &&
+                  localCharacterCount > 0)))
             {
-                DrawCharacterPresenceBadge(context, p, radius, localCharacterCount);
+                // Orange = one of your characters is here, green = the active character's system.
+                var ringRadius = radius + 3.5;
+                var ringPen = ActiveCharacterNodeId == node.Id ? ActiveCharacterRingPen : CharacterPresenceRingPen;
+                context.DrawEllipse(null, ringPen, p, ringRadius, ringRadius);
             }
 
             var labelVisibilityMargin = ViewMode == MapViewMode.Universe ? 180 : 96;
@@ -2822,7 +2866,9 @@ public sealed partial class MapControl : Control
 
         if (ViewMode == MapViewMode.Universe && drawInteractive)
         {
-            DrawUniverseSystemLabels(context, bounds, shouldShowInlineLabels, labelBudget);
+            // Below the old hard threshold labels now stay queued so they can dissolve smoothly
+            // with the zoom fade instead of popping off in one frame.
+            DrawUniverseSystemLabels(context, bounds, GetUniverseLabelFadeAlpha() > 0, labelBudget);
         }
 
         if (!drawInteractive)
@@ -2978,7 +3024,7 @@ public sealed partial class MapControl : Control
             _universeVoronoiIndex is not null)
         {
             var borderPen = ScaleWorldPen(
-                new Pen(new ImmutableSolidColorBrush(Color.Parse("#AA0D131D")), 0.8),
+                new Pen(new ImmutableSolidColorBrush(Color.Parse("#AA0C0C0E")), 0.8),
                 worldScale);
             using (context.PushTransform(worldToLocal))
             {
@@ -3030,24 +3076,38 @@ public sealed partial class MapControl : Control
                 continue;
             }
 
-            var pen = GetLinkPen(LinksPen, SameConstellationPen, SameRegionPen, CrossRegionPen, link, _nodeById);
+            var pen = ApplyLinkFade(GetLinkPen(LinksPen, SameConstellationPen, SameRegionPen, CrossRegionPen, link, _nodeById));
             context.DrawLine(pen, from, to);
         }
 
-        var nodeRadius = 6.75 * GetUniverseNodeZoomScale();
+        var nodeRadius = 7.5 * GetUniverseNodeZoomScale();
         foreach (var index in nodeIndexes)
         {
             var node = Graph.Nodes[index];
             var point = TileLocalPoint(node, plot, viewCenterX, viewCenterY, originX, originY);
             if (IsPointVisible(point, clearRect, 24))
             {
-                DrawMapNodeBody(
-                    context,
-                    GetCachedBrush(GetNodeBaseColor(node, NodeColorMode)),
-                    NodeOutlinePen,
-                    point,
-                    nodeRadius,
-                    node);
+                if (IsDimmedRegionNode(node))
+                {
+                    using var dimmed = context.PushOpacity(DimmedRegionOpacity);
+                    DrawMapNodeBody(
+                        context,
+                        GetCachedBrush(GetNodeBaseColor(node, NodeColorMode)),
+                        NodeOutlinePen,
+                        point,
+                        nodeRadius,
+                        node);
+                }
+                else
+                {
+                    DrawMapNodeBody(
+                        context,
+                        GetCachedBrush(GetNodeBaseColor(node, NodeColorMode)),
+                        NodeOutlinePen,
+                        point,
+                        nodeRadius,
+                        node);
+                }
             }
         }
     }
@@ -3068,16 +3128,7 @@ public sealed partial class MapControl : Control
     {
         var thickness = Math.Max(1e-6, screenPen.Thickness / Math.Max(1e-9, worldScale));
         var color = screenPen.Brush is ISolidColorBrush solid ? solid.Color : Colors.White;
-        var micro = (int)Math.Round(thickness * 1_000_000.0);
-        var key = ((long)color.ToUInt32() << 32) ^ micro;
-        if (_worldPenCache.TryGetValue(key, out var pen))
-        {
-            return pen;
-        }
-
-        pen = new Pen(new ImmutableSolidColorBrush(color), thickness);
-        _worldPenCache[key] = pen;
-        return pen;
+        return _penCache.Get(color, thickness, screenPen.DashStyle);
     }
 
     private bool HasVoronoiFill(MapNode node)
@@ -3338,7 +3389,12 @@ public sealed partial class MapControl : Control
             }
         }
 
-        if (!EnableIntelRingAnimations || !shouldShowInlineLabels || IntelHostileScoresByNodeId is null)
+        // Orbit icons follow the same zoom fade as labels: gone at galaxy fit, full strength by
+        // region-detail zoom. Selected/hovered/search-highlighted systems stay lit throughout.
+        var detailAlpha = ViewMode == MapViewMode.Universe
+            ? GetUniverseLabelFadeAlpha()
+            : shouldShowInlineLabels ? 1.0 : 0.0;
+        if (!EnableIntelRingAnimations || detailAlpha <= 0 || IntelHostileScoresByNodeId is null)
         {
             return;
         }
@@ -3371,7 +3427,15 @@ public sealed partial class MapControl : Control
                                       (_searchHighlightedConstellationId is not null && node.ConstellationId == _searchHighlightedConstellationId.Value) ||
                                       (_searchHighlightedRegionId is not null && node.RegionId == _searchHighlightedRegionId.Value);
             var radius = GetMapNodeRadius(isSelected, isHovered, isSearchHighlighted);
-            DrawIntelOrbitIcons(context, p, radius, intelRingIcons);
+            if (isSelected || isHovered || isSearchHighlighted || detailAlpha >= 0.999)
+            {
+                DrawIntelOrbitIcons(context, p, radius, intelRingIcons);
+            }
+            else
+            {
+                using var _ = context.PushOpacity(detailAlpha);
+                DrawIntelOrbitIcons(context, p, radius, intelRingIcons);
+            }
         }
     }
 
@@ -3384,7 +3448,9 @@ public sealed partial class MapControl : Control
 
         return ViewMode switch
         {
-            MapViewMode.Universe => 5.4,
+            // One continuous map: system labels arrive just as you leave the galaxy fit view
+            // (~search-focus zoom), with the collision budget revealing dense areas first.
+            MapViewMode.Universe => 1.5,
             MapViewMode.UniverseRegions => 0.5,
             MapViewMode.Region => 0.6,
             _ => 1.0
@@ -3415,7 +3481,7 @@ public sealed partial class MapControl : Control
     {
         return ViewMode switch
         {
-            MapViewMode.Universe => 620,
+            MapViewMode.Universe => 1200,
             MapViewMode.UniverseRegions => 180,
             MapViewMode.Region => int.MaxValue,
             _ => 300
@@ -3466,11 +3532,28 @@ public sealed partial class MapControl : Control
         reservedRects.AddRange(_systemMarkClusterHits.Select(hit => hit.Bounds));
         reservedRects.AddRange(BuildUniverseRegionLabelLayouts().Select(layout => layout.Rect));
 
+        var fadeAlpha = GetUniverseLabelFadeAlpha();
         foreach (var placement in UniverseLabelPlacement.Place(candidates, obstacles, bounds, budget, reservedRects))
         {
             if (_nodeById.TryGetValue(placement.NodeId, out var node))
             {
-                DrawIndicatorLabel(context, node, placement.Origin);
+                var litUp = SelectedNodeId == node.Id ||
+                            _additionalSelectedSet.Contains(node.Id) ||
+                            _hoveredNodeId == node.Id ||
+                            _searchHighlightedNodeId == node.Id ||
+                            (_searchHighlightedConstellationId is not null && node.ConstellationId == _searchHighlightedConstellationId) ||
+                            (_searchHighlightedRegionId is not null && node.RegionId == _searchHighlightedRegionId);
+                var dimmed = !litUp && IsDimmedRegionNode(node);
+                var alpha = litUp ? 1.0 : fadeAlpha * (dimmed ? DimmedRegionOpacity : 1.0);
+                if (alpha >= 0.999)
+                {
+                    DrawIndicatorLabel(context, node, placement.Origin);
+                }
+                else if (alpha > 0.0)
+                {
+                    using var _ = context.PushOpacity(alpha);
+                    DrawIndicatorLabel(context, node, placement.Origin);
+                }
             }
         }
     }
@@ -3614,22 +3697,30 @@ public sealed partial class MapControl : Control
 
     internal static double GetUniverseNodeZoomScaleAt(double zoom)
     {
-        if (zoom <= 1.0) return 0.38;
-        if (zoom <= 2.0) return 0.38 + ((zoom - 1.0) * 0.12);
-        if (zoom <= 5.4) return 0.50 + (((zoom - 2.0) / 3.4) * 0.28);
-        if (zoom <= 12.0) return 0.78 + (((zoom - 5.4) / 6.6) * 0.22);
+        // Floors at 0.58 (Ø7.8 px at fit) so dots read like the RIFT/in-game map instead of specks.
+        if (zoom <= 1.0) return 0.58;
+        if (zoom <= 2.0) return 0.58 + ((zoom - 1.0) * 0.10);
+        if (zoom <= 5.4) return 0.68 + (((zoom - 2.0) / 3.4) * 0.14);
+        if (zoom <= 12.0) return 0.82 + (((zoom - 5.4) / 6.6) * 0.18);
         return 1.0;
     }
 
     private double GetMapNodeRadius(bool isSelected, bool isHovered, bool isSearchHighlighted = false)
     {
-        var radius = (isSelected ? 9.3 : isHovered ? 8.4 : isSearchHighlighted ? 7.8 : 6.75)
+        var radius = (isSelected ? 10.3 : isHovered ? 9.3 : isSearchHighlighted ? 8.7 : 7.5)
             * GetUniverseNodeZoomScale();
         return (ViewMode == MapViewMode.Universe || ViewMode == MapViewMode.Region) &&
                (isSelected || isHovered || isSearchHighlighted)
             ? Math.Max(5.0, radius)
             : radius;
     }
+
+    private const double DimmedRegionOpacity = 0.45;
+
+    private bool IsDimmedRegionNode(MapNode node) =>
+        DimmedRegionIds is not null &&
+        node.RegionId is int regionId &&
+        DimmedRegionIds.Contains(regionId);
 
     private void DrawMapNodeBody(
         DrawingContext context,
@@ -3661,10 +3752,11 @@ public sealed partial class MapControl : Control
         };
     }
 
-    private const double UniverseRegionLabelMinZoom = 1.0;
+    private const double UniverseRegionLabelMinZoom = 0.4;
 
+    // Region names stay up at every zoom, like the in-game map keeps them while you descend.
     private bool ShouldShowUniverseRegionLabels() =>
-        ViewMode == MapViewMode.Universe && _zoom >= UniverseRegionLabelMinZoom && _zoom < GetLabelZoomThreshold();
+        ViewMode == MapViewMode.Universe && _zoom >= UniverseRegionLabelMinZoom;
 
     private double GetUniverseRegionLabelZoomProgress()
     {
@@ -3680,14 +3772,18 @@ public sealed partial class MapControl : Control
         }
 
         var progress = GetUniverseRegionLabelZoomProgress();
-        var idleOpacity = 0.40 + (0.28 * progress);
-        var activeOpacity = 0.60 + (0.24 * progress);
+        var idleOpacity = 0.62 + (0.16 * progress);
+        var activeOpacity = 0.76 + (0.16 * progress);
 
         foreach (var layout in BuildUniverseRegionLabelLayouts())
         {
             var isSelected = _selectedRegionId == layout.RegionId;
             var isHovered = _hoveredRegionId == layout.RegionId;
             var opacity = isSelected || isHovered ? activeOpacity : idleOpacity;
+            if (!isSelected && !isHovered && DimmedRegionIds?.Contains(layout.RegionId) == true)
+            {
+                opacity *= DimmedRegionOpacity;
+            }
             using var _ = context.PushOpacity(opacity);
             context.FillRectangle(
                 new SolidColorBrush(Color.Parse(isSelected ? "#2A3A52" : isHovered ? "#243347" : "#172333")),
@@ -4144,7 +4240,8 @@ public sealed partial class MapControl : Control
         CenterOnNodes(nodes);
     }
 
-    private void FocusOnRegion(int regionId)
+    /// <summary>Fly-to: frames every system of the region on the current graph (the window's region dropdown navigation).</summary>
+    public void FocusOnRegion(int regionId)
     {
         if (Graph is null)
         {
@@ -4362,6 +4459,9 @@ public sealed partial class MapControl : Control
         return Math.Clamp(MinZoom, 0.01, 1000.0);
     }
 
+    /// <summary>The zoom bounds the slider between: the same values wheel zoom and Fit clamp to.</summary>
+    public (double Min, double Max) GetZoomRange() => (GetMinZoom(), GetMaxZoom());
+
     private PlotMetrics GetPlotMetrics()
     {
         var baseWidth = Math.Max(1.0, Bounds.Width - (BasePadding * 2));
@@ -4524,6 +4624,59 @@ public sealed partial class MapControl : Control
                          toNode.RegionId is not null &&
                          fromNode.RegionId == toNode.RegionId;
         return sameRegion ? sameRegionPen : crossRegionPen;
+    }
+
+    // At galaxy-fit zoom the ~18k links recede to a calm web (RIFT img2 / EVE img5) so dots and
+    // region names carry the view; full strength by region-detail zoom. Highlighted/selected/
+    // route pens bypass this so interaction feedback never fades.
+    private const double LinkFadeStartZoom = 1.0;
+    private const double LinkFadeEndZoom = 2.5;
+    private const double LinkFadeMinAlpha = 0.35;
+
+    private Pen ApplyLinkFade(Pen pen)
+    {
+        if (ViewMode != MapViewMode.Universe || _zoom >= LinkFadeEndZoom)
+        {
+            return pen;
+        }
+
+        var t = Math.Clamp((_zoom - LinkFadeStartZoom) / (LinkFadeEndZoom - LinkFadeStartZoom), 0.0, 1.0);
+        var alpha01 = LinkFadeMinAlpha + ((1.0 - LinkFadeMinAlpha) * t);
+        if (alpha01 >= 0.999 || pen.Brush is not ImmutableSolidColorBrush brush)
+        {
+            return pen;
+        }
+
+        var alpha = (byte)Math.Clamp((int)Math.Round(alpha01 * 255.0), 1, 255);
+        return _penCache.Get(Color.FromArgb(alpha, brush.Color.R, brush.Color.G, brush.Color.B), pen.Thickness, pen.DashStyle);
+    }
+
+    // Per-system detail (labels, security status, indicator chips, intel orbit icons) dissolves
+    // across the band where links recede instead of popping off at the label threshold: nothing
+    // at galaxy-fit zoom, full detail by region-detail zoom. Region name pills and character
+    // rings are deliberately exempt, and selected/hovered/search-highlighted labels stay lit so
+    // interaction feedback never fades.
+    private const double LabelFadeStartZoom = 1.0;
+    private const double LabelFadeEndZoom = 1.5;
+
+    private double GetUniverseLabelFadeAlpha()
+    {
+        if (ViewMode != MapViewMode.Universe)
+        {
+            return 1.0;
+        }
+
+        if (_zoom >= LabelFadeEndZoom)
+        {
+            return 1.0;
+        }
+
+        if (_zoom <= LabelFadeStartZoom)
+        {
+            return 0.0;
+        }
+
+        return (_zoom - LabelFadeStartZoom) / (LabelFadeEndZoom - LabelFadeStartZoom);
     }
 
     private static Pen GetHighlightedPen(
@@ -4739,7 +4892,7 @@ public sealed partial class MapControl : Control
             return [];
         }
 
-        var ink = new ImmutableSolidColorBrush(Color.Parse("#0D131D"));
+        var ink = new ImmutableSolidColorBrush(Color.Parse(MapBackgroundHex));
         var partners = new List<AnsiblexHoverLine>();
         if (AnsiblexLinks is not null)
         {
@@ -4806,14 +4959,14 @@ public sealed partial class MapControl : Control
         costTj <= 0 ? "0" : costTj.ToString("0.#", CultureInfo.InvariantCulture);
 
     private static FormattedText CreateZoneChipText(int zone) =>
-        CreateMapText($"Z{zone}", MapTypography.SecondarySize, new ImmutableSolidColorBrush(Color.Parse("#0D131D")), FontWeight.SemiBold);
+        CreateMapText($"Z{zone}", MapTypography.SecondarySize, new ImmutableSolidColorBrush(Color.Parse(MapBackgroundHex)), FontWeight.SemiBold);
 
     private const double AnsiblexDirectionArrowWidth = 12;
     private const double AnsiblexDirectionArrowHeight = 10;
     private static readonly StreamGeometry AnsiblexRightArrow = CreateAnsiblexDirectionArrow(pointsRight: true);
     private static readonly StreamGeometry AnsiblexLeftArrow = CreateAnsiblexDirectionArrow(pointsRight: false);
     private static readonly IBrush AnsiblexDirectionArrowBrush = new ImmutableSolidColorBrush(Color.Parse("#F7FAFF"));
-    private static readonly Pen AnsiblexDirectionArrowPen = new(new ImmutableSolidColorBrush(Color.Parse("#0D131D")), 1.15);
+    private static readonly Pen AnsiblexDirectionArrowPen = new(new ImmutableSolidColorBrush(Color.Parse(MapBackgroundHex)), 1.15);
 
     private static double AnsiblexCostPillWidth(FormattedText text) =>
         5 + AnsiblexDirectionArrowWidth + 5 + text.Width + 6;
@@ -4981,10 +5134,13 @@ public sealed partial class MapControl : Control
             return false;
         }
 
-        // When zoomed out we render static rings without orbit icons.
-        // In that mode there is no visual state to animate, so avoid frame-by-frame invalidation.
+        // When zoomed out we render no orbit icons (the zoom fade has them at zero), so there is
+        // no visual state to animate — avoid frame-by-frame invalidation.
         var plot = GetPlotMetrics();
-        if (!ShouldShowInlineLabels(plot))
+        var detailAlpha = ViewMode == MapViewMode.Universe
+            ? GetUniverseLabelFadeAlpha()
+            : ShouldShowInlineLabels(plot) ? 1.0 : 0.0;
+        if (detailAlpha <= 0)
         {
             return false;
         }
@@ -5579,7 +5735,7 @@ public sealed partial class MapControl : Control
     {
         return mode switch
         {
-            MapNodeColorMode.Security => GetSecurityColor(node),
+            MapNodeColorMode.Security => MapTypography.ReadableColor(GetSecurityColor(node)),
             MapNodeColorMode.Hostiles => GetIntelHostileColorForNode(node.Id),
             MapNodeColorMode.Region => GetRegionColor(node.RegionId),
             MapNodeColorMode.Star => GetStarColor(node),
@@ -6103,7 +6259,7 @@ public sealed partial class MapControl : Control
         const double zoneChipGap = 6.0;
         if (ShowIndicatorAnsiblexZone && IsAnsiblexZoneBadgeNode(node.Id) && TryGetAnsiblexZoneInfo(node.Id, out var ansiblexZone))
         {
-            zoneChipText = CreateMapText($"Z{ansiblexZone.Zone}", MapTypography.SecondarySize, new ImmutableSolidColorBrush(Color.Parse("#0D131D")), FontWeight.SemiBold);
+            zoneChipText = CreateMapText($"Z{ansiblexZone.Zone}", MapTypography.SecondarySize, new ImmutableSolidColorBrush(Color.Parse(MapBackgroundHex)), FontWeight.SemiBold);
             zoneChipColor = Color.Parse(AnsiblexZones.ColorHex(ansiblexZone.Zone));
             zoneChipWidth = zoneChipText.Width + 8;
         }
@@ -6914,21 +7070,7 @@ public sealed partial class MapControl : Control
         var radius = GetMapNodeRadius(isSelected, isHovered);
         var x = nodePoint.X + radius + NodeBadgeGap;
         var y = nodePoint.Y - radius - 9.0;
-        if (TryGetCharacterPresenceCount(node.Id, out var characterCount))
-        {
-            x = GetCharacterPresenceRect(nodePoint, radius, characterCount).Right + NodeBadgeGap;
-        }
-
         return new Point(x, y);
-    }
-
-    private bool TryGetCharacterPresenceCount(long nodeId, out int count)
-    {
-        count = 0;
-        return ShowIndicatorCharacterPresence &&
-               CharacterPresenceCountsByNodeId is not null &&
-               CharacterPresenceCountsByNodeId.TryGetValue(nodeId, out count) &&
-               count > 0;
     }
 
     private void DrawUserSystemMarks(DrawingContext context, Rect bounds)
@@ -7251,40 +7393,6 @@ public sealed partial class MapControl : Control
         context.FillRectangle(bg, rect, 3);
         context.DrawRectangle(border, rect, 3);
         DrawBitmap(context, icon, new Point(rect.X + 1, rect.Y + 1), size - 2);
-    }
-
-    private static Rect GetCharacterPresenceRect(Point nodePoint, double nodeRadius, int count)
-    {
-        var text = count > 99 ? "99+" : count.ToString(CultureInfo.InvariantCulture);
-        var textLayout = CreateMapText(
-            text,
-            10,
-            Brushes.White);
-        var width = Math.Max(14.0, textLayout.Width + 8.0);
-        var height = Math.Max(14.0, textLayout.Height + 4.0);
-        return new Rect(
-            nodePoint.X + nodeRadius + NodeBadgeGap,
-            nodePoint.Y - nodeRadius - 9.0,
-            width,
-            height);
-    }
-
-    private static void DrawCharacterPresenceBadge(DrawingContext context, Point nodePoint, double nodeRadius, int count)
-    {
-        var text = count > 99 ? "99+" : count.ToString(CultureInfo.InvariantCulture);
-        var textLayout = CreateMapText(
-            text,
-            10,
-            Brushes.White);
-        var rect = GetCharacterPresenceRect(nodePoint, nodeRadius, count);
-
-        var bg = new ImmutableSolidColorBrush(GetCharacterPresenceBadgeColor(count));
-        var border = new Pen(new ImmutableSolidColorBrush(Color.Parse("#0B2A1A")), 1.0);
-        context.FillRectangle(bg, rect, 4);
-        context.DrawRectangle(border, rect, 4);
-        context.DrawText(textLayout, new Point(
-            rect.X + ((rect.Width - textLayout.Width) / 2),
-            rect.Y + ((rect.Height - textLayout.Height) / 2) - 0.5));
     }
 
     private void DrawCharacterPortraitChip(
@@ -7786,11 +7894,6 @@ public sealed partial class MapControl : Control
     {
         var utc = timestampUtc.Kind == DateTimeKind.Utc ? timestampUtc : timestampUtc.ToUniversalTime();
         return ReportAgeFormatter.Format(ReportOverlayUtcNow() - utc);
-    }
-
-    private static Color GetCharacterPresenceBadgeColor(int count)
-    {
-        return Color.Parse("#2B8A58");
     }
 
     private static void DrawBitmap(DrawingContext context, Bitmap icon, Point topLeft, double size)

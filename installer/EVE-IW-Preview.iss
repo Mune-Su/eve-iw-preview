@@ -48,7 +48,6 @@ LicenseFile=..\LICENSE
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\publish-installer\Data\*"; DestDir: "{app}\Data"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD-PARTY-NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -60,6 +59,10 @@ Name: "desktopicon"; Description: "Create a desktop icon"; Flags: unchecked
 [Icons]
 Name: "{autoprograms}\EVE-IW-Preview"; Filename: "{app}\EVE-IW-Preview.exe"
 Name: "{autodesktop}\EVE-IW-Preview"; Filename: "{app}\EVE-IW-Preview.exe"; Tasks: desktopicon
+
+[InstallDelete]
+; The HISA SDE databases that older builds shipped under Data\ are no longer read by the app.
+Type: filesandordirs; Name: "{app}\Data"
 
 [Run]
 Filename: "{app}\EVE-IW-Preview.exe"; Description: "Start EVE-IW-Preview"; Flags: nowait postinstall skipifsilent

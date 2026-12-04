@@ -279,11 +279,9 @@ public sealed class AppSettings
     public bool DefaultIntelChannelSeeded { get; set; } = false;
     /// <summary>Show the solar system next to the name on each thumbnail (read from the Local chat log).</summary>
     public bool ShowSystemName { get; set; } = false;
-    /// <summary>New Eden map style: 1 IronWorks, 2 DOTLAN-like, 3 EVE Nexus, 4 circuit neon, 5 HISA default, 6 HISA region detail. One per profile.</summary>
-    public int MapVersion { get; set; } = 1;
-    /// <summary>V5 HISA styles: colour each system by its security status and show the value on the label.</summary>
+    /// <summary>Map window header filter: colour each system by its security status and show the value on the label.</summary>
     public bool MapSecurityColoring { get; set; } = true;
-    /// <summary>Ansiblex bridge links the V5 map draws between systems: one pair per entry, "System A - System B".</summary>
+    /// <summary>Ansiblex bridge links the map draws between systems: one pair per entry, "System A - System B".</summary>
     public List<string> AnsiblexBridges { get; set; } = new();
     /// <summary>Sov upgrades for the map, one system per entry: "SYSTEM <- Upgrade Name 3, Upgrade Name 2".</summary>
     public List<string> SovUpgrades { get; set; } = new();

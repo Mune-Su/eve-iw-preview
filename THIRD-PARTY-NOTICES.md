@@ -9,11 +9,10 @@ A copy of the HISA map rendering source is vendored under
 `84a99dcc8d575498129a07d53be23d442e559d24` (HISA `main`, December 2026) and adapted to use this app's
 Avalonia asset URI. HISA icons are copied to `src/AUTZ.IronWorks.Preview/Assets/Icons/`.
 
-HISA's map data is also used: the 2D map positions of each system (from HISA's `eve-hk-sde.db`, built from
-CCP's static data) and HISA's hand-made region layouts (from `solarSystemsStaticData.db`) are included under
-`src/AUTZ.IronWorks.Preview/Data/`. Map V5.0 and V5.1 read them through HISA's map data service
-(`ThirdParty/HISA/Hisa.MapData/`, adapted to drop HISA's live overlay services). MIT licence,
-Copyright (c) 2026 Crytopox.
+HISA's map data is also used: the 2D map positions of each system (derived from HISA's `eve-hk-sde.db`,
+built from CCP's static data) and HISA's hand-made region layouts (derived from
+`solarSystemsStaticData.db`) are included as `src/AUTZ.IronWorks.Preview/Assets/Universe/hisa-map.json`.
+MIT licence, Copyright (c) 2026 Crytopox.
 
 HISA is licensed under the MIT License:
 

@@ -46,7 +46,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="ThirdParty\HISA\Hisa.Rendering\Hisa.Rendering.csproj" />
-    <ProjectReference Include="ThirdParty\HISA\Hisa.MapData\Hisa.MapData.csproj" />
   </ItemGroup>
 
   <!-- Avalonia assets. HISA map icons keep their original names and are exposed under avares://EVE-IW-Preview/Assets/Icons. -->
@@ -61,20 +60,9 @@
     <EmbeddedResource Include="Assets\Sounds\*.wav" LogicalName="IWSound.%(Filename).wav" />
   </ItemGroup>
 
-  <!-- HISA's map databases (MIT, see THIRD-PARTY-NOTICES.md). They stay next to the app because SQLite opens them as
-       files, so they must not be bundled into the single-file executable. -->
-  <ItemGroup>
-    <Content Include="Data\*.db">
-      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-      <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
-      <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
-    </Content>
-  </ItemGroup>
-
   <!-- Offline New Eden snapshots, regenerated only when preparing an app update. -->
   <ItemGroup>
     <EmbeddedResource Include="Assets\Universe\universe.json" LogicalName="IWUniverse.json" />
-    <EmbeddedResource Include="Assets\Universe\universe-nexus.json" LogicalName="IWNexusUniverse.json" />
     <!-- HISA's 2D map positions and hand-made region layouts (MIT, see THIRD-PARTY-NOTICES.md) -->
     <EmbeddedResource Include="Assets\Universe\hisa-map.json" LogicalName="IWHisaMap.json" />
   </ItemGroup>

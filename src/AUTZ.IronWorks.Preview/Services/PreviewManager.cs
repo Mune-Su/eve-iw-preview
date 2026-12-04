@@ -135,12 +135,12 @@ public sealed class PreviewManager : IDisposable
     public AppState State => _state;
     public string LogStatus => _logs.Status;
 
-    /// <summary>Saves the selected New Eden map style on the active profile.</summary>
-    public void SaveMapVersion(int version) =>
-        Persist(s => s.MapVersion = Math.Clamp(version, (int)MapVersion.V1, (int)MapVersion.V5_1));
-
-    /// <summary>Saves the V5 "colour by security" toggle on the active profile.</summary>
+    /// <summary>Saves the map window's security filter (Filter dropdown in the header) on the active profile.</summary>
     public void SaveMapSecurityColoring(bool on) => Persist(s => s.MapSecurityColoring = on);
+
+    /// <summary>Saves the map window's sov-upgrade filter (Filter dropdown) on the active profile. Same flag the
+    /// Settings > Intel "Show icons on map" checkbox writes, so the two stay one source of truth.</summary>
+    public void SaveShowSovIconsOnMap(bool on) => Persist(s => s.ShowSovIconsOnMap = on);
 
     /// <summary>Saves the user's ansiblex bridge list on the active profile (one "A - B" pair per entry).</summary>
     public void SaveAnsiblexBridges(IEnumerable<string> bridges) =>

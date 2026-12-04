@@ -29,7 +29,7 @@ internal static class MapTypography
             return channel <= 0.04045 ? channel / 12.92 : Math.Pow((channel + 0.055) / 1.055, 2.4);
         }
         static double Luminance(Color value) => 0.2126 * Channel(value.R) + 0.7152 * Channel(value.G) + 0.0722 * Channel(value.B);
-        var background = Color.Parse("#101722");
+        var background = Color.Parse("#0C0C0E");
         var candidate = color;
         for (var step = 1; step <= 20 && (Luminance(candidate) + 0.05) / (Luminance(background) + 0.05) < 4.5; step++)
         {
