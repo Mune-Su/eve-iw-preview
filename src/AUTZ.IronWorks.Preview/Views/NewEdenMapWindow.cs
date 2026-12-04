@@ -37,13 +37,13 @@ internal sealed class NewEdenMapWindow : Window
     private static readonly IReadOnlySet<int> DimmedRegions = new HashSet<int> { 10000017, 10000019 };
 
     private readonly PreviewManager? _manager;
-    private readonly MapControl _map = new();
+    private readonly MapControl _map = new() { NodePaletteBrightness = 0.81 };
     private readonly TextBox _search = new() { Width = 150, Height = 22, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), Classes = { "compact" } };
     private readonly ToggleButton _filterButton = new() { Width = 132, Height = 22, FontSize = 11, Padding = new Thickness(8, 2), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
     private readonly CheckBox _filterSecurity = new() { Content = "Security Status", FontSize = 11, Classes = { "compact" } };
     private readonly CheckBox _filterSov = new() { Content = "Sov Upgrades", FontSize = 11, Classes = { "compact" } };
     private readonly Slider _zoomSlider = new() { Width = 96, Minimum = 0, Maximum = 1, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _zoomText = new() { Text = "100%", FontSize = 10, MinWidth = 32, TextAlignment = TextAlignment.Right, Foreground = LegendMuted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+    private readonly TextBlock _zoomText = new() { Text = "0%", FontSize = 10, MinWidth = 32, TextAlignment = TextAlignment.Right, Foreground = LegendMuted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
     private readonly TextBlock _findFeedback = new() { FontSize = 11, IsVisible = false, MaxWidth = 240, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = LegendMuted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
     private readonly DispatcherTimer _feedbackTimer = new() { Interval = TimeSpan.FromSeconds(4) };
     private readonly DispatcherTimer _characterTimer = new() { Interval = TimeSpan.FromSeconds(2) };
@@ -244,6 +244,7 @@ internal sealed class NewEdenMapWindow : Window
             : MapNodeColorMode.None;
         _map.ShowIndicatorSecurityStatus = showSecurity;
         _map.ShowIndicatorSovUpgradeIcon = showSov;
+        _map.InfoBoxShowSovUpgradeIcon = showSov;
     }
 
     private void FilterChanged()
@@ -310,6 +311,9 @@ internal sealed class NewEdenMapWindow : Window
         _bridges = IntelImport.ToLinks(s?.AnsiblexBridges);
         _sovSource = s?.SovUpgrades;
         _sovBySystem = IntelImport.ToSov(s?.SovUpgrades);
+        ToolTip.SetTip(_filterSov, _sovBySystem.Count == 0
+            ? "Import a Sov list in Intel Settings."
+            : $"Sov upgrades loaded for {_sovBySystem.Count} systems.");
         Log.Debug("MAP", $"Ansiblex bridges loaded: {_bridges.Count}; sov systems: {_sovBySystem.Count}");
     }
 
@@ -319,7 +323,6 @@ internal sealed class NewEdenMapWindow : Window
         _map.AnsiblexLinks = _bridges;
         _map.ShowAnsiblexNetwork = s?.ShowAnsiblexOnMap != false && _bridges.Count > 0;
         _map.AnsiblexLinkOpacityPercent = Math.Clamp(s?.AnsiblexOpacity ?? 70, 10, 100);
-        _map.ShowIndicatorSovUpgradeIcon = s?.ShowSovIconsOnMap != false;
     }
 
     /// <summary>Picks up a new import or display change from Settings without reopening the map.</summary>
@@ -564,23 +567,26 @@ internal sealed class NewEdenMapWindow : Window
         if (current <= 0) return;
         double factor = target / current;
         if (Math.Abs(factor - 1.0) > 1e-6) _map.ZoomBy(factor);
-        _zoomText.Text = FormatZoom(target);
+        _zoomText.Text = FormatZoom(SliderAtZoom(_map.GetViewportState().Zoom));
     }
 
     /// <summary>Reads the real zoom back into the slider, unless the user is dragging it right now.</summary>
     private void SyncZoomBar()
     {
-        var (min, max) = _map.GetZoomRange();
-        double zoom = _map.GetViewportState().Zoom;
-        if (max > min && min > 0)
-        {
-            double value = Math.Clamp(Math.Log(zoom / min) / Math.Log(max / min), 0, 1);
-            _syncingZoom = true;
-            _zoomSlider.Value = value;
-            _syncingZoom = false;
-        }
+        if (_zoomDragging) return;
+        double value = SliderAtZoom(_map.GetViewportState().Zoom);
+        _syncingZoom = true;
+        _zoomSlider.Value = value;
+        _syncingZoom = false;
+        _zoomText.Text = FormatZoom(value);
+    }
 
-        if (!_zoomDragging) _zoomText.Text = FormatZoom(zoom);
+    private double SliderAtZoom(double zoom)
+    {
+        var (min, max) = _map.GetZoomRange();
+        return zoom > 0 && max > min && min > 0
+            ? Math.Clamp(Math.Log(zoom / min) / Math.Log(max / min), 0, 1)
+            : 0;
     }
 
     private static string FormatZoom(double zoom) => $"{Math.Round(zoom * 100)}%";

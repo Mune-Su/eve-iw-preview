@@ -19,7 +19,8 @@ internal static class IntelImport
     private static readonly Regex MoonSuffix = new(@"@\s*\d+\s*-\s*\d+", RegexOptions.Compiled);
     private static readonly Regex Splitter = new(@"[\s,;|»«→←↔⟷<>]+|-{2,}>?", RegexOptions.Compiled);
     private static readonly Regex OfflineWord = new(@"\boffline\b", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex UpgradeTier = new(@"^(.*?)\s+(\d)$", RegexOptions.Compiled);
+    private static readonly Regex UpgradeTier = new(@"^(.*?)\s+(?:T(?:ier\s*)?)?([1-3])$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+    private static readonly Regex SovArrow = new(@"<-|\u2190|&lt;-", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
     private static Dictionary<int, string>? _regionBySystem;
 
@@ -68,16 +69,20 @@ internal static class IntelImport
         int skipped = 0;
         foreach (string raw in (text ?? "").Split('\n'))
         {
-            int arrow = raw.IndexOf("<-", StringComparison.Ordinal);
-            if (arrow < 0) continue;
-            string left = raw[..arrow].Trim();
+            var arrow = SovArrow.Match(raw);
+            if (!arrow.Success) continue;
+            string left = raw[..arrow.Index].Trim();
             left = left.Length == 0 ? left : left.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Last();
             if (!TryCanonical(left, out var system)) { skipped++; continue; }
-            var ups = raw[(arrow + 2)..].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            var ups = raw[(arrow.Index + arrow.Length)..].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .Where(u => u.Length > 0).ToList();
             if (ups.Count == 0) { skipped++; continue; }
             if (!bySystem.TryGetValue(system.Id, out var entry)) bySystem[system.Id] = entry = (system.Name, new List<string>());
-            foreach (string u in ups) if (!entry.Ups.Contains(u, StringComparer.OrdinalIgnoreCase)) entry.Ups.Add(u);
+            foreach (string u in ups)
+            {
+                string normalized = UpgradeTier.Replace(Regex.Replace(u, @"\s+", " "), "$1 $2");
+                if (!entry.Ups.Contains(normalized, StringComparer.OrdinalIgnoreCase)) entry.Ups.Add(normalized);
+            }
         }
         var lines = bySystem.Values.Select(v => v.Name + " <- " + string.Join(", ", v.Ups)).ToList();
         return new SovResult(lines, skipped);

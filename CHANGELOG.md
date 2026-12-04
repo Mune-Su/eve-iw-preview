@@ -1,5 +1,9 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.9 - Intel Scanner and map fixes
+- Intel Scanner: show each report on its own row and scroll once per update.
+- New Eden Map: darken system dots and show zoom from 0% to 100%.
+- Sov upgrades: prioritize existing icons and accept pasted left arrows.
 ## v0.20.8 - Jabber status build fix
 - Jabber: fix the room status build error.
 ## v0.20.7 - Jabber status

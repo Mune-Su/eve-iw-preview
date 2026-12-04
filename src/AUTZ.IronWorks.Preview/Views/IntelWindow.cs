@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Controls.Primitives;
 using Avalonia.Media;
 using Avalonia.Threading;
 using AUTZ.IronWorks.Preview.Core;
@@ -19,10 +20,6 @@ internal sealed class IntelWindow : Window
     {
         public string Category { get; set; } = "";
         public int Id { get; set; }
-    }
-    private sealed class FeedEntry
-    {
-        public TextBlock Block { get; init; } = new();
     }
     private static readonly string CacheFile = Path.Combine(AppInfo.DataFolder, "intel-id-cache.json");
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(25) };
@@ -45,9 +42,14 @@ internal sealed class IntelWindow : Window
     private readonly Queue<string> _seenOrder = new();
     private readonly List<string> _channels = new();
     private readonly Dictionary<string, IdLink?> _ids = new(StringComparer.OrdinalIgnoreCase);
-    private readonly List<FeedEntry> _entries = new();
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(2) };
-    private readonly ListBox _feed = new();
+    private const int FeedLimit = 500;
+    private readonly StackPanel _feedRows = new();
+    private readonly ScrollViewer _feed = new()
+    {
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+    };
     private bool _polling;
     public IntelWindow(AppSettings? settings = null)
     {
@@ -63,9 +65,8 @@ internal sealed class IntelWindow : Window
         }
         catch { }
         var root = new DockPanel { Margin = new Thickness(12) };
-        _feed.Foreground = IronTheme.Text;
         _feed.Background = IronTheme.Get("BrushInput", Brushes.Black);
-        _feed.BorderThickness = new Thickness(0);
+        _feed.Content = _feedRows;
         root.Children.Add(_feed); Content = root;
         Loaded += (_, _) => { if (Tag as string != "iron-chrome") { Tag = "iron-chrome"; IronWindowChrome.Attach(this, "Intel Scanner"); } };
         PopoutLayout.Track("Intel", this);
@@ -254,7 +255,6 @@ internal sealed class IntelWindow : Window
         if (intel.EndsWith("clr", StringComparison.OrdinalIgnoreCase) || intel.Length == 0) intel = "clear";
 
         var block = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = IronTheme.Text, Margin = new Thickness(0, 0, 0, 5) };
-        var entry = new FeedEntry { Block = block };
         block.Lines().Add(TextRun($"[{time:HH:mm:ss}] {Sender(line)}  ", IronTheme.Muted));
         block.Lines().Add(TextRun(channel, IronTheme.Accent, FontWeight.SemiBold));
         if (system is not null)
@@ -268,15 +268,8 @@ internal sealed class IntelWindow : Window
         }
         block.Lines().Add(TextRun("  INTEL: ", IronTheme.Muted));
         AddLinkedText(block, intel);
-        _entries.Add(entry);
-        _feed.Items.Add(block);          // oldest first: the feed reads in the same order as the log
-        while (_entries.Count > 500)
-        {
-            var old = _entries[0];
-            _entries.RemoveAt(0);
-            _feed.Items.Remove(old.Block);
-        }
-        _feed.ScrollIntoView(block);
+        _feedRows.Children.Add(block); // Oldest first, as in the log.
+        if (_feedRows.Children.Count > FeedLimit) _feedRows.Children.RemoveAt(0);
     }
     private async Task Poll()
     {
@@ -332,7 +325,12 @@ internal sealed class IntelWindow : Window
                 if (!string.IsNullOrWhiteSpace(system)) names.Add(system);
             }
             await ResolveAsync(names);
-            foreach (var item in pending.OrderBy(x => x.Time)) InsertEntry(item.Channel, item.Line, item.Time);
+            bool followLatest = _feedRows.Children.Count == 0 ||
+                _feed.Offset.Y >= _feed.Extent.Height - _feed.Viewport.Height - 8;
+            foreach (var item in pending.OrderBy(x => x.Time).TakeLast(FeedLimit))
+                InsertEntry(item.Channel, item.Line, item.Time);
+            if (followLatest)
+                Dispatcher.UIThread.Post(new Action(() => _feed.ScrollToEnd()), DispatcherPriority.Loaded);
             SaveCache();
             Log.Debug("INTEL", "new unique chat lines=" + pending.Count);
         }
@@ -343,4 +341,3 @@ internal sealed class IntelWindow : Window
         finally { _polling = false; }
     }
 }
-

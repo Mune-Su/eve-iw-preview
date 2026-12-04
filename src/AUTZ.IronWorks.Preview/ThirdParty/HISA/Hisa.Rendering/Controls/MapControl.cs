@@ -193,6 +193,8 @@ public sealed partial class MapControl : Control
     private static readonly Lazy<Bitmap?> QuestionMarkIcon = new(() => LoadIcon("question-mark.png"));
     private static readonly Lazy<Bitmap?> JumpRangeInRangeIcon = new(() => LoadIcon("jumpRange_onRange.png"));
     private static readonly Lazy<Bitmap?> JumpRangeOutRangeIcon = new(() => LoadIcon("jumpRange_outRange.png"));
+    public double NodePaletteBrightness { get; init; } = 1.0;
+
     private static readonly Dictionary<string, Lazy<Bitmap?>> SovUpgradeIcons = new(StringComparer.OrdinalIgnoreCase);
 
     public static readonly StyledProperty<MapGraph?> GraphProperty =
@@ -3522,7 +3524,7 @@ public sealed partial class MapControl : Control
             var hasImportantIndicator =
                 (ShowUserSystemMarks && UserSystemMarksByNodeId?.ContainsKey(node.Id) == true) ||
                 (IntelHostileScoresByNodeId?.TryGetValue(node.Id, out var hostileScore) == true && hostileScore > 0) ||
-                _jumpRouteOrderByNodeId.ContainsKey(node.Id);
+                _jumpRouteOrderByNodeId.ContainsKey(node.Id) || HasVisibleSovUpgrade(node);
             var priority = isSelected || isSearchHighlighted ? 0 : hasImportantIndicator ? 1 : 2;
             candidates.Add(new UniverseLabelCandidate(node.Id, point,
                 MeasureIndicatorLabelSize(node), radius, priority));
@@ -3544,7 +3546,8 @@ public sealed partial class MapControl : Control
                             (_searchHighlightedConstellationId is not null && node.ConstellationId == _searchHighlightedConstellationId) ||
                             (_searchHighlightedRegionId is not null && node.RegionId == _searchHighlightedRegionId);
                 var dimmed = !litUp && IsDimmedRegionNode(node);
-                var alpha = litUp ? 1.0 : fadeAlpha * (dimmed ? DimmedRegionOpacity : 1.0);
+                var alpha = (litUp || (showOrdinaryLabels && HasVisibleSovUpgrade(node)) ? 1.0 : fadeAlpha) *
+                            (dimmed ? DimmedRegionOpacity : 1.0);
                 if (alpha >= 0.999)
                 {
                     DrawIndicatorLabel(context, node, placement.Origin);
@@ -5733,7 +5736,7 @@ public sealed partial class MapControl : Control
 
     private Color GetNodeBaseColor(MapNode node, MapNodeColorMode mode)
     {
-        return mode switch
+        var color = mode switch
         {
             MapNodeColorMode.Security => MapTypography.ReadableColor(GetSecurityColor(node)),
             MapNodeColorMode.Hostiles => GetIntelHostileColorForNode(node.Id),
@@ -5754,6 +5757,10 @@ public sealed partial class MapControl : Control
             MapNodeColorMode.AnsiblexZone => GetAnsiblexZoneColor(node),
             _ => Color.Parse("#98A6B8")
         };
+        var brightness = NodePaletteBrightness;
+        return brightness == 1.0 ? color : Color.FromArgb(color.A,
+            (byte)Math.Round(color.R * brightness), (byte)Math.Round(color.G * brightness),
+            (byte)Math.Round(color.B * brightness));
     }
 
     private Color GetActivityHeatColor(MapNodeColorMode mode, int value)
@@ -6681,6 +6688,10 @@ public sealed partial class MapControl : Control
         return lazy.Value;
     }
 
+    private bool HasVisibleSovUpgrade(MapNode node) => ShowIndicatorSovUpgradeIcon &&
+        node.SovUpgrades.Count > 0 && (IndicatorSovUpgradeFilterKeys is null ||
+            GetVisibleSovUpgrades(node.SovUpgrades, IndicatorSovUpgradeFilterKeys).Any());
+
     private static IEnumerable<SovUpgradeEntry> GetVisibleSovUpgrades(
         IReadOnlyList<SovUpgradeEntry> upgrades,
         IEnumerable<string>? selectedKeys)
@@ -6711,7 +6722,14 @@ public sealed partial class MapControl : Control
     {
         try
         {
-            var uri = new Uri($"avares://EVE-IW-Preview/Assets/Icons/SOV Upgrades/{fileName}");
+            var folder = new Uri("avares://EVE-IW-Preview/Assets/Icons/SOV%20Upgrades/");
+            Uri? uri = new Uri(folder, Uri.EscapeDataString(fileName));
+            if (!AssetLoader.Exists(uri, null))
+            {
+                uri = AssetLoader.GetAssets(folder, null).FirstOrDefault(asset =>
+                    string.Equals(Uri.UnescapeDataString(asset.Segments[^1]), fileName, StringComparison.OrdinalIgnoreCase));
+                if (uri is null) return null;
+            }
             using var stream = AssetLoader.Open(uri);
             return new Bitmap(stream);
         }
