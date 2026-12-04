@@ -436,8 +436,8 @@ internal sealed class JabberChatWindow : Window
         SelectConversation(fallback, false);
     }
     private static string TimeStamp(DateTime time) => time.Date == DateTime.Today
-        ? time.ToString("[HH:mm]", CultureInfo.InvariantCulture)
-        : time.ToString("[MMM dd HH:mm]", CultureInfo.InvariantCulture);
+        ? time.ToString("[HH:mm:ss]", CultureInfo.InvariantCulture)
+        : time.ToString("[MMM dd HH:mm:ss]", CultureInfo.InvariantCulture);
     private string AuthorName(string author)
     {
         // Room nicks are already the real username; keep their exact spelling (e.g. xiopa_charante).
@@ -523,3 +523,4 @@ internal sealed class JabberChatWindow : Window
         };
     }
 }
+

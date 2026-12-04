@@ -252,14 +252,14 @@ internal sealed class IntelWindow : Window
         block.Lines().Add(TextRun(channel, IronTheme.Accent, FontWeight.SemiBold));
         if (system is not null)
         {
-            block.Lines().Add(TextRun("  SYSTEM: ", IronTheme.Info, FontWeight.SemiBold));
+            block.Lines().Add(new Run("  "));
             var systemLink = SystemLink(system);
             if (systemLink is not null)
                 AddLink(block.Lines(), system, KillUri(systemLink));
             else
                 block.Lines().Add(TextRun(system, IronTheme.Info, FontWeight.SemiBold));
         }
-        block.Lines().Add(TextRun("  INTEL: ", IronTheme.Muted));
+        block.Lines().Add(new Run("  "));
         AddLinkedText(block, intel);
         _feedRows.Children.Add(block); // Oldest first, as in the log.
         if (_feedRows.Children.Count > FeedLimit) _feedRows.Children.RemoveAt(0);
@@ -296,3 +296,4 @@ internal sealed class IntelWindow : Window
         finally { _polling = false; }
     }
 }
+

@@ -84,13 +84,15 @@ internal sealed class NewEdenMapWindow : Window
         catch (Exception ex) { Log.Debug("MAP", "zKillboard: " + ex.Message); }
         finally { _readingKills = false; }
     }
-    private readonly MapControl _map = new() { NodePaletteBrightness = 0.81 };
+    private readonly MapControl _map = new() { NodePaletteBrightness = 0.81, UseIntelZoomDetailBands = true };
     private readonly TextBox _search = new() { Width = 150, Height = 22, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), Classes = { "compact" } };
     private readonly ToggleButton _filterButton = new() { Width = 132, Height = 22, FontSize = 11, Padding = new Thickness(8, 2), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(6, 0, 0, 0) };
     private readonly CheckBox _filterSecurity = new() { Content = "Security Status", FontSize = 11, Classes = { "compact" } };
     private readonly CheckBox _filterSov = new() { Content = "Sov Upgrades", FontSize = 11, Classes = { "compact" } };
-    private readonly Slider _zoomSlider = new() { Width = 96, Minimum = 0, Maximum = 1, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _zoomText = new() { Text = "0%", FontSize = 10, MinWidth = 32, TextAlignment = TextAlignment.Right, Foreground = LegendMuted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+    private readonly Slider _zoomSlider = new() { Width = 28, Height = 200, Minimum = 0, Maximum = 100,
+        Orientation = Orientation.Vertical, HorizontalAlignment = HorizontalAlignment.Center,
+        SmallChange = 5, LargeChange = 5, TickFrequency = 5, IsSnapToTickEnabled = true };
+    private readonly TextBlock _zoomText = new() { Text = "0%", FontSize = 10, MinWidth = 32, TextAlignment = TextAlignment.Center, Foreground = LegendMuted };
     private readonly TextBlock _findFeedback = new() { FontSize = 11, IsVisible = false, MaxWidth = 240, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = LegendMuted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
     private readonly DispatcherTimer _feedbackTimer = new() { Interval = TimeSpan.FromSeconds(4) };
     private readonly DispatcherTimer _characterTimer = new() { Interval = TimeSpan.FromSeconds(2) };
@@ -583,12 +585,12 @@ internal sealed class NewEdenMapWindow : Window
     private Control BuildZoomBar()
     {
         _zoomSlider.Foreground = LegendMuted;
-        _zoomSlider.AddHandler(InputElement.PointerPressedEvent, (_, _) => _zoomDragging = true, RoutingStrategies.Bubble);
-        _zoomSlider.AddHandler(InputElement.PointerReleasedEvent, (_, _) => _zoomDragging = false, RoutingStrategies.Bubble);
+        _zoomSlider.AddHandler(InputElement.PointerPressedEvent, (_, _) => _zoomDragging = true, RoutingStrategies.Tunnel);
+        _zoomSlider.AddHandler(InputElement.PointerReleasedEvent, (_, _) => _zoomDragging = false, RoutingStrategies.Tunnel);
         _zoomSlider.AddHandler(InputElement.PointerCaptureLostEvent, (_, _) => _zoomDragging = false, RoutingStrategies.Bubble);
         _zoomSlider.ValueChanged += (_, _) => ApplyZoomTarget();
 
-        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var row = new StackPanel { Orientation = Orientation.Vertical, Spacing = 5 };
         row.Children.Add(_zoomText);
         row.Children.Add(_zoomSlider);
 
@@ -606,11 +608,11 @@ internal sealed class NewEdenMapWindow : Window
         };
     }
 
-    /// <summary>Slider position (0..1) to zoom, logarithmically so each step is a ratio rather than a span.</summary>
+    /// <summary>Slider position (0..100) to zoom, logarithmically so each step is a ratio rather than a span.</summary>
     private double ZoomAtSlider(double value)
     {
         var (min, max) = _map.GetZoomRange();
-        return min * Math.Pow(max / min, Math.Clamp(value, 0, 1));
+        return min * Math.Pow(max / min, Math.Clamp(value / 100, 0, 1));
     }
 
     /// <summary>Pushes the slider's target zoom onto the map, about the view centre like the wheel does.</summary>
@@ -622,27 +624,20 @@ internal sealed class NewEdenMapWindow : Window
         if (current <= 0) return;
         double factor = target / current;
         if (Math.Abs(factor - 1.0) > 1e-6) _map.ZoomBy(factor);
-        _zoomText.Text = FormatZoom(SliderAtZoom(_map.GetViewportState().Zoom));
+        _zoomText.Text = FormatZoom(_map.GetIntelZoomPercent());
     }
 
     /// <summary>Reads the real zoom back into the slider, unless the user is dragging it right now.</summary>
     private void SyncZoomBar()
     {
         if (_zoomDragging) return;
-        double value = SliderAtZoom(_map.GetViewportState().Zoom);
+        double value = _map.GetIntelZoomPercent();
         _syncingZoom = true;
         _zoomSlider.Value = value;
         _syncingZoom = false;
         _zoomText.Text = FormatZoom(value);
     }
 
-    private double SliderAtZoom(double zoom)
-    {
-        var (min, max) = _map.GetZoomRange();
-        return zoom > 0 && max > min && min > 0
-            ? Math.Clamp(Math.Log(zoom / min) / Math.Log(max / min), 0, 1)
-            : 0;
-    }
-
-    private static string FormatZoom(double zoom) => $"{Math.Round(zoom * 100)}%";
+    private static string FormatZoom(double zoom) => $"{zoom:0}%";
 }
+
