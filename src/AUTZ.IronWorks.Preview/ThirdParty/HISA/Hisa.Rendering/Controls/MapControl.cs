@@ -99,8 +99,8 @@ public sealed partial class MapControl : Control
 
     // Character presence: an orange ring marks any system holding your characters, green marks
     // the active character's system (matches the map legend).
-    private static readonly Pen CharacterPresenceRingPen = new(new ImmutableSolidColorBrush(Color.Parse("#FF9C35")), 3.5);
-    private static readonly Pen ActiveCharacterRingPen = new(new ImmutableSolidColorBrush(Color.Parse("#5FFF91")), 3.5);
+    private static readonly Pen CharacterPresenceRingPen = new(new ImmutableSolidColorBrush(Color.Parse("#F97316")), 2.0);
+    private static readonly Pen ActiveCharacterRingPen = new(new ImmutableSolidColorBrush(Color.Parse("#4ADE80")), 2.0);
 
     private static readonly IBrush SelectedBrush = new ImmutableSolidColorBrush(Color.Parse("#E8B75E"));
     private static readonly IBrush HoveredBrush = new ImmutableSolidColorBrush(Color.Parse("#7CC8FF"));
@@ -1828,48 +1828,6 @@ public sealed partial class MapControl : Control
         return brush;
     }
 
-    public bool UseIntelZoomDetailBands { get; init; }
-
-    public int GetIntelZoomPercent()
-    {
-        var (min, max) = GetZoomRange();
-        if (_zoom <= 0 || max <= min) return 0;
-        var percent = 100 * Math.Log(_zoom / min) / Math.Log(max / min);
-        return (int)Math.Clamp(Math.Floor(percent + 1e-8), 0, 100);
-    }
-
-    private bool HasReducedIntelDetail => UseIntelZoomDetailBands && GetIntelZoomPercent() < 60;
-
-    private void DrawReducedIntelMap(DrawingContext context, Rect bounds, bool showGates)
-    {
-        if (Graph is not { } graph) return;
-        context.FillRectangle(BackgroundBrush, bounds);
-        using (context.PushOpacity(showGates ? 0.55 : 1.0))
-        {
-            if (showGates)
-            {
-                foreach (var link in graph.Links)
-                {
-                    if (!_nodeIndexById.TryGetValue(link.FromId, out var fromIndex) ||
-                        !_nodeIndexById.TryGetValue(link.ToId, out var toIndex)) continue;
-                    var from = _screenPositions[fromIndex];
-                    var to = _screenPositions[toIndex];
-                    if (!IsSegmentPotentiallyVisible(from, to, bounds, 16)) continue;
-                    context.DrawLine(GetLinkPen(LinksPen, SameConstellationPen, SameRegionPen, CrossRegionPen, link, _nodeById), from, to);
-                }
-            }
-            for (var i = 0; i < graph.Nodes.Count; i++)
-            {
-                var point = _screenPositions[i];
-                if (!IsPointVisible(point, bounds, 12)) continue;
-                var node = graph.Nodes[i];
-                var radius = GetMapNodeRadius(false, false);
-                DrawMapNodeBody(context, GetCachedBrush(GetNodeBaseColor(node, NodeColorMode)), NodeOutlinePen, point, radius, node);
-            }
-        }
-        if (!showGates) DrawUniverseRegionLabels(context);
-    }
-
     public override void Render(DrawingContext context)
     {
         RefreshGraphLocalCaches();
@@ -1890,14 +1848,6 @@ public sealed partial class MapControl : Control
         }
 
         PrepareVisibleState(bounds);
-        if (HasReducedIntelDetail)
-        {
-            _sovUpgradeIconHitTargets.Clear();
-            _systemMarkClusterHits.Clear();
-            DrawReducedIntelMap(context, bounds, GetIntelZoomPercent() >= 40);
-            DrawReportOverlays(context); // Clear hit targets and stop the overlay timer below 60%.
-            return;
-        }
         if (UseUniverseFastPath())
         {
             RenderUniverseFast(context, bounds);
@@ -3809,7 +3759,7 @@ public sealed partial class MapControl : Control
 
     // Region names stay up at every zoom, like the in-game map keeps them while you descend.
     private bool ShouldShowUniverseRegionLabels() =>
-        ViewMode == MapViewMode.Universe && (UseIntelZoomDetailBands || _zoom >= UniverseRegionLabelMinZoom);
+        ViewMode == MapViewMode.Universe && _zoom >= UniverseRegionLabelMinZoom;
 
     private double GetUniverseRegionLabelZoomProgress()
     {
@@ -8097,5 +8047,4 @@ public sealed partial class MapControl : Control
         public void Dispose() => Bitmap?.Dispose();
     }
 }
-
 

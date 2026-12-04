@@ -166,7 +166,7 @@ public sealed partial class MapControl
         _messageHits.Clear();
         _hasVisibleMarquee = false;
         _reportMarkerHits.Clear();
-        if (!HasReducedIntelDetail && Graph is not null && ViewMode != MapViewMode.UniverseRegions)
+        if (Graph is not null && ViewMode != MapViewMode.UniverseRegions)
         {
             DrawReportMarkers(context);
             DrawNodeOverlays(context);
@@ -419,4 +419,3 @@ public sealed partial class MapControl
         return view is null ? null : _intelOverlayLinks.LastOrDefault(link => link.NodeId == view.NodeId && link.Bounds.Contains(point)).Url;
     }
 }
-

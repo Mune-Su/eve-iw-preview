@@ -11,9 +11,6 @@ internal static class Changelog
 {
     public static readonly ChangelogEntry[] Entries =  
       {
-        new("0.20.13", "Map report rings", new[] { "Map: thick glowing report rings, nearby ship-class brackets, brighter character rings, and centre at 40% on active character system changes." }),
-        new("0.20.12", "Map toolbar and legend", new[] { "Map: compact search, filter and focus icons beside the title; floating menus; legend top-left; no Reset." }),
-        new("0.20.11", "Scanner, Jabber and map zoom fixes", new[] { "Intel Scanner: remove SYSTEM and INTEL labels while keeping links.", "Jabber: show seconds in visible chat timestamps.", "New Eden Map: use a taller vertical zoom slider with 5% steps.", "New Eden Map: show system dots and region labels below 40%, dim systems and gates at 40-59%, and full detail from 60%." }),
         new("0.20.10", "Intel and zKillboard map markers", new[] { "Map: show recent Intel Scanner reports with ship brackets and hover details without the reporter name.", "Map: show zKillboard losses with one marker style for player and NPC kills; hover for the cause and killmail details." }),
         new("0.20.9", "Intel Scanner and map fixes", new[] { "Intel Scanner: show each report on its own row and scroll once per update.", "New Eden Map: darken system dots and show zoom from 0% to 100%.", "Sov upgrades: prioritize existing icons and accept pasted left arrows." }),
         new("0.20.8", "Jabber status build fix", new[] { "Jabber: fix the room status build error." }),
@@ -597,5 +594,3 @@ internal static class Changelog
         })
     };
 }
-
-

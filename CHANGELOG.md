@@ -1,14 +1,5 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
-## v0.20.13 - Map report rings
-- Map: thick glowing report rings, nearby ship-class brackets, brighter character rings, and centre at 40% on active character system changes.
-## v0.20.12 - Map toolbar and legend
-- Map: compact search, filter and focus icons beside the title; floating menus; legend top-left; no Reset.
-## v0.20.11 - Scanner, Jabber and map zoom fixes
-- Intel Scanner: remove SYSTEM and INTEL labels while keeping links.
-- Jabber: show seconds in visible chat timestamps.
-- New Eden Map: use a taller vertical zoom slider with 5% steps.
-- New Eden Map: show system dots and region labels below 40%, dim systems and gates at 40-59%, and full detail from 60%.
 ## v0.20.10 - Intel and zKillboard map markers
 - Map: show recent Intel Scanner reports with ship brackets and hover details without the reporter name.
 - Map: show zKillboard losses with one marker style for player and NPC kills; hover for the cause and killmail details.
@@ -743,5 +734,3 @@ Every version of EVE-IW-Preview, newest first. The app shows the same list under
 
 - AUTZ IronWorks emblem for the exe, tray and windows.
 - Drag the bottom-right corner to resize, colour pickers, and updates that never touch a running app.
-
-
