@@ -1263,7 +1263,7 @@ public sealed partial class MapControl : Control
         ClipToBounds = true;
         _linkAnimationTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(40), DispatcherPriority.Render, (_, _) =>
         {
-            if (SuspendAnimations || (!ShouldAnimateAnyLink() && !HasAnimatedIntelRings()))
+            if (SuspendAnimations || (!ShouldAnimateAnyLink() && !HasAnimatedIntelRings() && !HasAnimatedReportMarkers()))
             {
                 _linkAnimationTimer?.Stop();
                 return;
@@ -1345,6 +1345,8 @@ public sealed partial class MapControl : Control
             change.Property == ShowAnsiblexNetworkProperty ||
             change.Property == AnsiblexLinksProperty ||
             change.Property == IntelHostileScoresByNodeIdProperty ||
+            change.Property == IntelRecentReportsByNodeIdProperty ||
+            change.Property == ZkillRecentReportsByNodeIdProperty ||
             change.Property == SuspendAnimationsProperty)
         {
             UpdateAnimationTimerState();
@@ -1355,7 +1357,7 @@ public sealed partial class MapControl : Control
     {
         if (!_isAttachedToVisualTree ||
             SuspendAnimations ||
-            (!ShouldAnimateAnyLink() && !HasAnimatedIntelRings()))
+            (!ShouldAnimateAnyLink() && !HasAnimatedIntelRings() && !HasAnimatedReportMarkers()))
         {
             _linkAnimationTimer?.Stop();
             return;
@@ -5245,6 +5247,22 @@ public sealed partial class MapControl : Control
         }
 
         return false;
+    }
+
+    /// <summary>Report marker halos breathe in screen space at every zoom, so unlike the orbit
+    /// icons they need the animation timer whenever a report is on the map.</summary>
+    private bool HasAnimatedReportMarkers()
+    {
+        if (!EnableIntelRingAnimations ||
+            Graph is null ||
+            Bounds.Width <= 1 ||
+            Bounds.Height <= 1)
+        {
+            return false;
+        }
+
+        return (IntelRecentReportsByNodeId is { Count: > 0 }) ||
+               (ZkillRecentReportsByNodeId is { Count: > 0 });
     }
 
     private double GetIndicatorLabelFontSize() => ShowEditorGrid

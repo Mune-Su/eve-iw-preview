@@ -39,37 +39,70 @@ public sealed partial class MapControl
             bool hasPlayer = hasKills && kills!.Any(k => !k.IsNpcLoss);
             if (!hasIntel && !hasKills) continue;
             // Strong, screen-space halos remain visible at low map zoom.
+            // They breathe on the shared animation phase (~3.3 s per cycle) so an active report
+            // reads as live; with ring animations off they hold the neutral midpoint.
             void Ring(double radius, Color color)
             {
-                context.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromArgb(45, color.R, color.G, color.B)), 16), point, radius, radius);
-                context.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromArgb(95, color.R, color.G, color.B)), 10), point, radius, radius);
-                context.DrawEllipse(null, new Pen(new SolidColorBrush(color), 4.5), point, radius, radius);
+                double breath = EnableIntelRingAnimations ? 0.5 + 0.5 * Math.Sin(_linkAnimationPhase * Math.PI * 2) : 0.5;
+                double r = radius * (0.94 + 0.12 * breath);
+                byte soft = (byte)(45 * (0.5 + breath));
+                byte mid = (byte)(95 * (0.5 + breath));
+                byte core = (byte)(160 + 95 * breath);
+                context.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromArgb(soft, color.R, color.G, color.B)), 16), point, r, r);
+                context.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromArgb(mid, color.R, color.G, color.B)), 10), point, r, r);
+                context.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromArgb(core, color.R, color.G, color.B)), 4.5), point, r, r);
             }
             // Intel sightings are red. Killmail colours are event-type indicators;
             // alliance-relative loss/kill classification requires alliance membership data.
             if (hasIntel) Ring(17, Color.Parse("#FF344D"));
             if (hasPlayer) Ring(hasIntel ? 29 : 19, Color.Parse("#368CFF"));
             if (hasNpc) Ring(hasIntel || hasPlayer ? 40 : 19, Color.Parse("#FFFFFF"));
+            double outerRadius = 17;
+            if (hasPlayer) outerRadius = Math.Max(outerRadius, hasIntel ? 29 : 19);
+            if (hasNpc) outerRadius = Math.Max(outerRadius, hasIntel || hasPlayer ? 40 : 19);
             _reportMarkerHits.Add((new Rect(point.X - 45, point.Y - 45, 90, 90), id, hasKills));
 
-            var icons = hasIntel
-                ? intel!.SelectMany(r => r.Ships).Select(ship => ship.ShipIconKey)
-                    .Where(key => key.StartsWith("bracket:", StringComparison.Ordinal))
-                    .Distinct(StringComparer.OrdinalIgnoreCase).Take(5).ToArray()
-                : Array.Empty<string>();
-            if (icons.Length > 0)
+            // Ship chip: one bracket icon per hull class with how many intel reports named it.
+            var classes = hasIntel
+                ? intel!.SelectMany(r => r.Ships)
+                    .Where(ship => ship.ShipIconKey.StartsWith("bracket:", StringComparison.Ordinal))
+                    .GroupBy(ship => ship.ShipIconKey, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => (Icon: g.Key, Count: Math.Max(1, g.Sum(s => s.Count > 0 ? s.Count : 1))))
+                    .OrderByDescending(x => x.Count)
+                    .Take(5)
+                    .ToArray()
+                : Array.Empty<(string Icon, int Count)>();
+            if (classes.Length > 0)
             {
-                double left = point.X + 48;
-                double top = point.Y - 10;
-                var box = new Rect(left - 3, top - 3, icons.Length * 18 + 6, 22);
+                const double iconSize = 18;
+                const double pad = 4;
+                const double classGap = 7;
+                const double textGap = 2;
+                var labels = classes.Select(c => MapTypography.Create($"{c.Count}×", MapTypography.LabelSize, OverlayTextBrush)).ToArray();
+                double width = pad * 2;
+                for (int i = 0; i < classes.Length; i++)
+                {
+                    width += labels[i].Width + textGap + iconSize;
+                    if (i < classes.Length - 1) width += classGap;
+                }
+                double height = iconSize + pad;
+                // Anchor outside the outermost halo so the box never sits on a white NPC ring,
+                // and flip to the other side rather than run off the right edge of the map.
+                double extent = outerRadius + 8;
+                double left = point.X + extent + 6;
+                if (left + width > viewport.Width - 4) left = point.X - extent - 6 - width;
+                left = Math.Clamp(left, 4, Math.Max(4, viewport.Width - width - 4));
+                double top = point.Y - height / 2;
+                var box = new Rect(left, top, width, height);
                 context.FillRectangle(new SolidColorBrush(Color.FromArgb(220, 12, 18, 28)), box);
                 context.DrawRectangle(null, new Pen(new SolidColorBrush(Color.Parse("#36506A")), 1), box);
-                for (int i = 0; i < icons.Length; i++)
+                double x = left + pad;
+                for (int i = 0; i < classes.Length; i++)
                 {
-                    var bitmap = LoadBracket(icons[i]);
-                    if (bitmap is null) continue;
-                    var dest = new Rect(left + i * 18, top, 16, 16);
-                    context.DrawImage(bitmap, new Rect(bitmap.Size), dest);
+                    context.DrawText(labels[i], new Point(x, top + (height - labels[i].Height) / 2));
+                    x += labels[i].Width + textGap;
+                    DrawIntelIcon(context, classes[i].Icon, new Point(x, top + (height - iconSize) / 2), iconSize);
+                    x += iconSize + (i < classes.Length - 1 ? classGap : 0);
                 }
                 _reportMarkerHits.Add((box, id, false));
             }

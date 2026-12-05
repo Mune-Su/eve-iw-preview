@@ -128,6 +128,13 @@ internal sealed class MapReportFeed
                 var remaining = body;
                 var names = IntelWindow.Candidates(body).Concat(Token.Matches(body).Cast<Match>().Select(t => t.Value))
                     .Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(x => x.Length);
+                // "2x frigates" is two hulls. The match runs against a copy where earlier names were
+                // blanked out in place, so digits ahead of the match are still where they were written.
+                static int Multiplier(string text, int index)
+                {
+                    var lead = Regex.Match(text[..index], @"(\d+)\s*[x×]\s*$");
+                    return lead.Success && int.TryParse(lead.Groups[1].Value, out int n) && n > 0 ? n : 1;
+                }
                 foreach (var name in names)
                 {
                     var match = Regex.Match(remaining, $@"(?<![\w'-]){Regex.Escape(name)}(?![\w'-])", RegexOptions.IgnoreCase);
@@ -143,14 +150,14 @@ internal sealed class MapReportFeed
                         {
                             var type = await Type(entity.Id, ct);
                             if (!type.Ship) continue;
-                            ships.Add(new() { ShipDisplayName = type.Name, ShipIconKey = type.Icon, ShipTypeId = entity.Id });
+                            ships.Add(new() { ShipDisplayName = type.Name, ShipIconKey = type.Icon, ShipTypeId = entity.Id, Count = Multiplier(remaining, match.Index) });
                         }
                     }
                     else
                     {
                         var singular = Brackets.Any(b => b.Match.Equals(name, StringComparison.OrdinalIgnoreCase)) ? name : name.EndsWith("s", StringComparison.OrdinalIgnoreCase) ? name[..^1] : name;
                         if (!Brackets.Any(b => b.Match.Equals(singular, StringComparison.OrdinalIgnoreCase))) continue;
-                        ships.Add(new() { ShipDisplayName = match.Value, ShipIconKey = Bracket(singular) });
+                        ships.Add(new() { ShipDisplayName = match.Value, ShipIconKey = Bracket(singular), Count = Multiplier(remaining, match.Index) });
                     }
                     remaining = remaining.Remove(match.Index, match.Length).Insert(match.Index, new string(' ', match.Length));
                 }
