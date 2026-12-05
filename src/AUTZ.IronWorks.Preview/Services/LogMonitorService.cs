@@ -50,6 +50,7 @@ public sealed class LogMonitorService : IDisposable
         public long Position;
         public Encoding Encoding = Encoding.UTF8;
         public bool IsChat;
+        public string? LastError;      // last read failure: a permanently locked log is logged once, not on every poll
     }
 
     private static readonly Regex LineRx = new(@"^\[\s*[\d\.\s:]+\]\s*\((\w+)\)\s*(.*)$");
@@ -176,9 +177,10 @@ public sealed class LogMonitorService : IDisposable
     {
         if (!Directory.Exists(folder)) return;
 
-        // Local chat logs may be unchanged for many hours while a pilot remains in-system.
-        // Only game-event logs use the 12-hour activity window.
-        var since = chat ? DateTime.UnixEpoch.ToLocalTime() : DateTime.Now.AddHours(-12);
+        // A Local log may sit unchanged for hours while a pilot holds a system, but no session can
+        // outlive the daily server downtime: a day-old Local log belongs to a character who is no
+        // longer logged in. Game-event logs keep the 12-hour activity window.
+        var since = chat ? DateTime.Now.AddHours(-24) : DateTime.Now.AddHours(-12);
         var covered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // characters whose newest log is already taken
         foreach (string path in RecentFiles(folder, since, chat))              // newest first, so a new login is never the one skipped
         {
@@ -196,20 +198,30 @@ public sealed class LogMonitorService : IDisposable
             if (_tails.Values.Count(t => t.IsChat == chat) >= MaxLogFiles)
             {
                 Log.Debug("LOGMON", $"file limit reached ({MaxLogFiles} {(chat ? "chat" : "game")} logs); remaining files skipped");
-                return;
+                break;                                                  // stop opening files, but still run the stale-log cleanup below
             }
             var tail = OpenTail(new FileInfo(path), chat);
             if (tail is null) continue;
             if (!covered.Add(tail.Listener)) { _olderLogs.Add(path); continue; }   // only the newest log of each character is needed
             _tails[path] = tail;
+            // Announce here, once the file has won the newest-log-per-character contest. Announcing
+            // from OpenTail made every superseded log re-announce its own last system, so the oldest
+            // log in the folder was the value that stuck.
+            if (chat) AnnounceLastSystem(tail);
             Log.Debug("LOGMON", $"watching {(chat ? "chat" : "game")} log for '{tail.Listener}', starting at byte {tail.Position}");
             Log.Trace("LOGMON", $"  file '{path}'");
         }
 
-        // drop files that haven't been written to for a long while
+        // drop files that haven't been written to for a long while. The cutoff is the same window
+        // RecentFiles just used, so a dropped log is never offered again and cannot churn; a character
+        // who is still logged in always has a newer one (no session outlives the daily downtime).
+        DateTime staleBefore = chat ? since : since.AddHours(-12);       // chat 24 h, game 24 h (unchanged)
         foreach (var stale in _tails.Values.Where(t => t.IsChat == chat && File.Exists(t.Path) &&
-                     !chat && File.GetLastWriteTime(t.Path) < since.AddHours(-12)).ToList())
+                     File.GetLastWriteTime(t.Path) < staleBefore).ToList())
+        {
             _tails.Remove(stale.Path);
+            Log.Debug("LOGMON", $"stopped watching {(chat ? "chat" : "game")} log of '{stale.Listener}' (not written to since {staleBefore:g})");
+        }
     }
 
     /// <summary>The log files changed since the given time. Only recent files are looked at, so years of old logs cost nothing.</summary>
@@ -250,12 +262,13 @@ public sealed class LogMonitorService : IDisposable
                 // files created afterwards are read from the start
                 Position = _initialScanDone ? 0 : stream.Length
             };
-
-            if (chat && !_initialScanDone) AnnounceLastSystem(tail);
-            return tail;
+            return tail;                       // the caller announces the system once this file has won the newest-log contest
         }
-        catch
+        catch (Exception ex)
         {
+            // Silent failures here left a character with no (or an old) log and nothing in the
+            // trace to explain why their ring was missing or in the wrong system.
+            Log.Debug("LOGMON", $"could not open {(chat ? "chat" : "game")} log '{file.Name}': {ex.Message}");
             return null;
         }
     }
@@ -292,7 +305,10 @@ public sealed class LogMonitorService : IDisposable
             }
             else Log.Debug("MAP-FOCUS", $"no Local system entry: character='{tail.Listener}' file='{Path.GetFileName(tail.Path)}'");
         }
-        catch { }
+        catch (Exception ex)
+        {
+            Log.Debug("MAP-FOCUS", $"could not read the Local system for '{tail.Listener}' from '{Path.GetFileName(tail.Path)}': {ex.Message}");
+        }
     }
 
     // ---------- reading new lines ----------
@@ -302,6 +318,7 @@ public sealed class LogMonitorService : IDisposable
         try
         {
             using var stream = new FileStream(tail.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            tail.LastError = null;
             long length = stream.Length;
             if (length < tail.Position) tail.Position = 0;     // the file was replaced or truncated
             if (length == tail.Position) return;
@@ -327,7 +344,14 @@ public sealed class LogMonitorService : IDisposable
                 if (line.Length > 0) HandleLine(tail, line, config);
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            if (!string.Equals(tail.LastError, ex.Message, StringComparison.Ordinal))
+            {
+                tail.LastError = ex.Message;
+                Log.Debug("LOGMON", $"could not read {(tail.IsChat ? "chat" : "game")} log of '{tail.Listener}': {ex.Message}");
+            }
+        }
     }
 
     private void HandleLine(Tail tail, string line, LogConfig config)

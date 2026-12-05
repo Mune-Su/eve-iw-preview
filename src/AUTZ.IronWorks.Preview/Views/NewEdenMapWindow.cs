@@ -96,7 +96,7 @@ internal sealed class NewEdenMapWindow : Window
     private readonly TextBlock _findFeedback = new() { FontSize = 11, IsVisible = false, MaxWidth = 240, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = LegendMuted, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
     private readonly DispatcherTimer _feedbackTimer = new() { Interval = TimeSpan.FromSeconds(4) };
     private readonly DispatcherTimer _characterTimer = new() { Interval = TimeSpan.FromSeconds(2) };
-    private readonly DispatcherTimer _activeDelay = new() { Interval = TimeSpan.FromSeconds(2) };
+    private readonly DispatcherTimer _activeDelay = new() { Interval = TimeSpan.FromSeconds(3) };
     private readonly DispatcherTimer _zoomTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
 
     private IReadOnlyDictionary<string, string> _characters = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -467,12 +467,19 @@ internal sealed class NewEdenMapWindow : Window
         }
 
         string pending = snapshot.ActiveCharacter;
+        string pendingSystem = _characters.TryGetValue(pending, out var location) ? location : "(unknown)";
         bool activeChanged = !pending.Equals(_pendingActiveCharacter, StringComparison.OrdinalIgnoreCase);
-        if (activeChanged)
+        // The presence ring already moves when the active character jumps to another system; make the
+        // view follow them too, instead of waiting for a different client to be focused first.
+        bool activeSystemChanged = charactersChanged &&
+            pending.Equals(_activeCharacter, StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(pendingSystem, _activeSystem, StringComparison.OrdinalIgnoreCase);
+        if (activeChanged || activeSystemChanged)
         {
             _pendingActiveCharacter = pending;
-            var pendingSystem = _characters.TryGetValue(pending, out var location) ? location : "(unknown)";
-            Log.Debug("MAP-FOCUS", $"switch requested: previous='{_activeCharacter}' pending='{pending}' cachedSystem='{pendingSystem}' delay=2s");
+            Log.Debug("MAP-FOCUS", activeChanged
+                ? $"switch requested: previous='{_activeCharacter}' pending='{pending}' cachedSystem='{pendingSystem}' delay=3s"
+                : $"system change requested: active='{pending}' cachedSystem='{pendingSystem}' was='{_activeSystem}' delay=3s");
             _activeDelay.Stop();
             if (pending.Length > 0) _activeDelay.Start();
             else ApplyPendingActive();
