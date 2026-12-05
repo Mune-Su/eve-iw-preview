@@ -478,8 +478,6 @@ public sealed class AppState
     public bool SwitcherEnabled { get; set; } = true;
     /// <summary>Master switch for automatic and manual memory-cleaner actions. The switcher continues when false.</summary>
     public bool MemoryCleanerEnabled { get; set; } = true;
-    /// <summary>"Update" = when the version changes, "Always" = every start, "Never".</summary>
-    public string WhatsNewMode { get; set; } = "Update";
     public string LastSeenVersion { get; set; } = "";
     /// <summary>Detailed (admin) logging to debug.log. App-wide, not per profile.</summary>
     public bool DebugLogging { get; set; } = false;

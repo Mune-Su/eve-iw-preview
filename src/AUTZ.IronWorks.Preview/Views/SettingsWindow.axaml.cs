@@ -53,7 +53,6 @@ public partial class SettingsWindow : Window
     private static readonly string[] ActionValues = { "None", "Maximise", "Restore" };
     private static readonly string[] SlotActionTexts = { "Use character setting", "Do nothing", "Maximise it", "Restore it" };
     private static readonly string[] SlotLeaveTexts = { "Use character setting", "Minimise", "Do not minimise" };
-    private static readonly string[] WhatsNewTexts = { "When the app has been updated", "Every time it starts", "Never" };
     private static readonly string[] StackTexts = { "Down the left edge", "Along the top" };
 
     // hover notes for drop-down options
@@ -65,7 +64,6 @@ public partial class SettingsWindow : Window
         ["Solid"] = "A plain line.", ["Dashed"] = "Long dashes.", ["Dotted"] = "Small dots.", ["DashDot"] = "Dash, dot, dash.",
         ["Double"] = "Two thin lines.", ["CornerBrackets"] = "Only the four corners.",
         ["Do nothing"] = "Leave the window as it is.", ["Maximise it"] = "Make it fill the screen.", ["Restore it (un-maximise)"] = "Turn off full-screen maximise.",
-        ["When the app has been updated"] = "Only after an update.", ["Every time it starts"] = "Every start.", ["Never"] = "Never show it.",
         ["Down the left edge"] = "New thumbnails stack downwards on the left.", ["Along the top"] = "New thumbnails line up across the top."
     };
 
@@ -154,10 +152,9 @@ public partial class SettingsWindow : Window
         ActiveStyleBox.ItemsSource = BorderStyles;
         InactiveStyleBox.ItemsSource = BorderStyles;
         CharActionBox.ItemsSource = ActionTexts;
-        WhatsNewCombo.ItemsSource = WhatsNewTexts;
         StackDirectionBox.ItemsSource = StackTexts;
         NotifyVolumeSlider.ValueChanged += (_, _) => NotifyVolumeText.Text = $"{(int)NotifyVolumeSlider.Value}%";
-        foreach (var box in new[] { LabelPositionBox, ActiveStyleBox, InactiveStyleBox, CharActionBox, WhatsNewCombo, StackDirectionBox, NotifySoundCombo })
+        foreach (var box in new[] { LabelPositionBox, ActiveStyleBox, InactiveStyleBox, CharActionBox, StackDirectionBox, NotifySoundCombo })
             AddOptionTips(box);
 
         // the per-character colour falls back to the default colour, so keep them in step
@@ -193,7 +190,6 @@ public partial class SettingsWindow : Window
         AlwaysAdminBox.IsChecked = _state.AlwaysAdmin;
         UpdateAlwaysAdminControls();
         UpdateComponentToggleButtons();
-        WhatsNewCombo.SelectedIndex = _state.WhatsNewMode switch { "Always" => 1, "Never" => 2, _ => 0 };
 
         VersionText.Text = "v" + AppInfo.Version;
         SidebarVersion.Text = "Version " + AppInfo.Version;
@@ -254,7 +250,7 @@ public partial class SettingsWindow : Window
 
     private void BuildNav()
     {
-        _pages.Add(new PageDef("General", PageGeneral, new Control[] { CardStartup, CardComponents, CardWhatsNew }));
+        _pages.Add(new PageDef("General", PageGeneral, new Control[] { CardGeneral }));
         _pages.Add(new PageDef("Clients", NewPage("PageClients"), new Control[] { NewControl("CardClients") }));
         _pages.Add(new PageDef("Thumbnails", PageThumbs, new Control[] { CardSize, CardLabel, CardActiveBorder, CardCharacter, CardInteraction }));
         _pages.Add(new PageDef("Grouping", PageGroups, new Control[] { CardRoster, CardScan, CardClientOrder }));
@@ -266,14 +262,14 @@ public partial class SettingsWindow : Window
         if (AdminAccess.IsOwner) _pages.Add(new PageDef("Admin", PageAdmin, new Control[] { NewControl("CardOwnerTrace") }));
         _pages.Add(new PageDef("About", PageAbout, new Control[] { CardAbout }));
         AddNavPage(0, NavPanel, false);
-        AddNavGroup("Switcher", 1, 5);
+        AddNavGroup("Switcher", 1, 4);
+        AddNavPage(5, NavPanel, false);          // Alerts: its own menu item — it covers every page, not just the switcher
         AddNavGroup("Intel", 6, 6);
         var intel = _navGroups["Intel"];
         AddNavAction(intel, "Scanner", () => OpenIntel_Click(this, new RoutedEventArgs()));
         AddNavAction(intel, "Map", () => OpenMap_Click(this, new RoutedEventArgs()));
         AddNavAction(intel, "Pings", () => JabberOpen_Click(this, new RoutedEventArgs()));
         AddNavAction(intel, "Jabber", () => JabberChat_Click(this, new RoutedEventArgs()));
-        AddNavAction(intel, "Alerts", () => SelectPage(PageAlerts_));
         for (int i = 7; i < _pages.Count; i++) AddNavPage(i, NavPanel, false);
     }
 
@@ -353,7 +349,7 @@ public partial class SettingsWindow : Window
         if (index < 0 || index >= _pages.Count) return;
         bool leavingThumbs = _pageIndex == PageGroups_ && index != PageGroups_;     // the character list is on this page
         _pageIndex = index;
-        string? group = index >= 1 && index <= 5 ? "Switcher" : index == 6 ? "Intel" : null;
+        string? group = index >= 1 && index <= 4 ? "Switcher" : index == 6 ? "Intel" : null;
         if (group is not null && _navGroups.TryGetValue(group, out var children))
         {
             children.IsVisible = true;
@@ -1845,8 +1841,6 @@ public partial class SettingsWindow : Window
 
     private void License_Click(object sender, RoutedEventArgs e) => OpenPath(this, AppInfo.License);
 
-    private void Credit_Click(object sender, RoutedEventArgs e) => OpenPath(this, AppInfo.SwitchingCredit);
-
     private void OpenTaskbarSettings_Click(object sender, RoutedEventArgs e) => OpenPath(this, "ms-settings:taskbar");
 
     private void OpenFolder_Click(object sender, RoutedEventArgs e)
@@ -1970,7 +1964,7 @@ public partial class SettingsWindow : Window
     }
 
     private string StateSnapshot() => string.Join("|",
-        _state.NextProfileHotkey, _state.PreviousProfileHotkey, _state.RunOnStartup, _state.WhatsNewMode, _state.DebugLogs, _state.DebugLogging, _state.DebugLogMode, _state.PinTrayIcon, _state.AlwaysAdmin, _state.AutoUpdate,
+        _state.NextProfileHotkey, _state.PreviousProfileHotkey, _state.RunOnStartup, _state.DebugLogs, _state.DebugLogging, _state.DebugLogMode, _state.PinTrayIcon, _state.AlwaysAdmin, _state.AutoUpdate,
         _state.SuspendHotkey, _state.NextDesktopHotkey, _state.PreviousDesktopHotkey,
         _state.Performance.Enabled, _state.Performance.HighPerformancePlan, _state.Performance.RaiseFrontClient, _state.Performance.LowerBackgroundClients, _state.Performance.EfficiencyBackground,
         _state.Performance.FrontPriority, _state.Performance.BackgroundPriority, _state.Performance.PauseGameBar, _state.Performance.NoAdapterSleep,
@@ -1978,7 +1972,7 @@ public partial class SettingsWindow : Window
         string.Join(",", _profileHotkeys.OrderBy(p => p.Key, StringComparer.OrdinalIgnoreCase)
             .Where(p => p.Value.Length > 0).Select(p => p.Key + "=" + p.Value)));
 
-    /// <summary>The app-wide values (profile hotkeys, startup, what's-new) as they are on screen.</summary>
+    /// <summary>The app-wide values (profile hotkeys, startup) as they are on screen.</summary>
     private void ReadGlobalState()
     {
         var existing = new HashSet<string>(ProfileStore.List(), StringComparer.OrdinalIgnoreCase);
@@ -1994,7 +1988,6 @@ public partial class SettingsWindow : Window
         _state.PinTrayIcon = PinTrayBox.IsChecked == true;
         _state.AlwaysAdmin = AlwaysAdminBox.IsChecked == true;
         _state.Memory = ReadMemorySettings();
-        _state.WhatsNewMode = WhatsNewCombo.SelectedIndex switch { 1 => "Always", 2 => "Never", _ => "Update" };
         _state.SuspendHotkey = (SuspendKeyBox.Text ?? "").Trim();
         _state.NextDesktopHotkey = (NextDesktopBox.Text ?? "").Trim();
         _state.PreviousDesktopHotkey = (PrevDesktopBox.Text ?? "").Trim();

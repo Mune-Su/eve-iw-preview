@@ -463,6 +463,7 @@ public sealed partial class MapControl : Control
     private static readonly TimeSpan CharacterPortraitRetryDelay = TimeSpan.FromMinutes(2);
     private readonly List<(Rect Bounds, string Url, long NodeId)> _intelOverlayLinks = [];
     private readonly List<(Rect Bounds, MapSovUpgradeHit Hit)> _sovUpgradeIconHitTargets = [];
+    private MapSovUpgradeHit? _hoveredSovUpgrade;
     private readonly List<(Rect Bounds, IReadOnlyList<UserSystemMarkDisplay> Marks, Point Anchor)> _systemMarkClusterHits = [];
     private int _hoveredSystemMarkClusterIndex = -1;
     private Point[] _screenPositions = [];
@@ -1710,6 +1711,23 @@ public sealed partial class MapControl : Control
 
         return null;
     }
+
+    // Hit targets are rebuilt every frame, so hovered hits compare by value.
+    private static bool SovHitsEqual(MapSovUpgradeHit? left, MapSovUpgradeHit? right)
+    {
+        if (ReferenceEquals(left, right))
+        {
+            return true;
+        }
+
+        return left is not null && right is not null &&
+               left.SolarSystemId == right.SolarSystemId &&
+               left.Tier == right.Tier &&
+               string.Equals(left.UpgradeName, right.UpgradeName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string FormatSovUpgradeLabel(MapSovUpgradeHit hit) =>
+        IsSingleLevelSovUpgrade(hit.UpgradeName) ? hit.UpgradeName : $"{hit.UpgradeName} {hit.Tier}";
 
     public IReadOnlyList<long> GetNodeIdsInScreenRect(Rect screenRect)
     {
@@ -4082,6 +4100,7 @@ public sealed partial class MapControl : Control
         // Keep a hover card alive while its links, tooltip or scroll area are being used.
         if (_nodeOverlayViews.Any(view => view.Bounds.Contains(point)))
         {
+            _hoveredSovUpgrade = null;
             InvalidateInteractive();
             return;
         }
@@ -4100,6 +4119,11 @@ public sealed partial class MapControl : Control
             if (_hoveredRegionId is not null)
             {
                 _hoveredRegionId = null;
+                InvalidateMap();
+            }
+            if (_hoveredSovUpgrade is not null)
+            {
+                _hoveredSovUpgrade = null;
                 InvalidateMap();
             }
 
@@ -4121,6 +4145,13 @@ public sealed partial class MapControl : Control
         }
 
         var changed = false;
+        var sovHover = HitTestSovUpgrade(point);
+        if (!SovHitsEqual(_hoveredSovUpgrade, sovHover))
+        {
+            _hoveredSovUpgrade = sovHover;
+            changed = true;
+        }
+
         if (_hoveredNodeId != hoverId || _hoveredReportIsKillmail != marker?.IsKillmail)
         {
             _hoveredNodeId = hoverId;
@@ -6531,15 +6562,12 @@ public sealed partial class MapControl : Control
                 var iconX = rect.X + IndicatorIconLeftPadding + (sovIconSlot * SovIconSlotStride);
                 var iconY = sovIndicatorRowY;
                 DrawSovUpgradeIcon(context, sov, new Point(iconX, iconY), SovIconSize, sov.MiningSiteStatus == MiningSiteStatus.Available ? 1.0 : 0.32);
-                if (sov.UpgradeName.EndsWith(" Prospecting Array", StringComparison.OrdinalIgnoreCase))
+                _sovUpgradeIconHitTargets.Add((new Rect(iconX, iconY, SovIconSize, SovIconSize), new MapSovUpgradeHit
                 {
-                    _sovUpgradeIconHitTargets.Add((new Rect(iconX, iconY, SovIconSize, SovIconSize), new MapSovUpgradeHit
-                    {
-                        SolarSystemId = node.Id,
-                        UpgradeName = sov.UpgradeName,
-                        Tier = sov.Tier
-                    }));
-                }
+                    SolarSystemId = node.Id,
+                    UpgradeName = sov.UpgradeName,
+                    Tier = sov.Tier
+                }));
                 sovIconSlot++;
             }
         }

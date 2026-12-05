@@ -13,7 +13,6 @@ public sealed partial class MapControl
     private readonly List<(Point Point, IReadOnlyList<IntelMapHoverReport> Intel, double OuterRadius, long Id)> _markerChips = new();
     private static readonly IBrush IntelBracketRed = new SolidColorBrush(Color.Parse("#FF5B63"));
     private static readonly IBrush KillmailBlue = new SolidColorBrush(Color.Parse("#85C8FF"));
-    private static readonly Lazy<Bitmap?> PodIcon = new(() => LoadIcon("pod.png"));
 
     private static Bitmap? LoadBracket(string key) =>
         ShipClassIconCache.GetOrAdd(key, static k => LoadIcon($"Brackets/{k[8..]}.png"));
@@ -75,7 +74,8 @@ public sealed partial class MapControl
     }
 
     /// <summary>One chip per intel system: a bracket icon per named hull class with how many
-    /// reports named it, or the distinct hostile-pilot count when no hull was called out.</summary>
+    /// reports named it, or "N× NV" (no vision) with the distinct hostile-pilot count when no
+    /// hull was called out.</summary>
     private void DrawShipChip(DrawingContext context, Rect viewport, (Point Point, IReadOnlyList<IntelMapHoverReport> Intel, double OuterRadius, long Id) chip)
     {
         var (point, intel, outerRadius, id) = chip;
@@ -93,7 +93,7 @@ public sealed partial class MapControl
             int pilots = intel.SelectMany(r => r.Hostiles).Select(h => h.Name)
                 .Distinct(StringComparer.OrdinalIgnoreCase).Count();
             if (pilots <= 0) return;
-            classes = [("pod", pilots)];
+            classes = [("nv", pilots)];          // no hull was named: say NV (no vision) instead of an icon
         }
 
         const double iconSize = 18;
@@ -101,10 +101,15 @@ public sealed partial class MapControl
         const double classGap = 7;
         const double textGap = 2;
         var labels = classes.Select(c => MapTypography.Create($"{c.Count}×", MapTypography.LabelSize, OverlayTextBrush)).ToArray();
+        // The NV slot is text, so it is measured; hull slots keep the fixed icon box.
+        var nvSlots = classes.Select(c => c.Icon == "nv"
+            ? MapTypography.Create("NV", MapTypography.LabelSize, OverlayTextBrush, FontWeight.SemiBold)
+            : null).ToArray();
+        double SlotWidth(int i) => nvSlots[i]?.Width ?? iconSize;
         double width = pad * 2;
         for (int i = 0; i < classes.Length; i++)
         {
-            width += labels[i].Width + textGap + iconSize;
+            width += labels[i].Width + textGap + SlotWidth(i);
             if (i < classes.Length - 1) width += classGap;
         }
         double height = iconSize + pad;
@@ -123,21 +128,10 @@ public sealed partial class MapControl
         {
             context.DrawText(labels[i], new Point(x, top + (height - labels[i].Height) / 2));
             x += labels[i].Width + textGap;
-            DrawChipIcon(context, classes[i].Icon, new Point(x, top + (height - iconSize) / 2), iconSize);
-            x += iconSize + (i < classes.Length - 1 ? classGap : 0);
+            if (nvSlots[i] is { } nv) context.DrawText(nv, new Point(x, top + (height - nv.Height) / 2));
+            else DrawIntelIcon(context, classes[i].Icon, new Point(x, top + (height - iconSize) / 2), iconSize);
+            x += SlotWidth(i) + (i < classes.Length - 1 ? classGap : 0);
         }
         _reportMarkerHits.Add((box, id, false));
-    }
-
-    private static void DrawChipIcon(DrawingContext context, string key, Point topLeft, double size)
-    {
-        // "pod" lives at the icon root rather than under Ships/, so DrawIntelIcon cannot reach it.
-        if (key == "pod")
-        {
-            var pod = PodIcon.Value;
-            if (pod is not null) context.DrawImage(pod, new Rect(pod.Size), new Rect(topLeft.X, topLeft.Y, size, size));
-            return;
-        }
-        DrawIntelIcon(context, key, topLeft, size);
     }
 }

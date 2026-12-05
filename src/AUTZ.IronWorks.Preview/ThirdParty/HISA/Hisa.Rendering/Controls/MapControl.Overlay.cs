@@ -216,18 +216,13 @@ public sealed partial class MapControl
                         if (bitmap is not null) DrawBitmap(context, bitmap, rect.TopLeft, iconSize);
                     }), brush: _jumpRangeOriginColorByNodeId.TryGetValue(distance.OriginNodeId, out var color) ? GetCachedBrush(MapTypography.ReadableColor(color)) : null);
                 }
-            if (InfoBoxShowSovUpgradeIcon)
+            // Sov upgrades are no longer listed here; hovering a sov icon on the map shows its name instead.
+            if (InfoBoxShowSovUpgradeIcon &&
+                _overlayExplorationOverlapByNodeId.TryGetValue(node.Id, out var overlap) && overlap > 0)
             {
-                foreach (var upgrade in GetVisibleSovUpgrades(node.SovUpgrades, OverlaySovUpgradeFilterKeys).OrderBy(u => u.UpgradeName, StringComparer.OrdinalIgnoreCase))
-                    AddIconText(IsSingleLevelSovUpgrade(upgrade.UpgradeName) ? upgrade.UpgradeName : $"{upgrade.UpgradeName} {upgrade.Tier}",
-                        new((context, rect) => DrawSovUpgradeIcon(context, upgrade, rect.TopLeft, iconSize,
-                            upgrade.MiningSiteStatus == MiningSiteStatus.Available ? 1 : 0.38)));
-                if (_overlayExplorationOverlapByNodeId.TryGetValue(node.Id, out var overlap) && overlap > 0)
-                {
-                    var source = GetNodeExplorationDetector(node, OverlaySovUpgradeFilterKeys) ?? new SovUpgradeEntry { UpgradeName = "Exploration Detector", Tier = 1 };
-                    AddIconText($"Exploration overlap x{overlap}", new((context, rect) => DrawSovUpgradeIcon(context, source,
-                        rect.TopLeft, iconSize, _overlayExplorationSourceNodeIds.Contains(node.Id) ? 1 : 0.5)));
-                }
+                var source = GetNodeExplorationDetector(node, OverlaySovUpgradeFilterKeys) ?? new SovUpgradeEntry { UpgradeName = "Exploration Detector", Tier = 1 };
+                AddIconText($"Exploration overlap x{overlap}", new((context, rect) => DrawSovUpgradeIcon(context, source,
+                    rect.TopLeft, iconSize, _overlayExplorationSourceNodeIds.Contains(node.Id) ? 1 : 0.5)));
             }
             foreach (var wh in node.HubWormholeConnections.OrderBy(c => c.HubType))
                 Add(width => MeasureWormholeOverlayRow(wh, width));

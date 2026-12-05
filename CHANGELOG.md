@@ -1,5 +1,12 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.21 - Settings menu restructure
+- Alerts is now its own item in the left-hand menu, between Switcher and Intel, instead of living inside Switcher. The duplicate Alerts link under Intel is gone.
+- General: "Startup and tray icon" and "Features" are now one box that can't be collapsed, and the View changelog button lives in it.
+- The What's New card and its "Show The Pop-Up" option are gone. The pop-up now always appears when the app has been updated.
+- The Sov Upgrades link in Intel > Settings now opens the current sov upgrades list.
+- Map: an intel report with no ship named shows "N× NV" (no vision) instead of a capsule icon.
+- Map: hover a sov upgrade icon under a system to see its name; the system hover box no longer lists the upgrades.
 ## v0.20.10 - Intel and zKillboard map markers
 - Map: show recent Intel Scanner reports with ship brackets and hover details without the reporter name.
 - Map: show zKillboard losses with one marker style for player and NPC kills; hover for the cause and killmail details.

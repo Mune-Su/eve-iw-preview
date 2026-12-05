@@ -84,6 +84,16 @@
         <Style Selector="Expander.card /template/ Border#ExpanderContent">
             <Setter Property="Background" Value="{StaticResource BrushCard}"/>
         </Style>
+        <!-- a card that cannot collapse (General page: one box instead of stacked expanders) -->
+        <Style Selector="Border.card">
+            <Setter Property="Background" Value="{StaticResource BrushCard}"/>
+            <Setter Property="BorderBrush" Value="{StaticResource BrushLine}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="3"/>
+            <Setter Property="Margin" Value="0,0,0,10"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="Padding" Value="16,10,16,8"/>
+        </Style>
         <!-- an Expander that is only a container (the About page) -->
         <Style Selector="Expander.bare">
             <Setter Property="Template">

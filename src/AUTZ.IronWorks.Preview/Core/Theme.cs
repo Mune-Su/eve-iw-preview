@@ -64,9 +64,6 @@ internal static class AppInfo
     /// <summary>The project page on GitHub.</summary>
     public const string GitHub = "https://github.com/Mune-Su/eve-iw-preview";
 
-    /// <summary>Where the credit for the adapted switching code links to.</summary>
-    public const string SwitchingCredit = "https://github.com/mrmjstc/eve-maj-preview";
-
     /// <summary>The licence text (GPL-3.0) on GitHub.</summary>
     public const string License = "https://github.com/Mune-Su/eve-iw-preview/blob/HEAD/LICENSE";
 

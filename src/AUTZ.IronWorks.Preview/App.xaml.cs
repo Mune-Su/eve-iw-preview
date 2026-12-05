@@ -155,12 +155,8 @@ public partial class App : Application
     private void ShowWhatsNew(AppState state)
     {
         string version = AppInfo.Version;
-        bool show = state.WhatsNewMode switch
-        {
-            "Always" => true,
-            "Never" => false,
-            _ => !state.LastSeenVersion.Equals(version, StringComparison.OrdinalIgnoreCase)
-        };
+        // Always shown when the version changed: there is no option to turn the pop-up off any more.
+        bool show = !state.LastSeenVersion.Equals(version, StringComparison.OrdinalIgnoreCase);
 
         if (!state.LastSeenVersion.Equals(version, StringComparison.OrdinalIgnoreCase))
         {

@@ -69,7 +69,7 @@ public partial class SettingsWindow
         var svCard = Card("SOV UPGRADES", "Copy the alliance sov upgrades list and paste it here.",
             _svPaste, _svImport, _svStatus, _svRows,
             () => Read(_svPaste, false), () => ImportPending(false), () => ClearList(false), "SoV Upgrades",
-            ForumListUrl, "Opens the Goonfleet forum post.");
+            SovListUrl, "Opens the current sov upgrades list. Copy it and paste it here.");
         ((StackPanel)svCard.Content!).Children.Add(_svShow);
 
         page.Children.Add(jbCard);
@@ -77,7 +77,7 @@ public partial class SettingsWindow
         return new Control[] { jbCard, svCard };
     }
 
-    private const string ForumListUrl = "https://goonfleet.com/index.php/topic/386078-equinox-upgrade-information-station-v3/";
+    private const string SovListUrl = "https://pst.snipereagle.xyz/CzBCAmihFap.txt";
     private const string StargateWikiUrl = "https://wiki.goonswarm.org/w/Alliance:Stargate";
 
     private static Expander Card(string header, string hint, TextBox paste, Button import, TextBlock status, StackPanel rows,

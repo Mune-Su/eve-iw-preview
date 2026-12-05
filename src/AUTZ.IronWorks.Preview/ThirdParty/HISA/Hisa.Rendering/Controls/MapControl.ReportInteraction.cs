@@ -144,6 +144,7 @@ public sealed partial class MapControl
         base.OnPointerExited(e);
         _lastPointerPosition = new Point(-1, -1);
         _hoveredMessageReportId = null;
+        _hoveredSovUpgrade = null;
         _raisedPopupSystem = null;
         if (_overlayDrag is null) _reportPopups.SetHovered(null);
         InvalidateInteractive();
@@ -176,6 +177,12 @@ public sealed partial class MapControl
                 UpdateReportOverlayTimer();
         }
         else UpdateReportOverlayTimer();
+        // Hovering a sov upgrade icon on the map names it here; the hover card no longer lists them.
+        if (_hoveredSovUpgrade is { } sovHover &&
+            _sovUpgradeIconHitTargets.Any(target => SovHitsEqual(target.Hit, sovHover)))
+        {
+            DrawCompactTooltip(context, _lastPointerPosition, FormatSovUpgradeLabel(sovHover));
+        }
     }
 
     private void DrawNodeOverlays(DrawingContext context)

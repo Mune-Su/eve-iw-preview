@@ -1736,7 +1736,6 @@ public sealed class PreviewManager : IDisposable
         _state.NextProfileHotkey = disk.NextProfileHotkey;
         _state.PreviousProfileHotkey = disk.PreviousProfileHotkey;
         _state.ProfileHotkeys = new Dictionary<string, string>(disk.ProfileHotkeys);
-        _state.WhatsNewMode = disk.WhatsNewMode;
         _state.RunOnStartup = disk.RunOnStartup;
         StartupService.Set(_state.RunOnStartup);
         _state.DebugLogging = disk.DebugLogging;
@@ -1787,7 +1786,6 @@ public sealed class PreviewManager : IDisposable
         _state.NextProfileHotkey = global.NextProfileHotkey;
         _state.PreviousProfileHotkey = global.PreviousProfileHotkey;
         _state.ProfileHotkeys = new Dictionary<string, string>(global.ProfileHotkeys);
-        _state.WhatsNewMode = global.WhatsNewMode;
         _state.RunOnStartup = global.RunOnStartup;
         StartupService.Set(_state.RunOnStartup);
         _state.DebugLogging = global.DebugLogging;
