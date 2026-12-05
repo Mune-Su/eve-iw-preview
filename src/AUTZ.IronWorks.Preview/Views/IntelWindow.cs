@@ -245,22 +245,29 @@ internal sealed class IntelWindow : Window
         string? system = FindSystem(body);
         string intel = system is null ? body
             : Regex.Replace(body, Regex.Escape(system), " ", RegexOptions.IgnoreCase).Replace("*", " ").Trim();
-        if (intel.EndsWith("clr", StringComparison.OrdinalIgnoreCase) || intel.Length == 0) intel = "clear";
+        // Only expand an explicit "clr"; an empty remainder means the line said nothing else,
+        // so never invent a clear report out of silence.
+        if (intel.EndsWith("clr", StringComparison.OrdinalIgnoreCase)) intel = "clear";
 
         var block = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = IronTheme.Text, Margin = new Thickness(0, 0, 0, 5) };
-        block.Lines().Add(TextRun($"[{time:HH:mm:ss}] {Sender(line)}  ", IronTheme.Muted));
+        block.Lines().Add(TextRun($"[{time:HH:mm:ss}] ", IronTheme.Muted));
         block.Lines().Add(TextRun(channel, IronTheme.Accent, FontWeight.SemiBold));
+        block.Lines().Add(TextRun(": ", IronTheme.Muted));
+        block.Lines().Add(TextRun(Sender(line), IronTheme.Muted));
+        if (system is not null || intel.Length > 0) block.Lines().Add(TextRun(" > ", IronTheme.Muted));
         if (system is not null)
         {
-            block.Lines().Add(TextRun("  SYSTEM: ", IronTheme.Info, FontWeight.SemiBold));
             var systemLink = SystemLink(system);
             if (systemLink is not null)
                 AddLink(block.Lines(), system, KillUri(systemLink));
             else
                 block.Lines().Add(TextRun(system, IronTheme.Info, FontWeight.SemiBold));
         }
-        block.Lines().Add(TextRun("  INTEL: ", IronTheme.Muted));
-        AddLinkedText(block, intel);
+        if (intel.Length > 0)
+        {
+            if (system is not null) block.Lines().Add(TextRun(" "));
+            AddLinkedText(block, intel);
+        }
         _feedRows.Children.Add(block); // Oldest first, as in the log.
         if (_feedRows.Children.Count > FeedLimit) _feedRows.Children.RemoveAt(0);
     }
