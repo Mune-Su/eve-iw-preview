@@ -1,14 +1,19 @@
 using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Hisa.Core.Models;
 
 namespace Hisa.Rendering.Controls;
 
 public sealed partial class MapControl
 {
     private readonly List<(Rect Bounds, long System, bool IsKillmail)> _reportMarkerHits = new();
+    // Ring pass first, chips second: drawing a chip inside the per-system loop let the next
+    // system's rings paint over it. Reused across frames so the animation tick allocates nothing.
+    private readonly List<(Point Point, IReadOnlyList<IntelMapHoverReport> Intel, double OuterRadius, long Id)> _markerChips = new();
     private static readonly IBrush IntelBracketRed = new SolidColorBrush(Color.Parse("#FF5B63"));
     private static readonly IBrush KillmailBlue = new SolidColorBrush(Color.Parse("#85C8FF"));
+    private static readonly Lazy<Bitmap?> PodIcon = new(() => LoadIcon("pod.png"));
 
     private static Bitmap? LoadBracket(string key) =>
         ShipClassIconCache.GetOrAdd(key, static k => LoadIcon($"Brackets/{k[8..]}.png"));
@@ -24,6 +29,7 @@ public sealed partial class MapControl
     private void DrawReportMarkers(DrawingContext context)
     {
         var viewport = new Rect(Bounds.Size);
+        _markerChips.Clear();
         var systems = (IntelRecentReportsByNodeId?.Keys ?? Enumerable.Empty<long>())
             .Concat(ZkillRecentReportsByNodeId?.Keys ?? Enumerable.Empty<long>()).Distinct();
         foreach (var id in systems)
@@ -61,52 +67,77 @@ public sealed partial class MapControl
             if (hasPlayer) outerRadius = Math.Max(outerRadius, hasIntel ? 29 : 19);
             if (hasNpc) outerRadius = Math.Max(outerRadius, hasIntel || hasPlayer ? 40 : 19);
             _reportMarkerHits.Add((new Rect(point.X - 45, point.Y - 45, 90, 90), id, hasKills));
-
-            // Ship chip: one bracket icon per hull class with how many intel reports named it.
-            var classes = hasIntel
-                ? intel!.SelectMany(r => r.Ships)
-                    .Where(ship => ship.ShipIconKey.StartsWith("bracket:", StringComparison.Ordinal))
-                    .GroupBy(ship => ship.ShipIconKey, StringComparer.OrdinalIgnoreCase)
-                    .Select(g => (Icon: g.Key, Count: Math.Max(1, g.Sum(s => s.Count > 0 ? s.Count : 1))))
-                    .OrderByDescending(x => x.Count)
-                    .Take(5)
-                    .ToArray()
-                : Array.Empty<(string Icon, int Count)>();
-            if (classes.Length > 0)
-            {
-                const double iconSize = 18;
-                const double pad = 4;
-                const double classGap = 7;
-                const double textGap = 2;
-                var labels = classes.Select(c => MapTypography.Create($"{c.Count}×", MapTypography.LabelSize, OverlayTextBrush)).ToArray();
-                double width = pad * 2;
-                for (int i = 0; i < classes.Length; i++)
-                {
-                    width += labels[i].Width + textGap + iconSize;
-                    if (i < classes.Length - 1) width += classGap;
-                }
-                double height = iconSize + pad;
-                // Anchor outside the outermost halo so the box never sits on a white NPC ring,
-                // and flip to the other side rather than run off the right edge of the map.
-                double extent = outerRadius + 8;
-                double left = point.X + extent + 6;
-                if (left + width > viewport.Width - 4) left = point.X - extent - 6 - width;
-                left = Math.Clamp(left, 4, Math.Max(4, viewport.Width - width - 4));
-                double top = point.Y - height / 2;
-                var box = new Rect(left, top, width, height);
-                context.FillRectangle(new SolidColorBrush(Color.FromArgb(220, 12, 18, 28)), box);
-                context.DrawRectangle(null, new Pen(new SolidColorBrush(Color.Parse("#36506A")), 1), box);
-                double x = left + pad;
-                for (int i = 0; i < classes.Length; i++)
-                {
-                    context.DrawText(labels[i], new Point(x, top + (height - labels[i].Height) / 2));
-                    x += labels[i].Width + textGap;
-                    DrawIntelIcon(context, classes[i].Icon, new Point(x, top + (height - iconSize) / 2), iconSize);
-                    x += iconSize + (i < classes.Length - 1 ? classGap : 0);
-                }
-                _reportMarkerHits.Add((box, id, false));
-            }
+            if (hasIntel) _markerChips.Add((point, intel!, outerRadius, id));
         }
+
+        // Chips go on top of every ring, including a neighbouring system's.
+        foreach (var chip in _markerChips) DrawShipChip(context, viewport, chip);
+    }
+
+    /// <summary>One chip per intel system: a bracket icon per named hull class with how many
+    /// reports named it, or the distinct hostile-pilot count when no hull was called out.</summary>
+    private void DrawShipChip(DrawingContext context, Rect viewport, (Point Point, IReadOnlyList<IntelMapHoverReport> Intel, double OuterRadius, long Id) chip)
+    {
+        var (point, intel, outerRadius, id) = chip;
+        var classes = intel.SelectMany(r => r.Ships)
+            .Where(ship => ship.ShipIconKey.StartsWith("bracket:", StringComparison.Ordinal))
+            .GroupBy(ship => ship.ShipIconKey, StringComparer.OrdinalIgnoreCase)
+            .Select(g => (Icon: g.Key, Count: Math.Max(1, g.Sum(s => s.Count > 0 ? s.Count : 1))))
+            .OrderByDescending(x => x.Count)
+            .Take(5)
+            .ToArray();
+        if (classes.Length == 0)
+        {
+            // An intel line often carries only pilot names. Distinct names, not mentions, so three
+            // reports of the same pilot still read 1x; the reporter is already excluded upstream.
+            int pilots = intel.SelectMany(r => r.Hostiles).Select(h => h.Name)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            if (pilots <= 0) return;
+            classes = [("pod", pilots)];
+        }
+
+        const double iconSize = 18;
+        const double pad = 4;
+        const double classGap = 7;
+        const double textGap = 2;
+        var labels = classes.Select(c => MapTypography.Create($"{c.Count}×", MapTypography.LabelSize, OverlayTextBrush)).ToArray();
+        double width = pad * 2;
+        for (int i = 0; i < classes.Length; i++)
+        {
+            width += labels[i].Width + textGap + iconSize;
+            if (i < classes.Length - 1) width += classGap;
+        }
+        double height = iconSize + pad;
+        // Anchor outside the outermost halo so the box never sits on a white NPC ring,
+        // and flip to the other side rather than run off the right edge of the map.
+        double extent = outerRadius + 8;
+        double left = point.X + extent + 6;
+        if (left + width > viewport.Width - 4) left = point.X - extent - 6 - width;
+        left = Math.Clamp(left, 4, Math.Max(4, viewport.Width - width - 4));
+        double top = point.Y - height / 2;
+        var box = new Rect(left, top, width, height);
+        context.FillRectangle(new SolidColorBrush(Color.FromArgb(220, 12, 18, 28)), box);
+        context.DrawRectangle(null, new Pen(new SolidColorBrush(Color.Parse("#36506A")), 1), box);
+        double x = left + pad;
+        for (int i = 0; i < classes.Length; i++)
+        {
+            context.DrawText(labels[i], new Point(x, top + (height - labels[i].Height) / 2));
+            x += labels[i].Width + textGap;
+            DrawChipIcon(context, classes[i].Icon, new Point(x, top + (height - iconSize) / 2), iconSize);
+            x += iconSize + (i < classes.Length - 1 ? classGap : 0);
+        }
+        _reportMarkerHits.Add((box, id, false));
+    }
+
+    private static void DrawChipIcon(DrawingContext context, string key, Point topLeft, double size)
+    {
+        // "pod" lives at the icon root rather than under Ships/, so DrawIntelIcon cannot reach it.
+        if (key == "pod")
+        {
+            var pod = PodIcon.Value;
+            if (pod is not null) context.DrawImage(pod, new Rect(pod.Size), new Rect(topLeft.X, topLeft.Y, size, size));
+            return;
+        }
+        DrawIntelIcon(context, key, topLeft, size);
     }
 }
-
