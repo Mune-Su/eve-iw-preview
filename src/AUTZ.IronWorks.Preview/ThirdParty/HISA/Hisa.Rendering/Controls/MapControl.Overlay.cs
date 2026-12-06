@@ -74,7 +74,7 @@ public sealed partial class MapControl
         }
 
         void AddHeading(string title, string? right = null, IBrush? titleBrush = null, bool system = false,
-            OverlayIcon? icon = null, double before = MapOverlayLayout.RowGap)
+            OverlayIcon? icon = null, double before = MapOverlayLayout.RowGap, string? url = null)
         {
             Add(width =>
             {
@@ -103,14 +103,15 @@ public sealed partial class MapControl
                 var actualWidth = double.IsFinite(width) ? width : offset + titleText.Width + reserved;
                 if (icon is not null)
                     row.Elements.Add(new(new Rect(0, (height - icon.Height) / 2, icon.Width, icon.Height), icon.Draw, icon.Url, icon.Tooltip));
-                row.AddText(title, titleText, offset, (height - titleText.Height) / 2, title);
+                row.AddText(title, titleText, offset, (height - titleText.Height) / 2, title, url);
                 if (rightText is not null)
                     row.AddText(right!, rightText, actualWidth - closeSpace - rightText.Width, (height - rightText.Height) / 2);
                 return row;
             }, before);
         }
 
-        void AddIconText(string label, OverlayIcon icon, bool muted = false, FontWeight weight = FontWeight.Normal, IBrush? brush = null)
+        void AddIconText(string label, OverlayIcon icon, bool muted = false, FontWeight weight = FontWeight.Normal, IBrush? brush = null,
+            string? url = null)
         {
             Add(width =>
             {
@@ -118,13 +119,14 @@ public sealed partial class MapControl
                 var text = Text(label, width - icon.Width - gap, muted, weight, brush: brush);
                 var height = Math.Max(iconSize, text.Height);
                 row.Elements.Add(new(new Rect(0, (height - iconSize) / 2, icon.Width, iconSize), icon.Draw, icon.Url, icon.Tooltip));
-                row.AddText(label, text, icon.Width + gap, (height - text.Height) / 2, label);
+                row.AddText(label, text, icon.Width + gap, (height - text.Height) / 2, label, url);
                 return row;
             });
         }
 
         OverlayIcon ShipIcon(IntelMapHoverShip ship) => new((context, rect) => DrawIntelShipIcon(context, ship, rect.TopLeft, iconSize),
-            Tooltip: ship.ShipDisplayName, Role: "ship");
+            ship.ShipTypeId is > 0 ? $"https://zkillboard.com/ship/{ship.ShipTypeId}/" : null,
+            ship.ShipDisplayName, Role: "ship");
 
         void AddIdentity(IntelMapHoverHostile identity, string? membershipOverride = null, bool loss = false)
         {
@@ -171,7 +173,8 @@ public sealed partial class MapControl
                     x += item.Width + gap;
                 }
                 if (stacked) textY = y + iconSize + MapOverlayLayout.RowGap;
-                row.AddText(identity.Name, text, textX, textY, identity.Name);
+                row.AddText(identity.Name, text, textX, textY, identity.Name,
+                    identity.CharacterId is > 0 ? $"https://zkillboard.com/character/{identity.CharacterId}/" : null);
                 if (membershipText is not null)
                     row.AddText(membership, membershipText, textX, textY + text.Height, membership);
                 if (loss)
@@ -185,7 +188,8 @@ public sealed partial class MapControl
         }
 
         AddHeading(node.Name, InfoBoxShowSecurityStatus && node.Security is { } security
-            ? RoundSecurityForDisplay(security).ToString("0.0", CultureInfo.InvariantCulture) : null, system: true, before: 0);
+            ? RoundSecurityForDisplay(security).ToString("0.0", CultureInfo.InvariantCulture) : null, system: true, before: 0,
+            url: $"https://zkillboard.com/system/{node.Id}/");
         var location = new List<string>();
         if (InfoBoxShowRegion && !string.IsNullOrWhiteSpace(node.RegionName)) location.Add(node.RegionName);
         if (InfoBoxShowConstellation && !string.IsNullOrWhiteSpace(node.ConstellationName)) location.Add(node.ConstellationName);
@@ -294,7 +298,8 @@ public sealed partial class MapControl
             AddHeading("Intel report", FormatRelativeAge(intel.TimestampUtc),
                 GetCachedBrush(MapTypography.ReadableColor(GetIntelHostileColor(intel.HostileCount))));
             foreach (var ship in intel.Ships.Where(s => !string.IsNullOrWhiteSpace(s.ShipDisplayName) && !string.Equals(s.ShipDisplayName, "Unknown", StringComparison.OrdinalIgnoreCase)))
-                AddIconText(ship.Count > 0 ? $"{ship.Count}× {ship.ShipDisplayName}" : ship.ShipDisplayName, ShipIcon(ship), weight: FontWeight.Medium);
+                AddIconText(ship.Count > 0 ? $"{ship.Count}× {ship.ShipDisplayName}" : ship.ShipDisplayName, ShipIcon(ship), weight: FontWeight.Medium,
+                    url: ship.ShipTypeId is > 0 ? $"https://zkillboard.com/ship/{ship.ShipTypeId}/" : null);
             foreach (var hostile in intel.Hostiles.Take(4)) AddIdentity(hostile);
             var overflow = new List<string>();
             if (intel.HiddenShipCount > 0) overflow.Add($"+{intel.HiddenShipCount} ships");

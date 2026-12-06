@@ -15,7 +15,9 @@ internal sealed class MapReportFeed
     private static readonly HttpClient Http = new(new HttpClientHandler { AutomaticDecompression = DecompressionMethods.All })
     { Timeout = TimeSpan.FromSeconds(10) };
     static MapReportFeed() => Http.DefaultRequestHeaders.UserAgent.ParseAdd("EVE-IW-Preview (https://github.com/Mune-Su)");
-    private readonly Dictionary<string, (int Id, bool Pilot)> _entities = new(StringComparer.OrdinalIgnoreCase);
+    // Kept apart so a name that is both a hull and a character can show the hull: the badge is the ship.
+    private readonly Dictionary<string, int> _shipEntities = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, int> _charEntities = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _lookedUp = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<int, (string Name, string Icon, bool Ship)> _types = new();
     private readonly Dictionary<int, (string Name, int Category)> _groups = new();
@@ -62,6 +64,122 @@ internal sealed class MapReportFeed
         response.EnsureSuccessStatusCode();
         return JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
     }
+
+    // ---------- who is blue to you ----------
+
+    private static readonly HashSet<int> BlueCorps = new();
+    private static readonly HashSet<int> BlueAlliances = new();
+    private static readonly HashSet<string> CoalitionNames = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<int, string> AllianceNames = new();
+    private static readonly Dictionary<string, (int Corp, int Alliance)> SelfOrgs = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly object StandingsGate = new();
+    private static string[] _wantedSelf = [];
+    private static DateTime _nextSelfTry = DateTime.MinValue;
+
+    /// <summary>The characters that are logged in: their corp and alliance are blue to you. Resolved once with
+    /// public ESI (no login) and kept for the session, so a killer in your own corp draws a blue ring.</summary>
+    internal static void SetSelfCharacters(IEnumerable<string> names)
+    {
+        lock (StandingsGate)
+        {
+            var list = names.Where(x => !string.IsNullOrWhiteSpace(x))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (list.SequenceEqual(_wantedSelf, StringComparer.OrdinalIgnoreCase)) return;
+            _wantedSelf = list;
+            _nextSelfTry = DateTime.MinValue;               // a new character is worth resolving right away
+        }
+    }
+
+    /// <summary>The coalition paste-box (Intel > Settings): kills by these alliances draw blue rings too.</summary>
+    internal static void SetCoalition(IEnumerable<string>? names)
+    {
+        lock (StandingsGate)
+        {
+            CoalitionNames.Clear();
+            foreach (string name in names ?? [])
+                if (!string.IsNullOrWhiteSpace(name)) CoalitionNames.Add(name.Trim());
+        }
+    }
+
+    private async Task RefreshStandingsAsync(CancellationToken ct)
+    {
+        string[] todo;
+        lock (StandingsGate)
+        {
+            if (DateTime.UtcNow < _nextSelfTry) return;
+            todo = _wantedSelf.Where(x => !SelfOrgs.ContainsKey(x)).ToArray();
+            if (todo.Length == 0) return;
+        }
+        try
+        {
+            using var ids = await Post("universe/ids/", todo, ct);
+            var found = new List<(string Name, int Id)>();
+            if (Get(ids.RootElement, "characters") is { ValueKind: JsonValueKind.Array } rows)
+                foreach (var row in rows.EnumerateArray())
+                    if (Int(row, "id") > 0 && Text(row, "name") is { Length: > 0 } name)
+                        found.Add((name, Int(row, "id")));
+            foreach (var (name, id) in found)
+            {
+                using var who = await Json($"{Esi}characters/{id}/", ct);
+                int corp = Int(who.RootElement, "corporation_id");
+                int alliance = Int(who.RootElement, "alliance_id");
+                lock (StandingsGate)
+                {
+                    SelfOrgs[name] = (corp, alliance);
+                    if (corp > 0) BlueCorps.Add(corp);
+                    if (alliance > 0) BlueAlliances.Add(alliance);
+                }
+            }
+            lock (StandingsGate)
+            {
+                _nextSelfTry = DateTime.UtcNow.AddHours(6);    // a corp or alliance can change: refresh rarely
+                if (found.Count > 0)
+                    Log.Debug("INTEL", $"blue standings: {BlueCorps.Count} own corp(s), {BlueAlliances.Count} own alliance(s) from {found.Count} logged-in character(s)");
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            lock (StandingsGate) _nextSelfTry = DateTime.UtcNow.AddMinutes(5);   // offline or rate-limited: try again soon
+            Log.Debug("INTEL", "blue standings lookup failed: " + ex.GetType().Name);
+        }
+    }
+
+    /// <summary>True when the final-blow attacker is blue to you: your own corp or alliance, or an alliance
+    /// from the coalition paste-box.</summary>
+    private static async Task<bool> IsBlueAsync(int corpId, int allianceId, CancellationToken ct)
+    {
+        if (corpId > 0)
+        {
+            lock (StandingsGate)
+            {
+                if (BlueCorps.Contains(corpId)) return true;
+            }
+        }
+        if (allianceId <= 0) return false;
+        lock (StandingsGate)
+        {
+            if (BlueAlliances.Contains(allianceId)) return true;
+            if (CoalitionNames.Count == 0) return false;
+            if (AllianceNames.TryGetValue(allianceId, out var known)) return CoalitionNames.Contains(known);
+        }
+        // The killer's alliance name is looked up once per id, then kept.
+        string name = "";
+        try
+        {
+            using var doc = await Post("universe/names/", new[] { allianceId }, ct);
+            if (doc.RootElement.ValueKind == JsonValueKind.Array && doc.RootElement.GetArrayLength() > 0)
+                name = Text(doc.RootElement[0], "name");
+        }
+        catch (HttpRequestException) { return false; }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
+        if (name.Length == 0) return false;
+        lock (StandingsGate)
+        {
+            AllianceNames[allianceId] = name;
+            return CoalitionNames.Contains(name);
+        }
+    }
     private async Task<(string Name, string Icon, bool Ship)> Type(int id, CancellationToken ct)
     {
         if (id <= 0) return ("Unknown", "question-mark", false);
@@ -87,18 +205,37 @@ internal sealed class MapReportFeed
     public async Task<IReadOnlyDictionary<long, IReadOnlyList<IntelMapHoverReport>>> IntelAsync(IntelLogRow[] rows, CancellationToken ct)
     {
         var cutoff = DateTime.UtcNow.AddMinutes(-15);
-        var active = new Dictionary<long, List<(IntelLogRow Row, string Body)>>();
+        var active = new Dictionary<long, List<(IntelLogRow Row, string Body, bool Clear)>>();
+        long? lastSystem = null;
         foreach (var row in rows.Where(r => r.Time.ToUniversalTime() >= cutoff).OrderBy(r => r.Time).ThenBy(r => r.Serial))
         {
             var body = Regex.Replace(IntelWindow.Body(row.Line), @"https?://\S+", " ", RegexOptions.IgnoreCase);
             var tokens = Token.Matches(body).Cast<Match>().ToArray();
             var system = tokens.FirstOrDefault(t => UniverseData.SystemsByName.ContainsKey(t.Value));
-            if (system is null || !UniverseData.SystemsByName.TryGetValue(system.Value, out var node)) continue;
-            var rest = body.Remove(system.Index, system.Length).Trim(' ', '*', ':', ',', '-');
-            if (Clear.IsMatch(rest)) { active.Remove(node.Id); continue; }
+            long nodeId;
+            string rest;
+            if (system is not null && UniverseData.SystemsByName.TryGetValue(system.Value, out var node))
+            {
+                nodeId = node.Id;
+                lastSystem = node.Id;
+                rest = body.Remove(system.Index, system.Length).Trim(' ', '*', ':', ',', '-');
+            }
+            else if (lastSystem is not null)
+            {
+                // A follow-up with no system name ("2x caracal") belongs to the system just reported.
+                nodeId = lastSystem.Value;
+                rest = body.Trim(' ', '*', ':', ',', '-');
+            }
+            else continue;
+            if (Clear.IsMatch(rest))
+            {
+                // "clr" is its own news: it replaces the system's reports and draws the white ring.
+                active[nodeId] = new List<(IntelLogRow, string, bool)> { (row, "clear", true) };
+                continue;
+            }
             if (rest.Length == 0 || rest.EndsWith('?')) continue;
-            if (!active.TryGetValue(node.Id, out var reports)) active[node.Id] = reports = new();
-            reports.Add((row, rest));
+            if (!active.TryGetValue(nodeId, out var reports) || reports.All(x => x.Clear)) active[nodeId] = reports = new();
+            reports.Add((row, rest, false));
             if (reports.Count > 8) reports.RemoveAt(0);
         }
         var candidates = active.Values.SelectMany(x => x).OrderByDescending(x => x.Row.Time)
@@ -109,10 +246,13 @@ internal sealed class MapReportFeed
             try
             {
                 using var doc = await Post("universe/ids/", candidates, ct);
-                foreach (var (key, pilot) in new[] { ("inventory_types", false), ("characters", true) })
+                // ESI also returns fuzzy matches; only names we actually asked about may become entries.
+                var wanted = new HashSet<string>(candidates, StringComparer.OrdinalIgnoreCase);
+                foreach (var (key, map) in new[] { ("inventory_types", _shipEntities), ("characters", _charEntities) })
                     if (Get(doc.RootElement, key) is { ValueKind: JsonValueKind.Array } values)
                         foreach (var v in values.EnumerateArray())
-                            if (Int(v, "id") > 0 && Text(v, "name") is { Length: > 0 } name) _entities[name] = (Int(v, "id"), pilot);
+                            if (Int(v, "id") > 0 && Text(v, "name") is { Length: > 0 } name && wanted.Contains(name))
+                                map[name] = Int(v, "id");
                 foreach (var name in candidates) _lookedUp.Add(name);
             }
             catch (HttpRequestException) { }
@@ -121,12 +261,13 @@ internal sealed class MapReportFeed
         foreach (var (system, reports) in active)
         {
             var items = new List<IntelMapHoverReport>();
-            foreach (var (row, body) in reports.AsEnumerable().Reverse())
+            foreach (var (row, body, clear) in reports.AsEnumerable().Reverse())
             {
                 var ships = new List<IntelMapHoverShip>();
                 var pilots = new List<IntelMapHoverHostile>();
                 var remaining = body;
-                var names = IntelWindow.Candidates(body).Concat(Token.Matches(body).Cast<Match>().Select(t => t.Value))
+                IEnumerable<string> names = clear ? [] : IntelWindow.Candidates(body)
+                    .Concat(Token.Matches(body).Cast<Match>().Select(t => t.Value))
                     .Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(x => x.Length);
                 // "2x frigates" is two hulls. The match runs against a copy where earlier names were
                 // blanked out in place, so digits ahead of the match are still where they were written.
@@ -139,21 +280,30 @@ internal sealed class MapReportFeed
                 {
                     var match = Regex.Match(remaining, $@"(?<![\w'-]){Regex.Escape(name)}(?![\w'-])", RegexOptions.IgnoreCase);
                     if (!match.Success) continue;
-                    if (_entities.TryGetValue(name, out var entity))
+                    bool used = false;
+                    // A hull beats a character of the same name ("2x caracal" is the ship): show the real ship.
+                    if (_shipEntities.TryGetValue(name, out var shipId))
                     {
-                        if (entity.Pilot)
+                        var type = await Type(shipId, ct);
+                        if (type.Ship)
                         {
-                            if (name.Equals(IntelWindow.Sender(row.Line), StringComparison.OrdinalIgnoreCase)) continue;
-                            pilots.Add(new() { Name = match.Value, CharacterId = entity.Id });
-                        }
-                        else
-                        {
-                            var type = await Type(entity.Id, ct);
-                            if (!type.Ship) continue;
-                            ships.Add(new() { ShipDisplayName = type.Name, ShipIconKey = type.Icon, ShipTypeId = entity.Id, Count = Multiplier(remaining, match.Index) });
+                            ships.Add(new() { ShipDisplayName = type.Name, ShipIconKey = type.Icon, ShipTypeId = shipId, Count = Multiplier(remaining, match.Index) });
+                            used = true;
                         }
                     }
-                    else
+                    if (!used && _charEntities.TryGetValue(name, out var charId) &&
+                        !name.Equals(IntelWindow.Sender(row.Line), StringComparison.OrdinalIgnoreCase))
+                    {
+                        pilots.Add(new() { Name = match.Value, CharacterId = charId });
+                        used = true;
+                    }
+                    // A name ESI does not know in English (a report in another language) still shows its hull.
+                    if (!used && ShipNames.TryGet(name, out var localId, out var english, out var group))
+                    {
+                        ships.Add(new() { ShipDisplayName = english, ShipIconKey = Bracket(group), ShipTypeId = localId, Count = Multiplier(remaining, match.Index) });
+                        used = true;
+                    }
+                    if (!used)
                     {
                         var singular = Brackets.Any(b => b.Match.Equals(name, StringComparison.OrdinalIgnoreCase)) ? name : name.EndsWith("s", StringComparison.OrdinalIgnoreCase) ? name[..^1] : name;
                         if (!Brackets.Any(b => b.Match.Equals(singular, StringComparison.OrdinalIgnoreCase))) continue;
@@ -162,7 +312,8 @@ internal sealed class MapReportFeed
                     remaining = remaining.Remove(match.Index, match.Length).Insert(match.Index, new string(' ', match.Length));
                 }
                 items.Add(new() { ReportId = $"intel:{row.Serial}", TimestampUtc = row.Time.ToUniversalTime(),
-                    ReporterName = IntelWindow.Sender(row.Line), MessageText = IntelWindow.Body(row.Line),
+                    ReporterName = IntelWindow.Sender(row.Line), MessageText = clear ? "clear" : IntelWindow.Body(row.Line),
+                    IsClear = clear,
                     Ships = ships, Hostiles = pilots, HostileCount = pilots.Count });
             }
             result[system] = items;
@@ -171,6 +322,7 @@ internal sealed class MapReportFeed
     }
     public async Task<IReadOnlyDictionary<long, IReadOnlyList<IntelMapHoverKillmail>>> KillsAsync(CancellationToken ct)
     {
+        await RefreshStandingsAsync(ct);
         var cutoff = DateTime.UtcNow.AddMinutes(-15);
         foreach (var id in _kills.Where(x => x.Value.Report.TimestampUtc < cutoff).Select(x => x.Key).ToArray()) _kills.Remove(id);
         if (DateTimeOffset.UtcNow >= _nextKillRequest)
@@ -240,6 +392,10 @@ internal sealed class MapReportFeed
         string Pilot(int character, string fallback) => character > 0 ? _names.GetValueOrDefault(character, $"Character {character}") : fallback;
         var victimTypeId = Int(victim, "ship_type_id");
         var victimType = await Type(victimTypeId, ct);
+        // Blue = the final blow was struck by someone blue to you; NPC kills are never blue.
+        var final = attackers.FirstOrDefault(x => Flag(x, "final_blow"));
+        if (final.ValueKind != JsonValueKind.Object && attackers.Length > 0) final = attackers[0];
+        bool blue = !npc && await IsBlueAsync(Int(final, "corporation_id"), Int(final, "alliance_id"), ct);
         var identities = new List<IntelMapHoverHostile>();
         foreach (var attacker in chosen)
         {
@@ -254,6 +410,7 @@ internal sealed class MapReportFeed
             VictimCharacterId = Optional(Int(victim, "character_id")), VictimMembership = "", VictimShipTypeId = Optional(victimTypeId),
             VictimShipDisplayName = victimType.Name, VictimShipIconKey = victimType.Icon, IsNpcLoss = npc,
             IsPlayerFinalBlow = attackers.Any(x => Flag(x, "final_blow") && Int(x, "character_id") > 0),
+            IsBlueKill = blue,
             Attackers = identities, AttackerCount = attackers.Length, HiddenAttackerCount = attackers.Length - identities.Count, IskLostLabel = "" });
     }
 }

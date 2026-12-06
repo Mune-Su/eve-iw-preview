@@ -17,9 +17,9 @@ internal sealed class MapOverlayRow
     internal double Width => Elements.Count == 0 ? 0 : Elements.Max(e => e.Bounds.Right);
     internal double Height => Math.Max(MinimumHeight, Elements.Count == 0 ? 0 : Elements.Max(e => e.Bounds.Bottom));
 
-    internal void AddText(string value, FormattedText text, double x = 0, double y = 0, string? tooltip = null) =>
+    internal void AddText(string value, FormattedText text, double x = 0, double y = 0, string? tooltip = null, string? url = null) =>
         Elements.Add(new(new Rect(x, y, text.Width, text.Height),
-            (context, bounds) => context.DrawText(text, bounds.TopLeft), Tooltip: tooltip, Text: value));
+            (context, bounds) => context.DrawText(text, bounds.TopLeft), Tooltip: tooltip, Text: value, Url: url));
 }
 
 internal sealed class MapOverlayLayout

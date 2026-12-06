@@ -39,6 +39,12 @@ public partial class SettingsWindow
     private List<string> _svList = new();
     private List<string>? _svPending;
 
+    private readonly TextBox _coPaste = PasteBox();
+    private readonly TextBlock _coStatus = StatusLine();
+    private readonly StackPanel _coRows = new();
+    private readonly Button _coLoad = new() { Content = "Load", Classes = { "primary" }, IsEnabled = false, Margin = new Thickness(0, 0, 6, 0) };
+    private List<string> _coList = new();
+
     private static TextBox PasteBox() => new()
     {
         AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, MinHeight = 80, MaxHeight = 160,
@@ -66,6 +72,8 @@ public partial class SettingsWindow
         jbBody.Children.Add(_jbShow);
         jbBody.Children.Add(opacityRow);
 
+        var coCard = BuildCoalitionCard();
+
         var svCard = Card("SOV UPGRADES", "Copy the alliance sov upgrades list and paste it here.",
             _svPaste, _svImport, _svStatus, _svRows,
             () => Read(_svPaste, false), () => ImportPending(false), () => ClearList(false), "SoV Upgrades",
@@ -73,8 +81,88 @@ public partial class SettingsWindow
         ((StackPanel)svCard.Content!).Children.Add(_svShow);
 
         page.Children.Add(jbCard);
+        page.Children.Add(coCard);
         page.Children.Add(svCard);
-        return new Control[] { jbCard, svCard };
+        return new Control[] { jbCard, coCard, svCard };
+    }
+
+    /// <summary>The coalition paste-box: alliance names whose kills draw a blue ring on the map.
+    /// Your own corp and alliance are added automatically from the logged-in characters.</summary>
+    private Expander BuildCoalitionCard()
+    {
+        var body = new StackPanel();
+        body.Children.Add(new SelectableTextBlock
+        {
+            Classes = { "desc" },
+            Text = "One alliance per line. A kill by any of these (or by your own corp and alliance) draws a blue map ring. " +
+                   "Your own standings are worked out from the characters that are logged in — nothing to paste for those."
+        });
+        _coPaste.Watermark = "Paste alliance names here, one per line";
+        _coPaste.TextChanged += (_, _) => _coLoad.IsEnabled = (_coPaste.Text ?? "").Split('\n')
+            .Any(x => x.Trim().Length > 0);
+        body.Children.Add(_coPaste);
+        var buttons = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        var clear = new Button { Content = "Clear", Classes = { "danger" } };
+        _coLoad.Click += (_, _) => LoadCoalition();
+        clear.Click += (_, _) =>
+        {
+            _coList = new List<string>();
+            _coPaste.Text = "";
+            RefreshCoalitionRows();
+            SetStatus(_coStatus, "Cleared. Apply or Save to keep it.", IronTheme.Muted);
+        };
+        buttons.Children.Add(_coLoad);
+        buttons.Children.Add(clear);
+        body.Children.Add(buttons);
+        body.Children.Add(_coStatus);
+        body.Children.Add(new Border
+        {
+            BorderBrush = IronTheme.Line, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3),
+            Background = IronTheme.Input, Margin = new Thickness(0, 0, 0, 10),
+            Child = new ScrollViewer { MaxHeight = 200, Content = _coRows, Padding = new Thickness(8, 4) }
+        });
+        return new Expander { Header = "COALITION ALLIANCES", Classes = { "card" }, IsExpanded = false, Content = body };
+    }
+
+    private void LoadCoalition()
+    {
+        var found = (_coPaste.Text ?? "").Split('\n')
+            .Select(x => x.Trim().TrimEnd(','))
+            .Where(x => x.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (found.Count == 0)
+        {
+            SetStatus(_coStatus, "Nothing pasted.", IronTheme.Danger);
+            return;
+        }
+        _coList = found;
+        _coPaste.Text = "";
+        _coLoad.IsEnabled = false;
+        RefreshCoalitionRows();
+        SetStatus(_coStatus, $"{_coList.Count} alliance name(s) loaded. Apply or Save to keep it.", IronTheme.Success);
+    }
+
+    private void RefreshCoalitionRows()
+    {
+        _coRows.Children.Clear();
+        if (_coList.Count == 0)
+        {
+            _coRows.Children.Add(new TextBlock { Text = "None loaded", Foreground = IronTheme.Dim, Margin = new Thickness(0, 4) });
+            return;
+        }
+        _coRows.Children.Add(new TextBlock
+        {
+            Text = $"{_coList.Count} alliance(s) · blue rings",
+            Foreground = IronTheme.Muted, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 2, 0, 4)
+        });
+        foreach (string entry in _coList.Take(ImportListLimit))
+            _coRows.Children.Add(new TextBlock
+            {
+                Text = entry, Foreground = IronTheme.Text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2)
+            });
+        if (_coList.Count > ImportListLimit)
+            _coRows.Children.Add(new TextBlock { Text = $"+ {_coList.Count - ImportListLimit} more", Foreground = IronTheme.Dim });
     }
 
     private const string SovListUrl = "https://pst.snipereagle.xyz/CzBCAmihFap.txt";
@@ -386,16 +474,21 @@ public partial class SettingsWindow
     {
         _jbList = (s.AnsiblexBridges ?? new()).ToList();
         _svList = (s.SovUpgrades ?? new()).ToList();
+        _coList = (s.CoalitionAlliances ?? new()).ToList();
         _jbPending = _svPending = null;
         _jbImport.IsEnabled = _svImport.IsEnabled = false;
         _jbImport.Content = _svImport.Content = "Import";
         _jbStatus.Text = _svStatus.Text = "";
+        _coStatus.Text = "";
+        _coPaste.Text = "";
+        _coLoad.IsEnabled = false;
         _jbShow.IsChecked = s.ShowAnsiblexOnMap;
         _jbOpacity.Value = Math.Clamp(s.AnsiblexOpacity, 10, 100);
         _jbOpacityText.Text = $"{(int)_jbOpacity.Value}%";
         _svShow.IsChecked = s.ShowSovIconsOnMap;
         RefreshRows(true);
         RefreshRows(false);
+        RefreshCoalitionRows();
     }
 
     /// <summary>Writes the import cards into the working settings.</summary>
@@ -403,6 +496,7 @@ public partial class SettingsWindow
     {
         work.AnsiblexBridges = _jbList.ToList();
         work.SovUpgrades = _svList.ToList();
+        work.CoalitionAlliances = _coList.ToList();
         work.ShowAnsiblexOnMap = _jbShow.IsChecked == true;
         work.AnsiblexOpacity = (int)Math.Round(Math.Clamp(_jbOpacity.Value, 10, 100));
         work.ShowSovIconsOnMap = _svShow.IsChecked == true;

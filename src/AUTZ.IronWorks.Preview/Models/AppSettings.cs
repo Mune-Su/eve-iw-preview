@@ -182,7 +182,7 @@ public sealed class AppSettings
     public List<string> ClientOrder { get; set; } = new();
     /// <summary>Saved order only: salted launcher account signature -> numbered client slot. This identifies a login screen before a character is selected.</summary>
     public Dictionary<string, int> SavedAccountSlots { get; set; } = new(StringComparer.OrdinalIgnoreCase);
-    /// <summary>True after "Reset order": the saved order is cleared the next time no EVE client is open, then builds again in opening order.</summary>
+    /// <summary>True after "Reset order": the saved order is cleared the next time no EVE client is open. It does not build itself again — use "Save current order".</summary>
     public bool ClientOrderResetPending { get; set; } = false;
     /// <summary>Older versions: the client hotkeys. Moved into the "Default" client-hotkey group; kept only so old profiles still load.</summary>
     public Dictionary<string, string> ClientSlotHotkeys { get; set; } = new();
@@ -220,7 +220,7 @@ public sealed class AppSettings
     public static int DefaultCooldown(string kind) => kind switch
     {
         "attack" or "warp-scram" => 10,
-        "warp-bubble" or "keyword" => 30,
+        "warp-bubble" or "keyword" or "intel" => 30,
         "decloak" or "cloak-failed" or "fleet-follow" or "regroup" => 5,
         _ => 0
     };
@@ -266,6 +266,12 @@ public sealed class AppSettings
     public bool LogWatchWarpBubble { get; set; } = false;
     public bool LogWatchCloakFailed { get; set; } = false;
     public bool LogWatchFleetInvite { get; set; } = false;
+    /// <summary>An intel chat report within IntelAlertMaxJumps of one of your logged-in characters raises an alert.</summary>
+    public bool LogWatchIntel { get; set; } = true;
+    /// <summary>How many gates away an intel report can be and still alert (0 = only my own system).</summary>
+    public int IntelAlertMaxJumps { get; set; } = 5;
+    /// <summary>Ansiblex bridges from AnsiblexBridges count as one jump when the distance is worked out.</summary>
+    public bool IntelAlertAnsiblexJumps { get; set; } = true;
     public int LogMiningIdleSeconds { get; set; } = 60;
     /// <summary>Mining stopped also alerts when you switch a module off yourself (the game writes nothing for that, so it waits for silence).</summary>
     public bool LogMiningManualStop { get; set; } = true;
@@ -283,6 +289,8 @@ public sealed class AppSettings
     public bool MapSecurityColoring { get; set; } = true;
     /// <summary>Ansiblex bridge links the map draws between systems: one pair per entry, "System A - System B".</summary>
     public List<string> AnsiblexBridges { get; set; } = new();
+    /// <summary>Coalition alliance names, one per line. A kill by any of them (or by your own corp/alliance) draws a blue map ring.</summary>
+    public List<string> CoalitionAlliances { get; set; } = new();
     /// <summary>Sov upgrades for the map, one system per entry: "SYSTEM <- Upgrade Name 3, Upgrade Name 2".</summary>
     public List<string> SovUpgrades { get; set; } = new();
     /// <summary>Draw the Ansiblex lines on the map.</summary>

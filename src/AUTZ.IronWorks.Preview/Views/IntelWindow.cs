@@ -25,7 +25,7 @@ internal sealed class IntelWindow : Window
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(25) };
     // EVE writes "[ 2026.11.30 10:05:41 ] Sender > ..." into chat logs.
     internal static readonly Regex LogTime = new(@"^[^\w\[]*\[\s*(?<t>\d{4}\.\d{2}\.\d{2}\s+\d{2}:\d{2}:\d{2})\s*\]");
-    private static readonly Regex Tokens = new(@"[A-Za-z0-9][A-Za-z0-9'’._-]*");
+    private static readonly Regex Tokens = new(@"[\p{L}\p{N}][\p{L}\p{N}'’._-]*");
     private static readonly Regex Urls = new(@"https?://[^\s<>]+", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly Regex CodeSystem = new(@"(?<system>[A-Z0-9]{2,8}-[A-Z0-9]{1,4}\*?)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly HashSet<string> StopWords = new(StringComparer.OrdinalIgnoreCase)
@@ -49,6 +49,8 @@ internal sealed class IntelWindow : Window
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
     };
     private bool _polling;
+    private TextBlock? _lastEntry;
+    private bool _lastEntryHadSystem;
     public IntelWindow(AppSettings? settings = null)
     {
         _settings = settings ?? ProfileStore.LoadActive().Settings;
@@ -84,10 +86,10 @@ internal sealed class IntelWindow : Window
     internal static DateTime ParseTime(string line)
     {
         var match = LogTime.Match(line);
-        // EVE chat logs write UTC timestamps. Convert to local time before display.
+        // EVE chat logs write UTC, and EVE time is what the scanner shows: no local conversion.
         return match.Success && DateTime.TryParseExact(match.Groups["t"].Value, "yyyy.MM.dd HH:mm:ss",
             CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
-            out DateTime time) ? time.ToLocalTime() : DateTime.Now;
+            out DateTime time) ? time : DateTime.UtcNow;
     }
     internal static string Body(string line)
     {
@@ -103,7 +105,7 @@ internal sealed class IntelWindow : Window
         if (close >= 0) left = left[(close + 1)..].Trim();
         return left.Length == 0 ? "?" : left;
     }
-    private static string? FindSystem(string body)
+    internal static string? FindSystem(string body)
     {
         string cleaned = Urls.Replace(body, " ");
         var code = CodeSystem.Match(cleaned);
@@ -149,11 +151,12 @@ internal sealed class IntelWindow : Window
                 finally { _limit.Release(); }
                 using var doc = JsonDocument.Parse(json);
                 var wanted = new HashSet<string>(chunk, StringComparer.OrdinalIgnoreCase);
-                // Character names win over ships; then systems, corporations and alliances.
+                // Systems first (intel lines are about systems), then hulls before characters: a name
+                // that is both a ship and a pilot ("Caracal") links to the ship.
                 foreach (var (property, category) in new[]
                 {
-                    ("characters", "character"), ("systems", "system"), ("corporations", "corporation"),
-                    ("alliances", "alliance"), ("inventory_types", "ship")
+                    ("systems", "system"), ("inventory_types", "ship"), ("characters", "character"),
+                    ("corporations", "corporation"), ("alliances", "alliance")
                 })
                 {
                     if (!doc.RootElement.TryGetProperty(property, out var rows)) continue;
@@ -205,20 +208,32 @@ internal sealed class IntelWindow : Window
             if (start > position) inlines.Add(TextRun(text[position..start]));
             int end = tokens[i].Index + tokens[i].Length;
             IdLink? found = null;
+            string? display = null;
             int used = 0;
             for (int length = Math.Min(4, tokens.Count - i); length >= 1; length--)
             {
                 var group = tokens.Skip(i).Take(length).ToArray();
                 if (group.Any(x => StopWords.Contains(x.Value))) continue;
                 string candidate = string.Join(" ", group.Select(x => x.Value));
-                if (candidate.Length < 2 || !_ids.TryGetValue(candidate, out var link) || link is null) continue;
-                found = link; used = length;
-                end = tokens[i + length - 1].Index + tokens[i + length - 1].Length;
-                break;
+                if (candidate.Length < 2) continue;
+                if (_ids.TryGetValue(candidate, out var link) && link is not null)
+                {
+                    found = link; used = length;
+                    end = tokens[i + length - 1].Index + tokens[i + length - 1].Length;
+                    break;
+                }
+                // A hull named in another language shows its English name, still linked to zkill.
+                if (ShipNames.TryGet(candidate, out int shipId, out string english, out _))
+                {
+                    found = new IdLink { Category = "ship", Id = shipId };
+                    display = english; used = length;
+                    end = tokens[i + length - 1].Index + tokens[i + length - 1].Length;
+                    break;
+                }
             }
             if (found is not null)
             {
-                AddLink(inlines, text[start..end], KillUri(found));
+                AddLink(inlines, display ?? text[start..end], KillUri(found));
                 i += used; position = end;
             }
             else
@@ -249,6 +264,20 @@ internal sealed class IntelWindow : Window
         // so never invent a clear report out of silence.
         if (intel.EndsWith("clr", StringComparison.OrdinalIgnoreCase)) intel = "clear";
 
+        // A follow-up with no system of its own ("2x caracal") merges into the entry it follows, so
+        // one reported movement reads as one line instead of a loose row with nowhere to hang.
+        if (system is null)
+        {
+            if (intel.Length == 0) return;
+            if (_lastEntry is not null && _lastEntryHadSystem)
+            {
+                _lastEntry.Lines().Add(TextRun(" · ", IronTheme.Muted));
+                AddLinkedText(_lastEntry, intel);
+                return;
+            }
+        }
+        else _lastEntryHadSystem = true;
+
         var block = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = IronTheme.Text, Margin = new Thickness(0, 0, 0, 5) };
         block.Lines().Add(TextRun($"[{time:HH:mm:ss}] ", IronTheme.Muted));
         block.Lines().Add(TextRun(channel, IronTheme.Accent, FontWeight.SemiBold));
@@ -269,6 +298,7 @@ internal sealed class IntelWindow : Window
             AddLinkedText(block, intel);
         }
         _feedRows.Children.Add(block); // Oldest first, as in the log.
+        _lastEntry = block;
         if (_feedRows.Children.Count > FeedLimit) _feedRows.Children.RemoveAt(0);
     }
     private async Task Poll()
@@ -277,9 +307,13 @@ internal sealed class IntelWindow : Window
         _polling = true;
         try
         {
-            var pending = _logFeed.Read().Where(row => row.Serial > _lastSerial).ToArray();
+            var rows = _logFeed.Read().Where(row => row.Serial > _lastSerial).ToArray();
+            if (rows.Length == 0) return;
+            _lastSerial = rows[^1].Serial;
+            // The scanner is a live window: only the last 30 minutes (EVE time) ever appear, so an
+            // afternoon opening never replays the morning's lines.
+            var pending = rows.Where(row => row.Time >= DateTime.UtcNow.AddMinutes(-30)).ToArray();
             if (pending.Length == 0) return;
-            _lastSerial = pending[^1].Serial;
             var names = pending.SelectMany(x => Candidates(Body(x.Line))).ToList();
             foreach (var item in pending)
             {

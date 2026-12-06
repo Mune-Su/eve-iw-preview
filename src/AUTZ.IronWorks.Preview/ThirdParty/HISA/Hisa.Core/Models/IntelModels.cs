@@ -110,6 +110,8 @@ public sealed class IntelMapHoverReport
     public required DateTime TimestampUtc { get; init; }
     public required string ReporterName { get; init; }
     public required string MessageText { get; init; }
+    /// <summary>A "clr" line: the only report that draws a white ring, and only while it is the only news.</summary>
+    public bool IsClear { get; init; }
     public required IReadOnlyList<IntelMapHoverShip> Ships { get; init; }
     public int HiddenShipCount { get; init; }
     public required IReadOnlyList<IntelMapHoverHostile> Hostiles { get; init; }
@@ -134,6 +136,8 @@ public sealed class IntelMapHoverKillmail
     public string VictimShipIconKey { get; init; } = "unknown";
     public bool IsNpcLoss { get; init; }
     public bool IsPlayerFinalBlow { get; init; }
+    /// <summary>The final-blow attacker is blue to you (your own corp/alliance or the coalition list), so the ring draws blue.</summary>
+    public bool IsBlueKill { get; init; }
     public required IReadOnlyList<IntelMapHoverHostile> Attackers { get; init; }
     public int HiddenAttackerCount { get; init; }
     public required string IskLostLabel { get; init; }

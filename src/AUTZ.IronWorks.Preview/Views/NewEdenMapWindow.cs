@@ -77,6 +77,7 @@ internal sealed class NewEdenMapWindow : Window
         _readingKills = true;
         try
         {
+            MapReportFeed.SetSelfCharacters(_characters.Keys);   // blue = my own corp and alliance
             var reports = await _killFeed.KillsAsync(ct);
             if (!ct.IsCancellationRequested && _showKills.IsChecked == true) _map.ZkillRecentReportsByNodeId = reports;
         }
@@ -106,6 +107,7 @@ internal sealed class NewEdenMapWindow : Window
     private bool _needsFit = true;
     private List<MapLink> _bridges = new();
     private object? _bridgeSource;
+    private object? _coalitionSource;
     private IReadOnlyDictionary<long, IReadOnlyList<SovUpgradeEntry>> _sovBySystem = new Dictionary<long, IReadOnlyList<SovUpgradeEntry>>();
     private object? _sovSource;
     private bool _syncingFilter;
@@ -384,6 +386,8 @@ internal sealed class NewEdenMapWindow : Window
         var s = _manager?.Settings;
         _bridgeSource = s?.AnsiblexBridges;
         _bridges = IntelImport.ToLinks(s?.AnsiblexBridges);
+        _coalitionSource = s?.CoalitionAlliances;
+        MapReportFeed.SetCoalition(s?.CoalitionAlliances);   // blue rings for the coalition paste-box
         _sovSource = s?.SovUpgrades;
         _sovBySystem = IntelImport.ToSov(s?.SovUpgrades);
         ToolTip.SetTip(_filterSov, _sovBySystem.Count == 0
@@ -407,7 +411,8 @@ internal sealed class NewEdenMapWindow : Window
         if (s is null) return;
         bool bridgesChanged = !ReferenceEquals(_bridgeSource, s.AnsiblexBridges);
         bool sovChanged = !ReferenceEquals(_sovSource, s.SovUpgrades);
-        if (bridgesChanged || sovChanged)
+        bool coalitionChanged = !ReferenceEquals(_coalitionSource, s.CoalitionAlliances);
+        if (bridgesChanged || sovChanged || coalitionChanged)
         {
             ReadIntelOverlay();
         }

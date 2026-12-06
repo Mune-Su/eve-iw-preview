@@ -40,9 +40,14 @@ public sealed partial class MapControl
             var kills = ZkillRecentReportsByNodeId?.GetValueOrDefault(id);
             bool hasIntel = intel is { Count: > 0 };
             bool hasKills = kills is { Count: > 0 };
-            bool hasNpc = hasKills && kills!.Any(k => k.IsNpcLoss);
-            bool hasPlayer = hasKills && kills!.Any(k => !k.IsNpcLoss);
-            if (!hasIntel && !hasKills) continue;
+            // Ring meaning: red = hostile (an intel report, a neut kill or an NPC kill), blue = a kill struck
+            // by someone blue to you (nested outside the red), white = a fresh "clr" and nothing else.
+            bool hostileIntel = hasIntel && intel!.Any(r => !r.IsClear);
+            bool clearedOnly = hasIntel && !hostileIntel;
+            bool blueKill = hasKills && kills!.Any(k => k.IsBlueKill);
+            bool redKill = hasKills && kills!.Any(k => !k.IsBlueKill);      // neut and NPC losses alike
+            bool danger = hostileIntel || redKill;
+            if (!danger && !blueKill && !clearedOnly) continue;
             // Strong, screen-space halos remain visible at low map zoom.
             // They breathe on the shared animation phase (~3.3 s per cycle) so an active report
             // reads as live; with ring animations off they hold the neutral midpoint.
@@ -57,14 +62,11 @@ public sealed partial class MapControl
                 context.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromArgb(mid, color.R, color.G, color.B)), 10), point, r, r);
                 context.DrawEllipse(null, new Pen(new SolidColorBrush(Color.FromArgb(core, color.R, color.G, color.B)), 4.5), point, r, r);
             }
-            // Intel sightings are red. Killmail colours are event-type indicators;
-            // alliance-relative loss/kill classification requires alliance membership data.
-            if (hasIntel) Ring(17, Color.Parse("#FF344D"));
-            if (hasPlayer) Ring(hasIntel ? 29 : 19, Color.Parse("#368CFF"));
-            if (hasNpc) Ring(hasIntel || hasPlayer ? 40 : 19, Color.Parse("#FFFFFF"));
-            double outerRadius = 17;
-            if (hasPlayer) outerRadius = Math.Max(outerRadius, hasIntel ? 29 : 19);
-            if (hasNpc) outerRadius = Math.Max(outerRadius, hasIntel || hasPlayer ? 40 : 19);
+            double outerRadius;
+            if (danger && blueKill) { Ring(17, Color.Parse("#FF344D")); Ring(29, Color.Parse("#368CFF")); outerRadius = 29; }
+            else if (danger) { Ring(19, Color.Parse("#FF344D")); outerRadius = 19; }
+            else if (blueKill) { Ring(19, Color.Parse("#368CFF")); outerRadius = 19; }
+            else { Ring(19, Color.Parse("#FFFFFF")); outerRadius = 19; }     // cleared: white, and nothing else
             _reportMarkerHits.Add((new Rect(point.X - 45, point.Y - 45, 90, 90), id, hasKills));
             if (hasIntel) _markerChips.Add((point, intel!, outerRadius, id));
         }

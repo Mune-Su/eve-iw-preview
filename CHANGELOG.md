@@ -1,5 +1,18 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.22 - Intel alert, blue rings, scanner fixes
+- New alert: "Intel report nearby". A chat intel report within a jump range you set (0–25, default 5) of any of your logged-in characters raises it. Ansiblex bridges from your network count as one jump (can be turned off). Its cooldown (30 s by default) restarts as soon as the system is reported clear, and a system the map doesn't know never alerts.
+- Map rings recoloured: red = an intel report, a neut kill or an NPC kill; blue = a kill struck by someone blue to you; white = a fresh "clr" on its own. Red draws inside blue when both are there, and every ring lasts 15 minutes.
+- Blue works itself out: your own corp and alliance are resolved from the characters that are logged in (public ESI, no login), and Intel > Settings > Coalition Alliances takes alliance names, one per line, for the rest.
+- The badge above a system now counts the real ships reported for it instead of dropping pilot names in.
+- Scanner and map: a ship name written in any of the eight ESI languages shows its English hull name and still links to zkill.
+- Map hover box: the system name and each ship line open zkillboard when clicked.
+- Scanner: only the last 30 minutes are shown, the times are EVE time (UTC), and opening it in the afternoon no longer replays the morning's lines.
+- Scanner and map: a follow-up line with no system of its own ("2x caracal") merges into the entry it follows.
+- The map and the scanner are single windows: opening them again from the menu, tray or on start-up focuses the one already open.
+- Jabber: a message you send to a room is shown once, not twice — the server's echo of your own line is dropped.
+- Per-client hotkeys: "+ Add client" sits at the top with the login count, each row is Login 1..N with a tick and its own Remove button, and the 20-row limit is gone.
+- Saved Order is editable: tick to keep a character, untick or press Remove to drop them. The list no longer grows by itself when a client logs in — "Save current order" overwrites it.
 ## v0.20.21 - Settings menu restructure
 - Alerts is now its own item in the left-hand menu, between Switcher and Intel, instead of living inside Switcher. The duplicate Alerts link under Intel is gone.
 - General: "Startup and tray icon" and "Features" are now one box that can't be collapsed, and the View changelog button lives in it.

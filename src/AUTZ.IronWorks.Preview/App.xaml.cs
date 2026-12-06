@@ -108,8 +108,8 @@ public partial class App : Application
             if (PopoutLayout.WasOpen("Pings")) JabberHub.OpenWindow(false);
             if (PopoutLayout.WasOpen("Chat")) JabberHub.OpenChat(false);
             if (PopoutLayout.WasOpen("Settings")) _manager.OpenSettings(false);
-            if (PopoutLayout.WasOpen("Intel")) new IntelWindow().Show();
-            if (PopoutLayout.WasOpen("Map")) new NewEdenMapWindow(_manager).Show();
+            if (PopoutLayout.WasOpen("Intel")) PreviewWindows.OpenIntel(activate: false);
+            if (PopoutLayout.WasOpen("Map")) PreviewWindows.OpenMap(_manager, activate: false);
         }, DispatcherPriority.ApplicationIdle);
 
         bool updated = UpdateService.ConsumeUpdatedLaunch();

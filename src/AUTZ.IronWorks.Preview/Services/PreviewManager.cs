@@ -61,11 +61,15 @@ public sealed class PreviewManager : IDisposable
     private readonly HashSet<nint> _everFocused = new();
     private readonly Dictionary<string, string> _systems = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTime> _lastNotified = new();
+    private IntelLogFeed? _intelFeed;                 // the same chat channels the scanner reads
+    private long _intelSerial;                         // rows already looked at by the alert
+    private string _lastIntelSystem = "";             // the system of the last report: a system-less "clr" clears this one
     private readonly Dictionary<nint, DateTime> _alertUntil = new();
     private readonly DispatcherTimer _scanTimer = new();
     private readonly DispatcherTimer _hideTimer = new();
     private readonly DispatcherTimer _minimiseTimer = new();
     private readonly DispatcherTimer _alertTimer = new() { Interval = TimeSpan.FromMilliseconds(450) };
+    private readonly DispatcherTimer _intelTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly DispatcherTimer _displayTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
     private readonly DispatcherTimer _refreshSoonTimer = new() { Interval = TimeSpan.FromMilliseconds(60) };
     private readonly DispatcherTimer _trimTimer = new();
@@ -207,6 +211,8 @@ public sealed class PreviewManager : IDisposable
             MinimiseInactive();
         };
         _alertTimer.Tick += (_, _) => OnAlertTick();
+        _intelTimer.Tick += (_, _) => IntelTick();
+        _intelTimer.Start();
         _displayTimer.Tick += (_, _) =>
         {
             _displayTimer.Stop();
@@ -446,25 +452,8 @@ public sealed class PreviewManager : IDisposable
             });
         }
 
-        if (_settings.ClientOrderMode == AppSettings.OrderSaved)
-        {
-            var list = new List<string>(_settings.ClientOrder);
-            var added = new List<string>();
-            foreach (var client in openOrder.Where(c => !c.IsLoginScreen))
-            {
-                // A saved account owns a slot regardless of which of its characters is selected.
-                if (client.AccountSignature.Length > 0 && _settings.SavedAccountSlots.ContainsKey(client.AccountSignature)) continue;
-                if (list.Contains(client.CharacterName, StringComparer.OrdinalIgnoreCase)) continue;
-                ClientOrdering.AddInPlace(list, client.CharacterName, openOrder);
-                added.Add(client.CharacterName);
-            }
-            if (added.Count > 0)
-            {
-                Log.Debug("ORDER", "saved order: adding " + string.Join(", ", added));
-                Persist(s => s.ClientOrder = new List<string>(list));
-            }
-        }
-
+        // The saved order is the user's list: it changes only through Save current order, Reset order
+        // or an edit in settings — a client logging in no longer adds itself behind their back.
         var ordered = ClientOrdering.Apply(openOrder, _settings, out var assign, out var slots);
         _loginAssign = assign;
         // Automatic order has no explicit slot map. Use the same fallback as the client hotkeys.
@@ -1623,6 +1612,14 @@ public sealed class PreviewManager : IDisposable
             _settings.ShowSystemName,
             true,                                                               // always read Local chat logs for map character tracking
             _settings.LogMiningManualStop));
+
+        // the alert reads the same intel chat channels as the scanner window
+        var feed = IntelLogFeed.For(_settings);
+        if (!ReferenceEquals(feed, _intelFeed))
+        {
+            _intelFeed = feed;
+            _intelSerial = 0;
+        }
     }
 
     public void OpenSettings(bool activate = true)
@@ -1833,7 +1830,7 @@ public sealed class PreviewManager : IDisposable
         foreach (var slot in _settings.SlotCharacters) incoming.SlotCharacters[slot.Key] = slot.Value;
         incoming.SavedAccountSlots = new Dictionary<string, int>(_settings.SavedAccountSlots, StringComparer.OrdinalIgnoreCase);
 
-        // the "Saved" order builds itself while the window is open, and "Reset order" acts at once: the live values win
+        // "Reset order" and saved-order edits act at once while the window is open: the live values win
         incoming.ClientOrderResetPending = _settings.ClientOrderResetPending;
         if (_settings.ClientOrderMode == AppSettings.OrderSaved && incoming.ClientOrderMode == AppSettings.OrderSaved)
             incoming.ClientOrder = new List<string>(_settings.ClientOrder);
@@ -2197,6 +2194,122 @@ public sealed class PreviewManager : IDisposable
         }
     }
 
+    /// <summary>Reads the intel chat channels every two seconds and raises an alert when a report is close
+    /// enough to one of the characters that are logged in.</summary>
+    private void IntelTick()
+    {
+        try
+        {
+            var feed = _intelFeed;
+            if (feed is null || !_settings.NotificationsEnabled || !_settings.LogWatchIntel) return;
+            var rows = feed.Read();
+            if (rows.Count == 0) return;
+            if (_intelSerial == 0) { _intelSerial = rows[^1].Serial; return; }   // first run: the files' history is not news
+            if (rows[^1].Serial == _intelSerial) return;
+            var fresh = rows.Where(r => r.Serial > _intelSerial && r.Time >= DateTime.UtcNow.AddMinutes(-2)).ToList();
+            _intelSerial = rows[^1].Serial;
+            foreach (var row in fresh) HandleIntel(row);
+        }
+        catch (Exception ex) { Log.Debug("INTEL", "alert poll failed: " + ex.GetType().Name); }
+    }
+
+    private void HandleIntel(IntelLogRow row)
+    {
+        string body = IntelWindow.Body(row.Line);
+        string? system = IntelWindow.FindSystem(body);
+
+        // "clr" (with or without its system) makes the system quiet again: it never alerts, and the next
+        // report for it is allowed straight away instead of sitting out the cooldown.
+        string tail = body.TrimEnd('*', ' ').Trim();
+        if (tail.EndsWith("clr", StringComparison.OrdinalIgnoreCase))
+        {
+            string clear = system ?? _lastIntelSystem;
+            if (clear.Length > 0 && _lastNotified.Remove("intel|" + clear.ToLowerInvariant()))
+                Log.Debug("INTEL", $"'{clear}' cleared: its intel cooldown restarts");
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(system)) return;      // a follow-up without a system says nothing about distance
+        _lastIntelSystem = system;
+
+        int max = Math.Clamp(_settings.IntelAlertMaxJumps, 0, 25);
+        var homes = new List<(EveClientWindow Client, string System)>();
+        foreach (var client in _clients)
+        {
+            if (client.IsLoginScreen) continue;
+            if (_systems.TryGetValue(client.CharacterName, out string? at) && at is not null) homes.Add((client, at));
+        }
+        if (homes.Count == 0) return;                       // no position is known: never guess where you are
+
+        int best = -1;
+        EveClientWindow? near = null;
+        foreach (var home in homes)
+        {
+            int jumps = JumpsFrom(system, home.System, max);
+            if (jumps >= 0 && (best < 0 || jumps < best)) { best = jumps; near = home.Client; }
+        }
+        if (best < 0 || near is null) return;               // out of range, or a system the map doesn't know
+
+        var now = DateTime.UtcNow;
+        string cooldownKey = "intel|" + system.ToLowerInvariant();
+        int cooldown = _settings.CooldownFor("intel");
+        if (_lastNotified.TryGetValue(cooldownKey, out var last) && (now - last).TotalSeconds < cooldown)
+        {
+            Log.Debug("INTEL", $"'{system}' report not shown: cooldown ({cooldown} s)");
+            return;
+        }
+        _lastNotified[cooldownKey] = now;
+
+        string distance = best == 0 ? "in your system" : $"{best} jump{(best == 1 ? "" : "s")} away";
+        Log.Debug("INTEL", $"'{row.Channel}' report for '{system}' shown ({distance})");
+        _alertHex = _settings.NotifyBorderHex;
+        Deliver(_settings, $"{near.CharacterName}: intel {system} ({distance})", near.Handle, "intel");
+    }
+
+    /// <summary>Stargate jumps (and, when they are counted, Ansiblex hops) from the reported system to the one
+    /// given. -1 = too far away, or a system the map data doesn't know.</summary>
+    private int JumpsFrom(string reported, string home, int max)
+    {
+        if (!UniverseData.SystemsByName.TryGetValue(reported, out var start)) return -1;
+        if (!UniverseData.SystemsByName.TryGetValue(home, out var mine)) return -1;
+        if (start.Id == mine.Id) return 0;
+        if (max <= 0) return -1;
+
+        Dictionary<int, List<int>>? bridge = null;
+        if (_settings.IntelAlertAnsiblexJumps)
+        {
+            foreach (var link in IntelImport.ToLinks(_settings.AnsiblexBridges))
+            {
+                bridge ??= new Dictionary<int, List<int>>();
+                int a = (int)link.FromId, b = (int)link.ToId;
+                if (!bridge.TryGetValue(a, out var fromA)) bridge[a] = fromA = new List<int>();
+                fromA.Add(b);
+                if (!bridge.TryGetValue(b, out var fromB)) bridge[b] = fromB = new List<int>();
+                fromB.Add(a);
+            }
+        }
+
+        var seen = new HashSet<int> { start.Id };
+        var front = new List<int> { start.Id };
+        for (int jumps = 1; jumps <= max && front.Count > 0; jumps++)
+        {
+            var next = new List<int>();
+            foreach (int id in front)
+            {
+                var neighbors = new List<int>();
+                if (UniverseData.SystemsById.TryGetValue(id, out var node)) neighbors.AddRange(node.Gates);
+                if (bridge is not null && bridge.TryGetValue(id, out var hops)) neighbors.AddRange(hops);
+                foreach (int neighbor in neighbors)
+                {
+                    if (!seen.Add(neighbor)) continue;
+                    if (neighbor == mine.Id) return jumps;
+                    next.Add(neighbor);
+                }
+            }
+            front = next;
+        }
+        return -1;
+    }
+
     /// <summary>The short name of each alert (used in the message and the log).</summary>
     public static string AlertName(string kind) => kind switch
     {
@@ -2212,6 +2325,7 @@ public sealed class PreviewManager : IDisposable
         "warp-bubble" => "in a warp bubble",
         "cloak-failed" => "cloak failed",
         "fleet-invite" => "fleet invite",
+        "intel" => "intel report nearby",
         _ => "keyword"
     };
 

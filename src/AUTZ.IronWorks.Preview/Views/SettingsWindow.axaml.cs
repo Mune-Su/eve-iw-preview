@@ -39,7 +39,6 @@ public partial class SettingsWindow : Window
     private const int PageIntelSettings_ = 6;   // Intel: Jabber login and chat-log channels
     private const int PageMemory_ = 7;          // the Performance page: features, memory, client speed, top programs, exclusions
 
-    private const int MaxSlotRows = 20;
     private const int MaxThumbRows = 60;
 
     private static readonly string[] Positions =
@@ -77,6 +76,8 @@ public partial class SettingsWindow : Window
         public TextBox Cooldown = null!;     // for "mining" this is the seconds with no mining before the alert
     }
     private readonly List<AlertRow> _alertRows = new();
+    private TextBox? _intelJumpsBox;               // how far away an intel report may be
+    private CheckBox? _intelAnsiblexBox;            // count Ansiblex hops as one jump
 
     private sealed record PageDef(string Title, ScrollViewer Page, Control[] Cards);
 
@@ -637,7 +638,8 @@ public partial class SettingsWindow : Window
         BuildSlotRows();
     }
 
-    /// <summary>One row per numbered client, with its jump-to key and optional switching overrides.</summary>
+    /// <summary>One row per login, with its jump-to key and optional switching options. The list is as long as
+    /// the player runs: "+ Add client" appends a row, and any row can be unticked or removed.</summary>
     private void BuildSlotRows()
     {
         SlotHotkeyHost.Children.Clear();
@@ -651,24 +653,40 @@ public partial class SettingsWindow : Window
         {
             if (int.TryParse(key, out int n) && n > highest) highest = n;
         }
-        int rows = Math.Clamp(Math.Max(group.Rows, highest), 1, MaxSlotRows);
+        int rows = Math.Max(group.Rows, highest);
 
         for (int i = 1; i <= rows; i++)
         {
+            int index = i - 1;
             string slot = i.ToString();
             group.Switching.TryGetValue(slot, out var saved);
             var row = new Grid { Margin = new Thickness(0, 0, 0, 8) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             for (int col = 0; col < 3; col++)
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            row.Children.Add(new TextBlock
+            var tick = new CheckBox
             {
-                Text = "Client " + slot,
+                IsChecked = true,
+                Margin = new Thickness(0, 14, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                [ToolTip.TipProperty] = "Untick to drop this login and move the ones after it up"
+            };
+            tick.Click += (_, _) => { if (tick.IsChecked != true) RemoveSlotRow(index); };
+
+            var name = new TextBlock
+            {
+                Text = "Login " + slot,
                 FontWeight = FontWeight.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 14, 8, 0)
-            });
+            };
+            Grid.SetColumn(name, 1);
+            row.Children.Add(tick);
+            row.Children.Add(name);
+
             var field = new HotkeyField { Text = group.Hotkeys.TryGetValue(slot, out var key) ? key : "" };
             var enter = new ComboBox
             {
@@ -680,18 +698,31 @@ public partial class SettingsWindow : Window
                 ItemsSource = SlotLeaveTexts,
                 SelectedIndex = saved?.MinimiseOnLeave switch { true => 1, false => 2, null => 0 }
             };
-            AddSlotField("Jump-To Hotkey", field, 1);
-            AddSlotField("On switch to", enter, 2);
-            AddSlotField("On switch away", leave, 3);
+            AddSlotField("Jump-To Hotkey", field, 2);
+            AddSlotField("On switch to", enter, 3);
+            AddSlotField("On switch away", leave, 4);
+
+            var remove = new Button
+            {
+                Content = "Remove",
+                FontSize = 11,
+                Padding = new Thickness(10, 3, 10, 3),
+                Margin = new Thickness(8, 14, 0, 0),
+                [ToolTip.TipProperty] = "Drop this login and move the ones after it up"
+            };
+            remove.Click += (_, _) => RemoveSlotRow(index);
+            Grid.SetColumn(remove, 5);
+            row.Children.Add(remove);
+
             SlotHotkeyHost.Children.Add(row);
             _slotFields.Add(field);
             _slotSwitchFields.Add((enter, leave));
 
             void AddSlotField(string title, Control control, int column)
             {
-                var stack = new StackPanel { Margin = new Thickness(0, 0, column < 3 ? 8 : 0, 0) };
+                var stack = new StackPanel { Margin = new Thickness(0, 0, column < 5 ? 8 : 0, 0) };
                 var label = new SelectableTextBlock { Classes = { "fieldLabel" }, Text = title };
-                Avalonia.Automation.AutomationProperties.SetName(control, $"Client {slot}: {title}");
+                Avalonia.Automation.AutomationProperties.SetName(control, $"Login {slot}: {title}");
                 stack.Children.Add(label);
                 stack.Children.Add(control);
                 Grid.SetColumn(stack, column);
@@ -699,8 +730,29 @@ public partial class SettingsWindow : Window
             }
         }
 
-        AddSlotBtn.IsEnabled = rows < MaxSlotRows;
-        RemoveSlotBtn.IsEnabled = rows > 1;
+        SlotCountText.Text = rows == 1 ? "1 login" : $"{rows} logins";
+    }
+
+    /// <summary>Drops one row: the hotkeys and switching options of the rows after it move up a place.</summary>
+    private void RemoveSlotRow(int index)
+    {
+        var group = _shownSlotGroup;
+        if (group is null) return;
+        CommitSlotGroup();
+        int count = _slotFields.Count;
+        if (count <= 1) { BuildSlotRows(); return; }      // one row is kept so the card is never empty
+        if (index < 0 || index >= count) index = count - 1;
+
+        for (int j = index; j < count - 1; j++)
+        {
+            string from = (j + 2).ToString(), to = (j + 1).ToString();
+            if (group.Hotkeys.TryGetValue(from, out var key)) group.Hotkeys[to] = key; else group.Hotkeys.Remove(to);
+            if (group.Switching.TryGetValue(from, out var sw)) group.Switching[to] = sw; else group.Switching.Remove(to);
+        }
+        group.Hotkeys.Remove(count.ToString());
+        group.Switching.Remove(count.ToString());
+        group.Rows = count - 1;
+        BuildSlotRows();
     }
 
     /// <summary>Stores what is typed in the lines into the group on screen.</summary>
@@ -741,22 +793,9 @@ public partial class SettingsWindow : Window
         var group = _shownSlotGroup;
         if (group is null) return;
         CommitSlotGroup();
-        if (group.Rows >= MaxSlotRows) return;
         group.Rows++;
         BuildSlotRows();
         if (_slotFields.Count > 0) _slotFields[_slotFields.Count - 1].Focus();
-    }
-
-    private void RemoveSlot_Click(object sender, RoutedEventArgs e)
-    {
-        var group = _shownSlotGroup;
-        if (group is null) return;
-        CommitSlotGroup();
-        if (group.Rows <= 1) return;
-        group.Hotkeys.Remove(group.Rows.ToString());
-        group.Switching.Remove(group.Rows.ToString());
-        group.Rows--;
-        BuildSlotRows();
     }
 
     private async void NewSlotGroup_Click(object sender, RoutedEventArgs e)
@@ -964,18 +1003,68 @@ public partial class SettingsWindow : Window
         NoOrderText.IsVisible = OrderChecks.Children.Count == 0;
     }
 
-    /// <summary>The "Saved" order as it is right now (it builds itself while the window is open), and the state of "Reset order".</summary>
+    /// <summary>The saved order as editable entries: tick to keep a character in it, untick or Remove to take them out.
+    /// The list no longer grows by itself, so an edit here is final until Save current order or Reset runs.</summary>
     private void UpdateSavedOrderPanel()
     {
+        if (SavedOrderList is null || SavedOrderText is null || _work is null) return;
         bool isActive = _shownProfile.Equals(_activeProfile, StringComparison.OrdinalIgnoreCase);
-        var order = isActive ? _manager.Settings.ClientOrder : _work.ClientOrder;
-        SavedOrderText.Text = order.Count == 0
-            ? "Nothing saved yet. It builds up by itself as your clients log in."
-            : string.Join("\n", order.Select((n, i) => $"{i + 1}.  {n}" + (_running.Contains(n) ? "   (logged in)" : "")));
+        var order = _work.ClientOrder;
+
+        SavedOrderList.Children.Clear();
+        SavedOrderText.IsVisible = order.Count == 0;
+        SavedOrderText.Text = "Nothing saved yet. Open your clients in order, then press Save current order.";
+        for (int i = 0; i < order.Count; i++)
+        {
+            int index = i;
+            string name = order[i];
+            var row = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var box = new CheckBox
+            {
+                Content = Ui.SelectableLabel($"{i + 1}.  {name}" + (_running.Contains(name) ? "   (logged in)" : "")),
+                IsChecked = true,
+                Margin = new Thickness(0),
+                VerticalAlignment = VerticalAlignment.Center,
+                [ToolTip.TipProperty] = "Untick to take this character out of the saved order"
+            };
+            box.Click += (_, _) =>
+            {
+                if (box.IsChecked != true) RemoveFromSavedOrder(index);
+            };
+
+            var remove = new Button
+            {
+                Content = "Remove",
+                FontSize = 11,
+                Padding = new Thickness(10, 3, 10, 3),
+                Margin = new Thickness(8, 0, 0, 0),
+                [ToolTip.TipProperty] = "Take this character out of the saved order"
+            };
+            remove.Click += (_, _) => RemoveFromSavedOrder(index);
+
+            Grid.SetColumn(remove, 1);
+            row.Children.Add(box);
+            row.Children.Add(remove);
+            SavedOrderList.Children.Add(row);
+        }
 
         ResetOrderBtn.IsEnabled = isActive;
         OrderResetNote.IsVisible = !(isActive);
         OrderResetNote.Text = "Switch to this profile first: Reset order works on the profile that is running.";
+    }
+
+    /// <summary>One entry was unticked or removed in the saved order list.</summary>
+    private void RemoveFromSavedOrder(int index)
+    {
+        var order = _work.ClientOrder;
+        if (index < 0 || index >= order.Count) return;
+        string name = order[index];
+        order.RemoveAt(index);
+        RebuildOrderList();
+        SetStatus($"“{name}” was taken out of the saved order. Press Apply or Save to keep the change.", false);
     }
 
     /// <summary>The order was changed in the running app (Save current order / Reset order): this window's copy and its "nothing unsaved" baseline follow.</summary>
@@ -1037,7 +1126,7 @@ public partial class SettingsWindow : Window
         RebuildOrderList();
         SetStatus(now.Count == 0
             ? $"Saved order cleared ({cleared} name(s) removed). No clients are open, so it builds again as they open."
-            : $"Saved order cleared ({cleared} name(s) removed) and rebuilt from the {now.Count} open client(s), in the order they were opened.", true);
+            : $"Saved order cleared ({cleared} name(s) removed). The saved order stays empty until you press Save current order.", true);
     }
 
     private void MoveInOrder(int index, int direction)
@@ -1721,8 +1810,8 @@ public partial class SettingsWindow : Window
         if (folder is not null) ChatFolderBox.Text = folder;
     }
 
-    private void OpenMap_Click(object sender, RoutedEventArgs e) => new NewEdenMapWindow(_manager).Show();
-    private void OpenIntel_Click(object sender, RoutedEventArgs e) => new IntelWindow(_work.Clone()).Show();
+    private void OpenMap_Click(object sender, RoutedEventArgs e) => PreviewWindows.OpenMap(_manager);
+    private void OpenIntel_Click(object sender, RoutedEventArgs e) => PreviewWindows.OpenIntel(_work.Clone());
     private void JabberChanged() => Dispatcher.UIThread.Post(new Action(() => SetJabberStatus()));
     // Green tick or red cross for the live Jabber connection, followed by the status text.
     private void SetJabberStatus(string? text = null)
@@ -2534,7 +2623,8 @@ public partial class SettingsWindow : Window
         ("regroup", "Fleet regroup", "Your fleet is regrouping."),
         ("fleet-invite", "Fleet invite", "You were invited to a fleet."),
         ("conversation", "Conversation request", "Someone wants to start a chat."),
-        ("keyword", "Keywords (list below)", "A game-log line matched one of your keywords.")
+        ("keyword", "Keywords (list below)", "A game-log line matched one of your keywords."),
+        ("intel", "Intel report nearby", "A chat intel report within the jump range below, close to one of your characters.")
     };
 
     private static bool GetWatch(AppSettings s, string kind) => kind switch
@@ -2551,6 +2641,7 @@ public partial class SettingsWindow : Window
         "regroup" => s.LogWatchFleetRegroup,
         "fleet-invite" => s.LogWatchFleetInvite,
         "conversation" => s.LogWatchConversationInvite,
+        "intel" => s.LogWatchIntel,
         _ => true
     };
 
@@ -2570,6 +2661,7 @@ public partial class SettingsWindow : Window
             case "regroup": s.LogWatchFleetRegroup = on; break;
             case "fleet-invite": s.LogWatchFleetInvite = on; break;
             case "conversation": s.LogWatchConversationInvite = on; break;
+            case "intel": s.LogWatchIntel = on; break;
         }
     }
 
@@ -2665,6 +2757,45 @@ public partial class SettingsWindow : Window
             grid.Children.Add(test);
             AlertRows.Children.Add(grid);
             _alertRows.Add(row);
+
+            // the range controls belong to the intel alert: how many jumps away still counts, and whether
+            // the saved Ansiblex bridges are used to work it out
+            if (kind == "intel")
+            {
+                _intelJumpsBox = new TextBox
+                {
+                    Width = 48,
+                    Margin = new Thickness(6, 0, 6, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Text = Math.Clamp(s.IntelAlertMaxJumps, 0, 25).ToString(),
+                    [ToolTip.TipProperty] = "0–25 jumps. 0 = only the system your character is in."
+                };
+                _intelAnsiblexBox = new CheckBox
+                {
+                    Content = "Ansiblex bridges count as one jump",
+                    IsChecked = s.IntelAlertAnsiblexJumps,
+                    Margin = new Thickness(14, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    [ToolTip.TipProperty] = "Uses the pairs saved under Ansiblex Network. Off = only stargates are counted."
+                };
+                var sub = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(27, 0, 0, 8) };
+                sub.Children.Add(new TextBlock
+                {
+                    Text = "Alert up to",
+                    Foreground = IronTheme.Muted,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(0, 0, 6, 0)
+                });
+                sub.Children.Add(_intelJumpsBox);
+                sub.Children.Add(new TextBlock
+                {
+                    Text = "jumps from one of your characters",
+                    Foreground = IronTheme.Muted,
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                sub.Children.Add(_intelAnsiblexBox);
+                AlertRows.Children.Add(sub);
+            }
         }
     }
 
@@ -2686,6 +2817,9 @@ public partial class SettingsWindow : Window
             if (row.Kind == "mining") s.LogMiningIdleSeconds = seconds;
             else s.AlertCooldowns[row.Kind] = seconds;
         }
+        if (_intelJumpsBox is not null && int.TryParse((_intelJumpsBox.Text ?? "").Trim(), out int jumps))
+            s.IntelAlertMaxJumps = Math.Clamp(jumps, 0, 25);
+        if (_intelAnsiblexBox is not null) s.IntelAlertAnsiblexJumps = _intelAnsiblexBox.IsChecked == true;
     }
 
     /// <summary>A short message for the first alert time that isn't valid, or null when they all are.</summary>
@@ -2700,6 +2834,8 @@ public partial class SettingsWindow : Window
             }
             else if (!InRange(row.Cooldown.Text, 0, 3600, out _)) return name + ": cooldown 0–3600 seconds.";
         }
+        if (_intelJumpsBox is not null && !InRange(_intelJumpsBox.Text, 0, 25, out _))
+            return "Intel report nearby: 0–25 jumps.";
         return null;
     }
 

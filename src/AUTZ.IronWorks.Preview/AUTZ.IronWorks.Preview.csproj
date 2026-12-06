@@ -10,7 +10,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>EVE-IW-Preview</AssemblyName>
     <RootNamespace>AUTZ.IronWorks.Preview</RootNamespace>
-    <Version>0.20.21</Version>
+    <Version>0.20.22</Version>
     <Product>EVE-IW-Preview</Product>
     <Company>AUTZ IronWorks</Company>
     <Authors>AUTZ IronWorks</Authors>
@@ -67,6 +67,8 @@
   <!-- Offline New Eden snapshots, regenerated only when preparing an app update. -->
   <ItemGroup>
     <EmbeddedResource Include="Assets\Universe\universe.json" LogicalName="IWUniverse.json" />
+    <!-- Localized ship names for intel lines written in any of the eight ESI languages. -->
+    <EmbeddedResource Include="Assets\Ships\shipnames.json" LogicalName="IWShipNames.json" />
     <!-- HISA's 2D map positions and hand-made region layouts (MIT, see THIRD-PARTY-NOTICES.md) -->
     <EmbeddedResource Include="Assets\Universe\hisa-map.json" LogicalName="IWHisaMap.json" />
   </ItemGroup>

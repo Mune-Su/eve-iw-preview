@@ -821,6 +821,26 @@ internal sealed class JabberService : IDisposable
       {
           lock (_gate)
           {
+              // SendRoom already stored our own room message as an outgoing row, so the server's
+              // echo of it (same room, same words, our nick still on it) must not become a second
+              // row — the sent message is shown once.
+              if (groupChat)
+              {
+                  string nick = Config.Login.Split('@')[0];
+                  bool ours = string.IsNullOrWhiteSpace(author) ||
+                      author.Equals(nick, StringComparison.OrdinalIgnoreCase);
+                  if (ours)
+                  {
+                      int floor = Math.Max(0, _chats.Count - 300);
+                      for (int i = _chats.Count - 1; i >= floor; i--)
+                      {
+                          var sent = _chats[i];
+                          if (!sent.Outgoing || !sent.Peer.Equals(peer, StringComparison.OrdinalIgnoreCase)) continue;
+                          if (sent.Body != body || (sent.Time - when).Duration() > ReplayTolerance) continue;
+                          return false;
+                      }
+                  }
+              }
               // Delayed stanzas are MUC history. The server replays them each time the room is joined, so they must only be stored once.
               // The saved copy may have come in live (our own clock) or from an earlier replay (the server's clock), so the time is
               // matched within a few minutes, not exactly. Author is matched too, but an empty one (a replayed copy) matches any.

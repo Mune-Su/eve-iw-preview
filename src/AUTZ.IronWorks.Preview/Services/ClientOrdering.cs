@@ -12,55 +12,6 @@ namespace AUTZ.IronWorks.Preview.Services;
 /// </summary>
 internal static class ClientOrdering
 {
-    /// <summary>Adds a new character to the saved order, in the spot it was opened. So the list matches opening order, whoever logs in first.</summary>
-    public static void AddInPlace(List<string> order, string name, IReadOnlyList<EveClientWindow> openOrder)
-    {
-        static int IndexOf(List<string> list, string n)
-        {
-            for (int i = 0; i < list.Count; i++)
-            {
-                if (list[i].Equals(n, StringComparison.OrdinalIgnoreCase)) return i;
-            }
-            return -1;
-        }
-
-        if (IndexOf(order, name) >= 0) return;
-
-        int self = -1;
-        for (int i = 0; i < openOrder.Count; i++)
-        {
-            if (!openOrder[i].IsLoginScreen && openOrder[i].CharacterName.Equals(name, StringComparison.OrdinalIgnoreCase))
-            {
-                self = i;
-                break;
-            }
-        }
-
-        int at = order.Count;
-        if (self >= 0)
-        {
-            int prev = -1;                 // just after the nearest earlier client that is already in the list
-            for (int j = self - 1; j >= 0 && prev < 0; j--)
-            {
-                if (openOrder[j].IsLoginScreen) continue;
-                int k = IndexOf(order, openOrder[j].CharacterName);
-                if (k >= 0) prev = k + 1;
-            }
-            int next = -1;                 // just before the nearest later client that is already in the list
-            for (int j = self + 1; j < openOrder.Count && next < 0; j++)
-            {
-                if (openOrder[j].IsLoginScreen) continue;
-                int k = IndexOf(order, openOrder[j].CharacterName);
-                if (k >= 0) next = k;
-            }
-
-            if (next < 0) at = order.Count;          // opened after every client that is in the list: it goes last
-            else if (prev >= 0) at = prev;
-            else at = next;
-        }
-        order.Insert(at, name);
-    }
-
     /// <param name="openOrder">Every client, oldest first.</param>
     /// <param name="loginAssign">For each client still on the login screen: the saved character whose place it takes.</param>
     /// <param name="slots">
