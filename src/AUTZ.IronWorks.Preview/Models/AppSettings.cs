@@ -76,6 +76,15 @@ public sealed class SavedLayout
     public Dictionary<string, LayoutBox> Boxes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
+/// <summary>A screen rectangle in physical pixels: the area thumbnails are arranged inside.</summary>
+public sealed class ScreenRegion
+{
+    public int Left { get; set; }
+    public int Top { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+}
+
 /// <summary>A named list of characters. The group in use decides which characters get a thumbnail.</summary>
 public sealed class ThumbnailGroup
 {
@@ -120,6 +129,11 @@ public sealed class AppSettings
     public string StackDirection { get; set; } = "Down";
     /// <summary>Saved arrangements of client order and thumbnail positions.</summary>
     public List<SavedLayout> Layouts { get; set; } = new();
+    /// <summary>The screen area thumbnails are arranged inside (physical pixels). Null = none set.</summary>
+    public ScreenRegion? ThumbRegion { get; set; }
+    /// <summary>After a display resolution change (or the last client logging out), rescale EVE's saved window
+    /// layouts to the new resolution automatically - only ever while no EVE client is running.</summary>
+    public bool EveUiAutoAdapt { get; set; } = true;
 
     // ----- appearance -----
     /// <summary>How solid the thumbnails are (10-100). 60 = a bit see-through.</summary>
@@ -272,9 +286,6 @@ public sealed class AppSettings
     public int IntelAlertMaxJumps { get; set; } = 5;
     /// <summary>Ansiblex bridges from AnsiblexBridges count as one jump when the distance is worked out.</summary>
     public bool IntelAlertAnsiblexJumps { get; set; } = true;
-    public int LogMiningIdleSeconds { get; set; } = 60;
-    /// <summary>Mining stopped also alerts when you switch a module off yourself (the game writes nothing for that, so it waits for silence).</summary>
-    public bool LogMiningManualStop { get; set; } = true;
     /// <summary>One phrase per line. A game-log line containing one of them raises an alert.</summary>
     public string LogKeywords { get; set; } = "warp scramble\nwarp disrupt";
     /// <summary>Chat-log channel names for the Intel scanner, edited as free text in Settings. One per profile.</summary>
@@ -486,6 +497,8 @@ public sealed class AppState
     public bool SwitcherEnabled { get; set; } = true;
     /// <summary>Master switch for automatic and manual memory-cleaner actions. The switcher continues when false.</summary>
     public bool MemoryCleanerEnabled { get; set; } = true;
+    /// <summary>Master switch for everything intel: the chat feed behind the alerts, map rings, the scanner and the map popout. App-wide, not per profile.</summary>
+    public bool IntelEnabled { get; set; } = true;
     public string LastSeenVersion { get; set; } = "";
     /// <summary>Detailed (admin) logging to debug.log. App-wide, not per profile.</summary>
     public bool DebugLogging { get; set; } = false;

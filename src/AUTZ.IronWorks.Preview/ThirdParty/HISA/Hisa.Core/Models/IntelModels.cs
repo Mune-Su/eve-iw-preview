@@ -110,7 +110,7 @@ public sealed class IntelMapHoverReport
     public required DateTime TimestampUtc { get; init; }
     public required string ReporterName { get; init; }
     public required string MessageText { get; init; }
-    /// <summary>A "clr" line: the only report that draws a white ring, and only while it is the only news.</summary>
+    /// <summary>A "clr" line. No longer produced as a report: a "clr" removes the system's reports outright (MapReportFeed), so the ring disappears.</summary>
     public bool IsClear { get; init; }
     public required IReadOnlyList<IntelMapHoverShip> Ships { get; init; }
     public int HiddenShipCount { get; init; }

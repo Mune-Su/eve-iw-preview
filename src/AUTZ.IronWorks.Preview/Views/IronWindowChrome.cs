@@ -74,7 +74,7 @@ internal static class IronWindowChrome
             string? key = window switch
             {
                 PingsWindow => "Pings", JabberChatWindow => "Chat", SettingsWindow => "Settings",
-                IntelWindow => "Intel", NewEdenMapWindow => "Map", _ => null
+                IntelWindow => "Intel", NewEdenMapWindow => "Map", MemoryWindow => "Memory", _ => null
             };
             if (key is not null) AUTZ.IronWorks.Preview.Services.PopoutLayout.MarkUserClosed(key);
             window.Close();

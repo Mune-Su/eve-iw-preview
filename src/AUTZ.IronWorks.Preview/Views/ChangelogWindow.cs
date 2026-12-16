@@ -14,17 +14,37 @@ using AUTZ.IronWorks.Preview.Services;
 
 namespace AUTZ.IronWorks.Preview.Views;
 
-/// <summary>The what's-new pop-up: the newest version up top, then every earlier version underneath.</summary>
+/// <summary>The what's-new pop-up: the newest version up top, then every earlier version underneath. When an update is
+/// available, the new version's own changelog entry is added above them all (see ShowUpdate).</summary>
 public sealed class ChangelogWindow : Window
 {
+    private readonly StackPanel _cards = new();
+    private readonly ScrollViewer _scroll = new();
+    private readonly TextBlock _versionLabel;
     private readonly StackPanel _updatePanel = new();
     private readonly TextBlock _releaseNotes = new() { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
     private readonly Button _updateButton = new() { Content = "Update Now", MinWidth = 100, Margin = new Thickness(0, 0, 8, 0), IsVisible = false };
-    public void ShowUpdate(string version, string notes)
+    private TextBlock? _installedBadge;                 // the "LATEST" tag on the version you are running
+    private bool _updateShown;
+
+    /// <summary>An update is available: adds the new version's own entry at the top of the list (marked NEW), marks the
+    /// version you are running as CURRENT instead of LATEST, and says in the header which version you would move to.</summary>
+    public void ShowUpdate(string version, string title, string[] items)
     {
-        _releaseNotes.Text = "Update Available";
+        if (_updateShown) return;
+        _updateShown = true;
+        _versionLabel.Text = "VERSION " + AppInfo.Version + "   →   " + version;
+        var (card, _) = BuildCard(version, title, items, "NEW", true);
+        _cards.Children.Insert(0, card);
+        if (_installedBadge is not null)
+        {
+            _installedBadge.Text = "  CURRENT";
+            _installedBadge.Foreground = Res("BrushMuted");
+        }
+        _releaseNotes.Text = "v" + version + " is available — you have v" + AppInfo.Version + ".";
         _updatePanel.IsVisible = true;
         _updateButton.IsVisible = true;
+        _scroll.Offset = default;               // back to the top, where the new version now sits
     }
     private static IBrush Res(string key) => IronTheme.Get(key, Brushes.Gray);
 
@@ -70,67 +90,31 @@ public sealed class ChangelogWindow : Window
         catch { }
         var titles = new StackPanel { Margin = new Thickness(14, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         titles.Children.Add(new TextBlock { Text = AppInfo.Name, FontSize = 18, FontWeight = FontWeight.Bold, Foreground = Brushes.White });
-        titles.Children.Add(new TextBlock { Text = "VERSION " + version, FontSize = 11, Foreground = Res("BrushAccent"), FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 2, 0, 0) });
+        _versionLabel = new TextBlock { Text = "VERSION " + version, FontSize = 11, Foreground = Res("BrushAccent"), FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 2, 0, 0) };
+        titles.Children.Add(_versionLabel);
         head.Children.Add(titles);
         header.Child = head;
         Grid.SetRow(header, 0);
         grid.Children.Add(header);
 
-        // body
-        var list = new StackPanel { Margin = new Thickness(20, 16, 20, 8) };
-        bool first = true;
-        foreach (var entry in Changelog.Entries)
+        // body: one card per version, the installed version's entry first
+        _cards.Margin = new Thickness(20, 16, 20, 8);
+        var entries = Changelog.Entries;
+        if (entries.Length > 0)
         {
-            var card = new Border
+            var (firstCard, badge) = BuildCard(entries[0].Version, entries[0].Title, entries[0].Items, "LATEST", true);
+            _installedBadge = badge;
+            _cards.Children.Add(firstCard);
+            for (int i = 1; i < entries.Length; i++)
             {
-                Background = Res("BrushCard"),
-                BorderBrush = first ? Res("BrushAccent") : Res("BrushLine"),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(3),
-                Padding = new Thickness(16, 12, 16, 8),
-                Margin = new Thickness(0, 0, 0, 12)
-            };
-            var inner = new StackPanel();
-            var title = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
-            title.Children.Add(new TextBlock
-            {
-                Text = "v" + entry.Version,
-                FontWeight = FontWeight.Bold,
-                Foreground = Res("BrushAccent"),
-                Margin = new Thickness(0, 0, 10, 0)
-            });
-            title.Children.Add(new TextBlock { Text = entry.Title, FontWeight = FontWeight.SemiBold });
-            if (first)
-            {
-                title.Children.Add(new TextBlock
-                {
-                    Text = "  LATEST",
-                    FontSize = 10,
-                    FontWeight = FontWeight.Bold,
-                    Foreground = Res("BrushSuccess"),
-                    VerticalAlignment = VerticalAlignment.Center
-                });
+                var (card, _) = BuildCard(entries[i].Version, entries[i].Title, entries[i].Items, "", false);
+                _cards.Children.Add(card);
             }
-            inner.Children.Add(title);
-
-            foreach (string item in entry.Items)
-            {
-                var row = new Grid { Margin = new Thickness(0, 0, 0, 6) };
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-                row.Children.Add(new TextBlock { Text = "•", Foreground = Res("BrushAccent") });
-                var text = new TextBlock { Text = item, TextWrapping = TextWrapping.Wrap, Foreground = first ? Res("BrushText") : Res("BrushMuted") };
-                Grid.SetColumn(text, 1);
-                row.Children.Add(text);
-                inner.Children.Add(row);
-            }
-            card.Child = inner;
-            list.Children.Add(card);
-            first = false;
         }
-        var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = list };
-        Grid.SetRow(scroll, 1);
-        grid.Children.Add(scroll);
+        _scroll.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        _scroll.Content = _cards;
+        Grid.SetRow(_scroll, 1);
+        grid.Children.Add(_scroll);
 
         // footer
         var footer = new Border
@@ -170,6 +154,61 @@ public sealed class ChangelogWindow : Window
 
         Content = grid;
         AutoHideScrollbars.Attach(this);
+    }
+
+    /// <summary>One version's card: version, its title, an optional badge (NEW / LATEST / CURRENT) and its bullet points.
+    /// The badge TextBlock is returned so ShowUpdate can relabel it later.</summary>
+    private (Border Card, TextBlock? Badge) BuildCard(string version, string title, string[] items, string badge, bool emphasise)
+    {
+        var card = new Border
+        {
+            Background = Res("BrushCard"),
+            BorderBrush = emphasise ? Res("BrushAccent") : Res("BrushLine"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(3),
+            Padding = new Thickness(16, 12, 16, 8),
+            Margin = new Thickness(0, 0, 0, 12)
+        };
+        var inner = new StackPanel();
+        var head = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+        head.Children.Add(new TextBlock
+        {
+            Text = "v" + version,
+            FontWeight = FontWeight.Bold,
+            Foreground = Res("BrushAccent"),
+            Margin = new Thickness(0, 0, 10, 0)
+        });
+        if (title.Length > 0) head.Children.Add(new TextBlock { Text = title, FontWeight = FontWeight.SemiBold });
+        TextBlock? badgeText = null;
+        if (badge.Length > 0)
+        {
+            badgeText = new TextBlock
+            {
+                Text = "  " + badge,
+                FontSize = 10,
+                FontWeight = FontWeight.Bold,
+                Foreground = Res(badge == "NEW" ? "BrushSuccess" : "BrushMuted"),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            head.Children.Add(badgeText);
+        }
+        inner.Children.Add(head);
+
+        foreach (string item in items)
+        {
+            var row = new Grid { Margin = new Thickness(0, 0, 0, 6) };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.Children.Add(new TextBlock { Text = "•", Foreground = Res("BrushAccent") });
+            var text = new TextBlock { Text = item, TextWrapping = TextWrapping.Wrap, Foreground = emphasise ? Res("BrushText") : Res("BrushMuted") };
+            Grid.SetColumn(text, 1);
+            row.Children.Add(text);
+            inner.Children.Add(row);
+        }
+        if (items.Length == 0)
+            inner.Children.Add(new TextBlock { Text = "No details were published for this version.", Foreground = Res("BrushMuted") });
+        card.Child = inner;
+        return (card, badgeText);
     }
 }
 

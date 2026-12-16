@@ -161,6 +161,15 @@ public static class HotkeyParser
 
     public static bool IsValid(string? text) => string.IsNullOrWhiteSpace(text) || TryParse(text, out _);
 
+    /// <summary>True when two hotkey texts stand for the same press: the same modifiers and the same keys, in any order.</summary>
+    public static bool SameKeys(string? a, string? b)
+    {
+        if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b)) return false;
+        if (!TryParse(a, out var x) || !TryParse(b, out var y)) return false;
+        if (x.Modifiers.Count != y.Modifiers.Count || x.Inputs.Count != y.Inputs.Count) return false;
+        return x.Modifiers.All(m => y.Modifiers.Contains(m)) && x.Inputs.All(i => y.Inputs.Contains(i));
+    }
+
     public static string KeyToText(Key key)
     {
         if (Display.TryGetValue(key, out var text)) return text;

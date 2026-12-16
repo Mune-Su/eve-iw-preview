@@ -17,7 +17,7 @@ public sealed record LogConfig(
     string ChatFolder,
     int PollMs,
     bool Attack,
-    bool MiningIdle,
+    bool MiningStopped,
     bool CrystalBroke,
     bool FleetFollow,
     bool MiningCompression,
@@ -28,11 +28,9 @@ public sealed record LogConfig(
     bool WarpBubble,
     bool CloakFailed,
     bool FleetInvite,
-    int MiningIdleSeconds,
     string[] Keywords,
     bool SystemName,
-    bool TrackCharacters,
-    bool MiningManualStop);
+    bool TrackCharacters);
 
 /// <summary>Kind is one of LogMonitorService.Kinds, or "keyword".</summary>
 public sealed record LogEvent(string Character, string Kind, string Message);
@@ -61,17 +59,15 @@ public sealed class LogMonitorService : IDisposable
 
     private readonly object _gate = new();
     private readonly Dictionary<string, Tail> _tails = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, DateTime> _lastMining = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _miningFired = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, DateTime> _miningInstantAt = new(StringComparer.OrdinalIgnoreCase);   // when the game itself said mining stopped
+    private readonly Dictionary<string, DateTime> _lastMiningAlertAt = new(StringComparer.OrdinalIgnoreCase);   // collapse same-moment stop lines into one alert
     private readonly Dictionary<string, DateTime> _offNoted = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Regex MinerRx = new(@"\bminers?\b", RegexOptions.IgnoreCase);
     private readonly HashSet<string> _olderLogs = new(StringComparer.OrdinalIgnoreCase);   // old logs of a character that has a newer one: not watched
     private const int MaxLogFiles = 80;                                                    // per kind (game / chat)
     private const int FolderScanSeconds = 5;                                               // new log files are picked up within this; watched files are still read every poll
-    private readonly Dictionary<string, Queue<double>> _miningGaps = new(StringComparer.OrdinalIgnoreCase);   // recent seconds between mining lines, per character
+    private const double MiningAlertCollapseSeconds = 1;                                   // stop lines closer together than this are one event (a stop per laser is its own event)
     private Timer? _timer;
-    private LogConfig _config = new(false, "", "", 1000, true, false, false, false, false, false, false, false, false, false, false, false, 60, Array.Empty<string>(), false, false, true);
+    private LogConfig _config = new(false, "", "", 1000, true, false, false, false, false, false, false, false, false, false, false, false, Array.Empty<string>(), false, false);
 
     /// <summary>Every alert kind, in the order they are listed in Configuration.</summary>
     public static readonly string[] Kinds =
@@ -108,10 +104,6 @@ public sealed class LogMonitorService : IDisposable
             _timer?.Dispose();
             _timer = null;
             _tails.Clear();
-            _lastMining.Clear();
-            _miningFired.Clear();
-            _miningInstantAt.Clear();
-            _miningGaps.Clear();
             _olderLogs.Clear();
             _initialScanDone = false;
             _lastScan = DateTime.MinValue;
@@ -159,7 +151,6 @@ public sealed class LogMonitorService : IDisposable
             }
 
             foreach (var tail in _tails.Values) ReadNew(tail, config);
-            CheckMiningIdle(config);
         }
         catch (Exception ex)
         {
@@ -370,31 +361,12 @@ public sealed class LogMonitorService : IDisposable
         string kind = match.Groups[1].Value.ToLowerInvariant();
         string text = WebUtility.HtmlDecode(TagRx.Replace(match.Groups[2].Value, "")).Trim();
 
-        if (kind == "mining")
-        {
-            var now = DateTime.UtcNow;
-            bool justAnnounced = _miningInstantAt.TryGetValue(tail.Listener, out var announced) && (now - announced).TotalSeconds < 3;
-            if (!_lastMining.ContainsKey(tail.Listener)) Log.Debug("ALERT", $"mining line seen for '{tail.Listener}': watching for it to stop");
-            if (_lastMining.TryGetValue(tail.Listener, out var before) && !_miningFired.Contains(tail.Listener))
-            {
-                // learn the mining cycle: the longest gap between the last few mining lines (lasers on the same ship can be staggered)
-                if (!_miningGaps.TryGetValue(tail.Listener, out var gaps)) _miningGaps[tail.Listener] = gaps = new Queue<double>();
-                gaps.Enqueue((now - before).TotalSeconds);
-                while (gaps.Count > 8) gaps.Dequeue();
-                if (gaps.Count == 2) Log.Debug("ALERT", $"mining cycle learned for '{tail.Listener}': about {gaps.Max():0} s");
-            }
-            else if (_miningFired.Contains(tail.Listener) && !justAnnounced)
-            {
-                _miningGaps.Remove(tail.Listener);       // mining started again after a stop: learn the cycle afresh
-            }
-            _lastMining[tail.Listener] = now;
-            if (!justAnnounced) _miningFired.Remove(tail.Listener);   // a last line of the cycle the game just announced must not re-arm
-        }
-
         // The game says outright when a miner stops: the hold is full, or the rock is gone. Alert at once, no waiting.
+        // Every announcement is its own alert, so two lasers stopping apart give two alerts. A stop by hand is not
+        // announced by the game at all and is deliberately not guessed at.
         if (kind == "notify" && MiningStopReason(text) is string stopReason)
         {
-            if (config.MiningIdle) MiningStopNow(tail.Listener, stopReason, text);
+            if (config.MiningStopped) MiningStopNow(tail.Listener, stopReason, text);
             else NoteOff("mining", tail.Listener);
         }
 
@@ -447,25 +419,6 @@ public sealed class LogMonitorService : IDisposable
     private static bool ContainsAny(string text, params string[] fragments) =>
         fragments.Any(fragment => text.Contains(fragment, StringComparison.OrdinalIgnoreCase));
 
-    private const double MiningAutoMargin = 3;      // seconds of slack on top of the learned mining cycle
-
-    private void CheckMiningIdle(LogConfig config)
-    {
-        if (!config.MiningIdle || !config.MiningManualStop) return;
-        foreach (var pair in _lastMining)
-        {
-            if (_miningFired.Contains(pair.Key)) continue;
-            double limit;
-            if (config.MiningIdleSeconds > 0) limit = config.MiningIdleSeconds;
-            else if (_miningGaps.TryGetValue(pair.Key, out var gaps) && gaps.Count >= 2) limit = Math.Clamp(gaps.Max(), 3, 600) + MiningAutoMargin;   // 0 = automatic: the learned cycle plus a few seconds
-            else limit = 90;                                                                                                                             // cycle not learned yet
-            if ((DateTime.UtcNow - pair.Value).TotalSeconds < limit) continue;
-            _miningFired.Add(pair.Key);
-            Log.Debug("ALERT", $"mining stopped: no mining line for {(DateTime.UtcNow - pair.Value).TotalSeconds:0} s (limit {limit:0} s{(config.MiningIdleSeconds > 0 ? "" : ", automatic")})");
-            Post(new LogEvent(pair.Key, "mining", "has stopped mining"));
-        }
-    }
-
     /// <summary>The text of a game line that ends mining, or null.</summary>
     private static string? MiningStopReason(string text)
     {
@@ -476,17 +429,22 @@ public sealed class LogMonitorService : IDisposable
         return null;
     }
 
-    /// <summary>Mining stopped, straight from the game. One alert per stop: the silence timer and the other module stay quiet.</summary>
+    /// <summary>
+    /// Mining stopped, straight from the game. Every announcement is its own alert — each laser stopping on its own
+    /// rock is a separate line — except lines from the same moment, which are one event. The line is written to the
+    /// normal log too, so a surprising alert explains itself without detailed logging.
+    /// </summary>
     private void MiningStopNow(string listener, string reason, string text)
     {
-        if (_miningFired.Contains(listener))
+        var now = DateTime.UtcNow;
+        if (_lastMiningAlertAt.TryGetValue(listener, out var last) && (now - last).TotalSeconds < MiningAlertCollapseSeconds)
         {
-            Log.Debug("ALERT", $"mining stopped ({reason}) for '{listener}': already alerted");
+            Log.Debug("ALERT", $"mining stopped ({reason}) for '{listener}': part of the same moment as the previous alert");
             return;
         }
-        _miningFired.Add(listener);
-        _miningInstantAt[listener] = DateTime.UtcNow;
+        _lastMiningAlertAt[listener] = now;
         Log.Debug("ALERT", $"mining stopped ({reason}) for '{listener}': {text}");
+        Log.Write($"Mining stopped ({reason}) for '{listener}': {text}");
         Post(new LogEvent(listener, "mining", "has stopped mining"));
     }
 

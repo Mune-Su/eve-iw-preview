@@ -21,7 +21,8 @@ namespace AUTZ.IronWorks.Preview.Services;
 /// </summary>
 internal static class UpdateService
 {
-    private const string LatestApi = "https://api.github.com/repos/Mune-Su/eve-iw-preview/releases/latest";
+    private const string RepoApi = "https://api.github.com/repos/Mune-Su/eve-iw-preview";
+    private const string LatestApi = RepoApi + "/releases/latest";
     private const string SetupName = "EVE-IW-Preview-Setup.exe";
     private const string Prefix = "EVE-IW-Preview-Setup-";
     private const string InstallerKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{B6D8F1E4-2A7C-4C0E-9E55-6C4F7A1D2B93}_is1";
@@ -126,34 +127,94 @@ internal static class UpdateService
 
     // ---------- while the app runs ----------
 
-    /// <summary>Checks release metadata only. Never downloads or installs.</summary>
-    public sealed record UpdateStatus(bool Available, bool Error, string Version, string Notes);
+    /// <summary>Checks release metadata only. Never downloads or installs. Title and Items are the new version's own
+    /// changelog entry, so the pop-up can show what is in the version you are about to update to.</summary>
+    public sealed record UpdateStatus(bool Available, bool Error, string Version, string Notes, string Title, string[] Items);
     private static Release? _latest;
     public static void StartChecks(Func<bool> enabled) { }
     public static void Stop() { }
     public static async Task<UpdateStatus> CheckLatestAsync()
   {
       var current = Parse(AppInfo.Version);
-      if (current is null) return new(false, true, "", "");
+      if (current is null) return new(false, true, "", "", "", []);
       try
       {
           using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(12));
           using var http = NewClient(TimeSpan.FromSeconds(12));
           using var doc = JsonDocument.Parse(await http.GetStringAsync(LatestApi, cts.Token));
           var root = doc.RootElement;
-          var remote = Parse((root.GetProperty("tag_name").GetString() ?? "").TrimStart('v', 'V'));
-          if (remote is null) return new(false, true, "", "");
-          if (remote <= current) { _latest = null; return new(false, false, remote.ToString(), ""); }
+          string tag = (root.GetProperty("tag_name").GetString() ?? "").Trim();
+          var remote = Parse(tag.TrimStart('v', 'V'));
+          if (remote is null) return new(false, true, "", "", "", []);
+          if (remote <= current) { _latest = null; return new(false, false, remote.ToString(), "", "", []); }
           string notes = root.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "";
           _latest = await FindNewerAsync(current, cts.Token);
-          return _latest is null ? new(false, true, remote.ToString(), "") : new(true, false, remote.ToString(), notes);
+          if (_latest is null) return new(false, true, remote.ToString(), "", "", []);
+          var (title, items) = await ChangelogSectionAsync(http, tag, remote.ToString(), cts.Token);
+          if (items.Length == 0) items = BodyItems(notes);      // no changelog at that tag: the release's own notes
+          return new(true, false, remote.ToString(), notes, title, items);
       }
       catch (Exception ex)
       {
           Log.Write("Update check failed: " + ex.Message);
-          return new(false, true, "", "");
+          return new(false, true, "", "", "", []);
       }
   }
+
+    /// <summary>The new version's own entry from the CHANGELOG.md published with its tag: its title and bullet points.
+    /// This is the same text the What's-new pop-up shows after updating. Never throws.</summary>
+    private static async Task<(string Title, string[] Items)> ChangelogSectionAsync(HttpClient http, string tag, string version, CancellationToken token)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(await http.GetStringAsync(
+                RepoApi + "/contents/CHANGELOG.md?ref=" + Uri.EscapeDataString(tag), token));
+            string text = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(doc.RootElement.GetProperty("content").GetString() ?? ""));
+            var lines = text.Replace("\r\n", "\n").Split('\n');
+            string marker = "## v" + version;
+            int start = -1;
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i].Trim();
+                if (!line.StartsWith(marker, StringComparison.OrdinalIgnoreCase)) continue;
+                // "## v0.20.2" must not match "## v0.20.24": the heading has to end there or carry " - title".
+                string rest = line[marker.Length..];
+                if (rest.Length == 0 || rest.StartsWith(" - ") || rest.StartsWith('-')) { start = i; break; }
+            }
+            if (start < 0) return ("", []);
+            string heading = lines[start].Trim();
+            int dash = heading.IndexOf(" - ", StringComparison.Ordinal);
+            string title = dash >= 0 ? heading[(dash + 3)..].Trim() : "";
+            var items = new List<string>();
+            for (int i = start + 1; i < lines.Length && !lines[i].TrimStart().StartsWith("## "); i++)
+            {
+                string line = lines[i].Trim();
+                if (line.StartsWith("- ")) items.Add(line[2..].Trim());
+            }
+            return (title, items.ToArray());
+        }
+        catch (Exception ex)
+        {
+            Log.Debug("UPDATE", "couldn't read the new version's changelog: " + ex.GetType().Name);
+            return ("", []);
+        }
+    }
+
+    /// <summary>The release's own notes as bullet points (GitHub writes "What's Changed" lines there).</summary>
+    private static string[] BodyItems(string notes)
+    {
+        if (string.IsNullOrWhiteSpace(notes)) return [];
+        var items = new List<string>();
+        foreach (string raw in notes.Replace("\r\n", "\n").Split('\n'))
+        {
+            string line = raw.Trim();
+            if (!line.StartsWith("* ") && !line.StartsWith("- ")) continue;
+            string text = line[2..].Trim().Replace("**", "");
+            if (text.Length == 0 || text.StartsWith("Full Changelog", StringComparison.OrdinalIgnoreCase)) continue;
+            items.Add(text);
+        }
+        return items.ToArray();
+    }
   /// <summary>Only called by a deliberate button click. Returns a user-visible outcome.</summary>
   public static async Task<(bool Started, string Message)> InstallOnDemandAsync()
   {

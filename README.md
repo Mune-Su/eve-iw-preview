@@ -62,7 +62,7 @@ Read from EVE's own game logs (read only). **Enable Alerts** turns on log monito
 | Decloaked | Your cloak dropped |
 | Cloak failed | Your cloak couldn't turn on |
 | Mining crystal broke | A mining crystal was used up |
-| Mining stopped | The hold is full or the rock runs out (at once). A stop by hand is caught after a missed cycle, or the time you set. You can turn that off. |
+| Mining stopped | The game says a miner stopped: the hold is full, the rock runs out, or a module turns itself off — one alert per miner. Switching a miner off by hand is not announced by the game, so it gives no alert. |
 | Compression done | Ore was compressed |
 | Warp follow | You're following a fleet warp |
 | Fleet regroup | Your fleet is regrouping |

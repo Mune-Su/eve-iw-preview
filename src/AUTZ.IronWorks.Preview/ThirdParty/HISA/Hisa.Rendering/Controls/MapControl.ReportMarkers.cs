@@ -13,6 +13,8 @@ public sealed partial class MapControl
     private readonly List<(Point Point, IReadOnlyList<IntelMapHoverReport> Intel, double OuterRadius, long Id)> _markerChips = new();
     private static readonly IBrush IntelBracketRed = new SolidColorBrush(Color.Parse("#FF5B63"));
     private static readonly IBrush KillmailBlue = new SolidColorBrush(Color.Parse("#85C8FF"));
+    /// <summary>An intel ring reads red for this long, then white for the same again until the feed drops it at ten minutes.</summary>
+    private static readonly TimeSpan IntelFreshAge = TimeSpan.FromMinutes(5);
 
     private static Bitmap? LoadBracket(string key) =>
         ShipClassIconCache.GetOrAdd(key, static k => LoadIcon($"Brackets/{k[8..]}.png"));
@@ -40,14 +42,18 @@ public sealed partial class MapControl
             var kills = ZkillRecentReportsByNodeId?.GetValueOrDefault(id);
             bool hasIntel = intel is { Count: > 0 };
             bool hasKills = kills is { Count: > 0 };
-            // Ring meaning: red = hostile (an intel report, a neut kill or an NPC kill), blue = a kill struck
-            // by someone blue to you (nested outside the red), white = a fresh "clr" and nothing else.
+            var now = ReportOverlayUtcNow();
+            // Ring meaning: red = hostile (a fresh intel report, a neut kill or an NPC kill), blue = a kill struck
+            // by someone blue to you (nested outside the red), white = intel past its first five minutes (the ring
+            // the "clr" used to leave now ages out white instead, and a "clr" removes the reports outright).
             bool hostileIntel = hasIntel && intel!.Any(r => !r.IsClear);
             bool clearedOnly = hasIntel && !hostileIntel;
+            bool freshIntel = hostileIntel && intel!.Any(r => !r.IsClear && now - r.TimestampUtc < IntelFreshAge);
+            bool agedIntel = hostileIntel && !freshIntel;
             bool blueKill = hasKills && kills!.Any(k => k.IsBlueKill);
             bool redKill = hasKills && kills!.Any(k => !k.IsBlueKill);      // neut and NPC losses alike
-            bool danger = hostileIntel || redKill;
-            if (!danger && !blueKill && !clearedOnly) continue;
+            bool danger = freshIntel || redKill;
+            if (!danger && !blueKill && !clearedOnly && !agedIntel) continue;
             // Strong, screen-space halos remain visible at low map zoom.
             // They breathe on the shared animation phase (~3.3 s per cycle) so an active report
             // reads as live; with ring animations off they hold the neutral midpoint.
@@ -66,9 +72,11 @@ public sealed partial class MapControl
             if (danger && blueKill) { Ring(17, Color.Parse("#FF344D")); Ring(29, Color.Parse("#368CFF")); outerRadius = 29; }
             else if (danger) { Ring(19, Color.Parse("#FF344D")); outerRadius = 19; }
             else if (blueKill) { Ring(19, Color.Parse("#368CFF")); outerRadius = 19; }
-            else { Ring(19, Color.Parse("#FFFFFF")); outerRadius = 19; }     // cleared: white, and nothing else
+            else { Ring(19, Color.Parse("#FFFFFF")); outerRadius = 19; }     // cleared, or intel past its first five minutes
             _reportMarkerHits.Add((new Rect(point.X - 45, point.Y - 45, 90, 90), id, hasKills));
-            if (hasIntel) _markerChips.Add((point, intel!, outerRadius, id));
+            // No ship/NV badge on a white, ageing ring: the badge would read as "still hot". The age on the
+            // hover card explains the ring instead.
+            if (hasIntel && !agedIntel) _markerChips.Add((point, intel!, outerRadius, id));
         }
 
         // Chips go on top of every ring, including a neighbouring system's.

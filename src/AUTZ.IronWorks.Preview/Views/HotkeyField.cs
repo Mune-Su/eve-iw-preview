@@ -17,11 +17,15 @@ public sealed class HotkeyField : UserControl
     private readonly Button _clear = new();
     private readonly List<string> _peak = new();
     private readonly HashSet<string> _held = new();
+    private string _before = "";
 
     public event Action? TextChanged;
 
     /// <summary>Raised with true when any hotkey box gets the keyboard (it is about to record a key) and false when it lets go.</summary>
     public static event Action<bool>? RecordingChanged;
+
+    /// <summary>The text in the box before the last recording started: a recording that isn't accepted is put back to this.</summary>
+    public string TextBeforeRecording => _before;
 
     public string Text
     {
@@ -31,6 +35,7 @@ public sealed class HotkeyField : UserControl
             _held.Clear();
             _peak.Clear();
             _box.Text = value ?? "";
+            _before = value ?? "";
         }
     }
 
@@ -101,7 +106,11 @@ public sealed class HotkeyField : UserControl
 
     private void Press(string token)
     {
-        if (_held.Count == 0) _peak.Clear();               // a new chord starts
+        if (_held.Count == 0)
+        {
+            _peak.Clear();                                // a new chord starts: remember what the box said before it
+            _before = _box.Text ?? "";
+        }
         _held.Add(token);
         if (!_peak.Contains(token)) _peak.Add(token);
         _box.Text = HotkeyParser.Format(_peak);

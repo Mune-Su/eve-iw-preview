@@ -38,6 +38,7 @@ public partial class SettingsWindow : Window
     private const int PageAlerts_ = 5;          // notifications and log monitoring
     private const int PageIntelSettings_ = 6;   // Intel: Jabber login and chat-log channels
     private const int PageMemory_ = 7;          // the Performance page: features, memory, client speed, top programs, exclusions
+    private const int PageEveUi_ = 8;           // EVE UI profiles: copy one character's core_char settings to others
 
     private const int MaxThumbRows = 60;
 
@@ -92,6 +93,7 @@ public partial class SettingsWindow : Window
 
     private readonly Dictionary<string, AppSettings> _edited = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _baseline = new(StringComparer.OrdinalIgnoreCase);
+    private readonly List<TextBlock> _intelNavTexts = new();        // Scanner / Map: dimmed while intel is off
     private readonly Dictionary<string, string> _profileHotkeys = new(StringComparer.OrdinalIgnoreCase);
     private sealed class ThumbRow
     {
@@ -128,6 +130,13 @@ public partial class SettingsWindow : Window
     private bool _loading;
     private bool _quiet;                       // validate without showing messages or jumping pages
     private bool _closing;
+
+    // ---------- EVE UI profiles page ----------
+    private IReadOnlyList<EveSettingsService.ProfileFolder> _eveFolders = Array.Empty<EveSettingsService.ProfileFolder>();
+    private IReadOnlyList<EveSettingsService.CharFile> _eveFiles = Array.Empty<EveSettingsService.CharFile>();
+    private readonly List<(string Name, CheckBox Box, SelectableTextBlock Label)> _eveTargets = new();
+    private readonly Dictionary<string, long> _eveIds = new(StringComparer.OrdinalIgnoreCase);
+    private bool _eveIdsDone;                   // true once the ESI lookup has come back (known names or not)
 
     public SettingsWindow(PreviewManager manager)
     {
@@ -171,6 +180,7 @@ public partial class SettingsWindow : Window
         _memTimer.Tick += (_, _) => RefreshMemory();
         _progTimer.Tick += (_, _) => RefreshPrograms();
         HotkeyField.RecordingChanged += OnHotkeyRecording;
+        foreach (var box in FixedHotkeyBoxes()) box.TextChanged += () => OnHotkeyFieldChanged(box);
         PropertyChanged += (_, e) => { if (e.Property == WindowStateProperty) UpdateMemoryTimers(); };
         MemTrack.SizeChanged += (_, _) => UpdateMemoryBar();
         LoadMemoryControls();
@@ -197,6 +207,7 @@ public partial class SettingsWindow : Window
         FolderText.Text = "Settings:  " + DataFolder + "\nLog:       " + LogPath;
 
         BuildNav();
+        FollowIntel(_manager.IntelEnabled);
         AutoHideScrollbars.Attach(this);
         foreach (var page in _pages) AutoHideScrollbars.Attach(page.Page);
         RefreshProfileBox();
@@ -259,6 +270,7 @@ public partial class SettingsWindow : Window
         _pages.Add(new PageDef("Alerts", PageAlerts, new Control[] { CardNotifyMain, CardLogEvents, CardLogMain }));
         _pages.Add(new PageDef("Settings", NewPage("PageIntelSettings"), new Control[] { NewControl("CardIntelSettings") }.Concat(BuildIntelImportCards()).ToArray()));
         _pages.Add(new PageDef("Performance", PageMemory, new Control[] { CardMemoryNow, CardMemoryTop }));
+        _pages.Add(new PageDef("EVE UI", NewPage("PageEveUi"), new Control[] { NewControl("CardEveProfiles"), NewControl("CardEveAdapt") }));
         _pages.Add(new PageDef("Diagnostics", PageDiagnostics, new Control[] { CardFiles, CardDiagnostics }));
         if (AdminAccess.IsOwner) _pages.Add(new PageDef("Admin", PageAdmin, new Control[] { NewControl("CardOwnerTrace") }));
         _pages.Add(new PageDef("About", PageAbout, new Control[] { CardAbout }));
@@ -267,8 +279,9 @@ public partial class SettingsWindow : Window
         AddNavPage(5, NavPanel, false);          // Alerts: its own menu item — it covers every page, not just the switcher
         AddNavGroup("Intel", 6, 6);
         var intel = _navGroups["Intel"];
-        AddNavAction(intel, "Scanner", () => OpenIntel_Click(this, new RoutedEventArgs()));
-        AddNavAction(intel, "Map", () => OpenMap_Click(this, new RoutedEventArgs()));
+        // Scanner and Map belong to intel: they are dimmed and do nothing while the tray's Disable Intel is on.
+        _intelNavTexts.Add(AddNavAction(intel, "Scanner", () => { if (_manager.IntelEnabled) OpenIntel_Click(this, new RoutedEventArgs()); }));
+        _intelNavTexts.Add(AddNavAction(intel, "Map", () => { if (_manager.IntelEnabled) OpenMap_Click(this, new RoutedEventArgs()); }));
         AddNavAction(intel, "Pings", () => JabberOpen_Click(this, new RoutedEventArgs()));
         AddNavAction(intel, "Jabber", () => JabberChat_Click(this, new RoutedEventArgs()));
         for (int i = 7; i < _pages.Count; i++) AddNavPage(i, NavPanel, false);
@@ -324,8 +337,8 @@ public partial class SettingsWindow : Window
         _navBars.Add(bar);
         _navTexts.Add(text);
     }
-    /// <summary>A left-pane item that opens a popout instead of selecting a settings page.</summary>
-    private void AddNavAction(Panel parent, string title, Action action)
+    /// <summary>A left-pane item that opens a popout instead of selecting a settings page. Returns its label so it can be dimmed.</summary>
+    private TextBlock AddNavAction(Panel parent, string title, Action action)
     {
         var bar = new Border { Width = 3, CornerRadius = new CornerRadius(2, 0, 0, 2), Background = Brushes.Transparent };
         var text = new TextBlock { Text = title, FontSize = 13.5, FontWeight = FontWeight.Bold,
@@ -344,6 +357,7 @@ public partial class SettingsWindow : Window
         item.PointerEntered += (_, _) => { item.Background = IronTheme.Card; text.Foreground = IronTheme.Text; };
         item.PointerExited += (_, _) => { item.Background = Brushes.Transparent; text.Foreground = IronTheme.Muted; };
         parent.Children.Add(item);
+        return text;
     }
     private void SelectPage(int index)
     {
@@ -372,6 +386,7 @@ public partial class SettingsWindow : Window
 
         // the memory and program readings are only taken while the Performance page is showing
         if (index == PageMemory_) RefreshMemory();
+        if (index == PageEveUi_) RefreshEveUi();          // EVE's settings files change outside the app
         UpdateMemoryTimers();
     }
 
@@ -453,6 +468,7 @@ public partial class SettingsWindow : Window
         InheritBox.IsChecked = s.NewCharactersInheritPosition;
         StackDirectionBox.SelectedIndex = s.StackDirection == "Across" ? 1 : 0;
         RefreshLayoutBox();
+        RefreshRegionNote();
         SameSizeBox.IsChecked = s.SameSizeForAll;
         WidthBox.Text = s.PreviewWidth.ToString();
         HeightBox.Text = s.PreviewHeight.ToString();
@@ -547,11 +563,9 @@ public partial class SettingsWindow : Window
         NotifySpeakBox.IsChecked = s.NotifySpeak;
 
         // Log monitoring
-        MiningManualBox.IsChecked = s.LogMiningManualStop;
         GameFolderBox.Text = s.GameLogFolder;
         ChatFolderBox.Text = s.ChatLogFolder;
         BuildAlertRows(s);
-        UpdateMiningRow();
         LogKeywordsBox.Text = (s.LogKeywords ?? "").Replace("\r", "").Replace("\n", Environment.NewLine);
         LoadChannels(s);
         LoadIntelImport(s);
@@ -717,6 +731,7 @@ public partial class SettingsWindow : Window
             SlotHotkeyHost.Children.Add(row);
             _slotFields.Add(field);
             _slotSwitchFields.Add((enter, leave));
+            field.TextChanged += () => OnHotkeyFieldChanged(field);
 
             void AddSlotField(string title, Control control, int column)
             {
@@ -1780,6 +1795,256 @@ public partial class SettingsWindow : Window
         SetStatus("Thumbnail positions were reset.", true);
     }
 
+    // ---------- thumbnail screen region ----------
+
+    private async void SetRegion_Click(object sender, RoutedEventArgs e)
+    {
+        var rect = await new RegionSelectWindow().ShowDialog<PixelRect?>(this);
+        if (rect is null) { SetStatus("Region selection cancelled.", false); return; }
+        var region = new ScreenRegion { Left = rect.Value.X, Top = rect.Value.Y, Width = rect.Value.Width, Height = rect.Value.Height };
+        _manager.SetRegion(region);
+        _work.ThumbRegion = region;                 // keep the editor's copy in step so Save can't lose it
+        RefreshRegionNote();
+        SetStatus($"Region set to {region.Width}x{region.Height} px.", true);
+    }
+
+    private void ArrangeRegion_Click(object sender, RoutedEventArgs e)
+    {
+        string message = _manager.ArrangeInRegion();
+        SetStatus(message, message.StartsWith("Arranged"));
+    }
+
+    private void ClearRegion_Click(object sender, RoutedEventArgs e)
+    {
+        _manager.SetRegion(null);
+        _work.ThumbRegion = null;
+        RefreshRegionNote();
+        SetStatus("Region cleared.", true);
+    }
+
+    private void RefreshRegionNote()
+    {
+        var region = _work.ThumbRegion;
+        RegionNote.Text = region is null
+            ? "No region set. Press Set screen region and drag out the area thumbnails should fill."
+            : $"Region: {region.Left},{region.Top} - {region.Width}x{region.Height} px. Arrange in region packs the thumbnails into a grid inside it, in client order.";
+        ArrangeRegionBtn.IsEnabled = region is not null;
+        ClearRegionBtn.IsEnabled = region is not null;
+    }
+
+    // ---------- EVE UI profiles (copy core_char settings between characters) ----------
+
+    private void RefreshEveUi()
+    {
+        _eveFolders = EveSettingsService.FindProfileFolders();
+        EveFolderBox.ItemsSource = _eveFolders.Select(f => $"{f.Name}  (last used {f.LastWrite:yyyy-MM-dd HH:mm})").ToList();
+        if (_eveFolders.Count == 0)
+        {
+            EveSourceBox.ItemsSource = null;
+            EveTargetList.Children.Clear();
+            _eveTargets.Clear();
+            EveStatusText.Text = "EVE's settings folder wasn't found - has EVE run on this PC?";
+        }
+        else if (EveFolderBox.SelectedIndex < 0) EveFolderBox.SelectedIndex = 0;   // fires EveFolder_Changed
+        else LoadEveFolder();
+        RefreshEveBackups();
+        RefreshEveAdaptNote();
+    }
+
+    private void EveFolder_Changed(object? sender, SelectionChangedEventArgs e) => LoadEveFolder();
+
+    private void LoadEveFolder()
+    {
+        int index = EveFolderBox.SelectedIndex;
+        if (index < 0 || index >= _eveFolders.Count) return;
+        _eveFiles = EveSettingsService.ListCharacters(_eveFolders[index]);
+        EveSourceBox.ItemsSource = _eveFiles.Select(f => $"{f.CharacterId}   (last used {f.LastWrite:yyyy-MM-dd HH:mm})").ToList();
+        if (_eveFiles.Count > 0) EveSourceBox.SelectedIndex = 0;
+        EveStatusText.Text = _eveFiles.Count == 0 ? "No character settings in this folder." : "";
+        BuildEveTargets();
+    }
+
+    private void BuildEveTargets()
+    {
+        EveTargetList.Children.Clear();
+        _eveTargets.Clear();
+        var names = _work.Characters.Keys.Where(AppSettings.IsCharacterKey)
+            .Concat(_runningList)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        EveNoTargetsText.IsVisible = names.Count == 0;
+        foreach (string name in names)
+        {
+            var label = new SelectableTextBlock { Text = name, Foreground = IronTheme.Text, Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center };
+            var box = new CheckBox { Margin = new Thickness(0, 0, 0, 4), Content = label };
+            EveTargetList.Children.Add(box);
+            _eveTargets.Add((name, box, label));
+        }
+        UpdateEveTargetLabels();
+        _ = ResolveEveIdsAsync(names);
+    }
+
+    /// <summary>Character name -> id through public ESI, so each target can be matched to its core_char file.</summary>
+    private async Task ResolveEveIdsAsync(IEnumerable<string> names)
+    {
+        try
+        {
+            var missing = names.Where(n => !_eveIds.ContainsKey(n)).ToArray();
+            if (missing.Length > 0)
+            {
+                var found = await EveSettingsService.ResolveIdsAsync(missing, CancellationToken.None);
+                foreach (string name in missing) _eveIds[name] = found.GetValueOrDefault(name);   // 0 = ESI doesn't know it
+            }
+            _eveIdsDone = true;
+            UpdateEveTargetLabels();
+        }
+        catch { }
+    }
+
+    private void UpdateEveTargetLabels()
+    {
+        string folder = EveFolderBox.SelectedIndex >= 0 && EveFolderBox.SelectedIndex < _eveFolders.Count
+            ? _eveFolders[EveFolderBox.SelectedIndex].Path : "";
+        foreach (var (name, box, label) in _eveTargets)
+        {
+            long id = _eveIds.GetValueOrDefault(name);
+            bool hasFile = id > 0 && folder.Length > 0 && File.Exists(Path.Combine(folder, $"core_char_{id}.dat"));
+            label.Text = id > 0
+                ? hasFile ? $"{name}  (id {id})" : $"{name}  (id {id} - never logged in here)"
+                : _eveIdsDone ? $"{name}  (character id not found)" : $"{name}  (looking up id...)";
+            box.IsEnabled = hasFile;              // no file to copy over: greyed out, with the reason on the label
+        }
+    }
+
+    private void EveRefresh_Click(object sender, RoutedEventArgs e) => RefreshEveUi();
+
+    private async void EveCopy_Click(object sender, RoutedEventArgs e)
+    {
+        int sourceIndex = EveSourceBox.SelectedIndex;
+        if (sourceIndex < 0 || sourceIndex >= _eveFiles.Count) { SetStatus("Choose a character to copy from.", false); return; }
+        var source = _eveFiles[sourceIndex];
+
+        var targets = _eveTargets.Where(t => t.Box.IsChecked == true)
+            .Select(t => _eveIds.GetValueOrDefault(t.Name))
+            .Where(id => id > 0 && id != source.CharacterId)
+            .Distinct().ToList();
+        if (targets.Count == 0) { SetStatus("Tick at least one character to copy to.", false); return; }
+
+        if (EveSettingsService.AnyClientRunning())
+        {
+            await Dialogs.InfoAsync(this, "EVE is running. Log out of every client first: the game rewrites its settings files when a character logs out, so a copy made now would be thrown away.", "EVE must be logged out");
+            return;
+        }
+
+        string question = $"Copy the UI of character {source.CharacterId} to {targets.Count} character(s)?\n\n" +
+                          "Everything in the settings file is copied: window layout, overview, chat channels, keys. " +
+                          "Each target's current file is backed up first.";
+        if (await Dialogs.AskAsync(this, "Copy UI profile", question, "Copy", "Cancel") != 0) return;
+
+        EveCopyBtn.IsEnabled = false;
+        try
+        {
+            var results = await Task.Run(() => EveSettingsService.CopyToTargets(source, targets));
+            int ok = results.Count(r => r.Ok);
+            RefreshEveBackups();
+            if (ok == targets.Count) SetStatus($"Copied the UI profile to {ok} character(s).", true);
+            else SetStatus("Copy failed: " + string.Join("; ", results.Where(r => !r.Ok).Select(r => $"{r.CharacterId}: {r.Message}")), false);
+        }
+        finally { EveCopyBtn.IsEnabled = true; }
+    }
+
+    private async void EveRestore_Click(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: EveSettingsService.Backup backup }) return;
+        if (EveSettingsService.AnyClientRunning())
+        {
+            await Dialogs.InfoAsync(this, "EVE is running. Log out of every client first - the game rewrites its settings files when a character logs out.", "EVE must be logged out");
+            return;
+        }
+        string question = $"Put the backup of character {backup.CharacterId} taken {backup.Taken:yyyy-MM-dd HH:mm} back?\n\n" +
+                          "Its current settings are overwritten (and backed up first).";
+        if (await Dialogs.AskAsync(this, "Restore backup", question, "Restore", "Cancel") != 0) return;
+        var result = await Task.Run(() => EveSettingsService.Restore(backup));
+        SetStatus(result.Ok ? $"Character {result.CharacterId}'s settings were restored." : "Restore failed: " + result.Message, result.Ok);
+        RefreshEveBackups();
+    }
+
+    // ---------- adapt layouts to this display (resolution changes) ----------
+
+    private void RefreshEveAdaptNote()
+    {
+        var bounds = Win32Host.PrimaryMonitor().Bounds;
+        EveAutoAdaptCheck.IsChecked = _work.EveUiAutoAdapt;
+        var paths = _eveFolders.SelectMany(f => EveSettingsService.ListCharacters(f)).Select(c => c.Path).ToList();
+        var saved = EveUiRescale.DominantResolution(paths);
+        if (saved is null)
+        {
+            EveAdaptNote.Text = "No window layouts found to adapt.";
+            EveAdaptBtn.IsEnabled = false;
+            return;
+        }
+        var (w, h) = saved.Value;
+        bool match = w == bounds.Width && h == bounds.Height;
+        EveAdaptNote.Text = match
+            ? $"Character layouts already match this display ({w}x{h})."
+            : $"Character layouts are saved at {w}x{h}; this display is {bounds.Width}x{bounds.Height}.";
+        EveAdaptBtn.IsEnabled = !match;
+    }
+
+    private async void EveAdapt_Click(object sender, RoutedEventArgs e)
+    {
+        if (EveSettingsService.AnyClientRunning())
+        {
+            await Dialogs.InfoAsync(this, "EVE is running. Log out of every client first - the game rewrites its settings files when a character logs out, so a change made now would be thrown away.", "EVE must be logged out");
+            return;
+        }
+        var bounds = Win32Host.PrimaryMonitor().Bounds;
+        string question = $"Rewrite every character's saved window positions and sizes to fit {bounds.Width}x{bounds.Height}?\n\n" +
+                          "EVE must stay logged out until it's done. Every file is backed up first.";
+        if (await Dialogs.AskAsync(this, "Adapt UI layouts", question, "Adapt", "Cancel") != 0) return;
+
+        EveAdaptBtn.IsEnabled = false;
+        try
+        {
+            var stats = await Task.Run(() => EveUiRescale.AdaptAll(bounds.Width, bounds.Height));
+            EveAdaptStatus.Text = stats.Summary;
+            SetStatus(stats.Summary, stats.FilesAdapted > 0 || stats.Failed == 0);
+            RefreshEveAdaptNote();
+        }
+        finally { EveAdaptBtn.IsEnabled = true; }
+    }
+
+    private void EveAutoAdapt_Changed(object? sender, RoutedEventArgs e)
+    {
+        bool on = EveAutoAdaptCheck.IsChecked == true;
+        if (on == _work.EveUiAutoAdapt) return;         // the note refreshing the box must not count as a change
+        _work.EveUiAutoAdapt = on;
+        _manager.SetEveUiAutoAdapt(on);
+    }
+
+    private void RefreshEveBackups()
+    {
+        var backups = EveSettingsService.ListBackups();
+        EveBackupNote.Text = backups.Count == 0 ? "No backups yet." : $"{backups.Count} backup(s), newest first.";
+        EveBackupList.Children.Clear();
+        foreach (var backup in backups.Take(30))
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+            row.Children.Add(new SelectableTextBlock
+            {
+                Text = $"character {backup.CharacterId}  -  {backup.Taken:yyyy-MM-dd HH:mm}  -  {backup.Size / 1024} KB  -  {backup.ProfileName}",
+                Foreground = IronTheme.Muted,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 0)
+            });
+            var restore = new Button { Content = "Restore", Padding = new Thickness(10, 2, 10, 2), Tag = backup };
+            restore.Click += EveRestore_Click;
+            row.Children.Add(restore);
+            EveBackupList.Children.Add(row);
+        }
+    }
+
     // ---------- notifications and log monitoring ----------
 
     private void TestNotify_Click(object sender, RoutedEventArgs e)
@@ -1916,7 +2181,7 @@ public partial class SettingsWindow : Window
               if (status.Error) { Dialogs.Info(this, "Unable to check for updates."); return; }
               if (!status.Available) { Dialogs.Info(this, "You're running the latest version."); return; }
               var notes = new ChangelogWindow(AppInfo.Version) { Topmost = false };
-              notes.ShowUpdate(status.Version, status.Notes);
+              notes.ShowUpdate(status.Version, status.Title, status.Items);
               notes.Show();
           }
           catch (Exception ex) { Log.Debug("UPDATE", "check failed: " + ex.GetType().Name); Dialogs.Info(this, "Unable to check for updates."); }
@@ -2579,6 +2844,125 @@ public partial class SettingsWindow : Window
 
     private void OnHotkeyRecording(bool recording) => _manager.SetRecordingHotkey(recording);
 
+    // ---------- duplicate hotkey warnings ----------
+
+    /// <summary>The fixed hotkey boxes on the page (the client-hotkey rows are made as the rows are built).</summary>
+    private IEnumerable<HotkeyField> FixedHotkeyBoxes()
+    {
+        yield return ForwardBox;
+        yield return BackBox;
+        yield return LoginForwardBox;
+        yield return LoginBackBox;
+        yield return CharHotkeyBox;
+        yield return ProfileHotkeyBox;
+        yield return NextProfileBox;
+        yield return PrevProfileBox;
+        yield return SuspendKeyBox;
+        yield return NextDesktopBox;
+        yield return PrevDesktopBox;
+    }
+
+    /// <summary>A hotkey was recorded in a box: when another hotkey on this page already uses the same keys, one of them
+    /// would silently stop working, so ask before taking it. Covers every source the app binds (characters, client rows,
+    /// cycling, profiles, desktops and pause).</summary>
+    private async void OnHotkeyFieldChanged(HotkeyField field)
+    {
+        if (_loading) return;
+        string key = field.Text;
+        if (key.Length == 0) return;
+        var conflict = FindHotkeyConflict(field, key);
+        if (conflict is null) return;
+        string owner = conflict.Value.Owner;
+        int answer = await Dialogs.AskAsync(this, "Hotkey already used",
+            $"'{key}' is already assigned to {owner}.{Environment.NewLine}{Environment.NewLine}Replacing it removes it from {owner}.",
+            "Replace", "Cancel");
+        if (answer == 0)
+        {
+            conflict.Value.Clear();
+            Log.Debug("HOTKEY", $"'{key}' taken from {owner} in the settings window");
+        }
+        else
+        {
+            field.Text = field.TextBeforeRecording;      // put the box back the way it was
+        }
+    }
+
+    /// <summary>The other hotkey on this page that already uses these keys, with a way to clear it. Null when there isn't one.</summary>
+    private (string Owner, Action Clear)? FindHotkeyConflict(HotkeyField field, string key)
+    {
+        foreach (var (box, owner, other, clear) in HotkeyAssignments())
+        {
+            if (ReferenceEquals(box, field)) continue;
+            if (HotkeyParser.SameKeys(key, other)) return (owner, clear);
+        }
+        return null;
+    }
+
+    /// <summary>Every hotkey the app would bind from this page, with its owner and a way to clear it.</summary>
+    private IEnumerable<(HotkeyField? Box, string Owner, string Key, Action Clear)> HotkeyAssignments()
+    {
+        static (HotkeyField? Box, string Owner, string Key, Action Clear)? One(HotkeyField box, string owner)
+        {
+            string key = box.Text;
+            return key.Length == 0 ? null : (box, owner, key, () => box.Text = "");
+        }
+
+        foreach (var entry in new[]
+        {
+            One(ForwardBox, "Next Client"),
+            One(BackBox, "Previous Client"),
+            One(LoginForwardBox, "Next Login Screen"),
+            One(LoginBackBox, "Previous Login Screen"),
+            One(CharHotkeyBox, _currentCharacter ?? ""),
+            One(ProfileHotkeyBox, "profile " + _shownProfile),
+            One(NextProfileBox, "Next Profile"),
+            One(PrevProfileBox, "Previous Profile"),
+            One(SuspendKeyBox, "Pause / Resume"),
+            One(NextDesktopBox, "Next Desktop"),
+            One(PrevDesktopBox, "Previous Desktop")
+        })
+        {
+            if (entry is not null && entry.Value.Owner.Length > 0) yield return entry.Value;
+        }
+
+        for (int i = 0; i < _slotFields.Count; i++)
+        {
+            var entry = One(_slotFields[i], "Login " + (i + 1));
+            if (entry is not null) yield return entry.Value;
+        }
+
+        // characters other than the one on screen (its box above speaks for it)
+        foreach (var pair in _work.Characters)
+        {
+            if (!AppSettings.IsCharacterKey(pair.Key)) continue;
+            if (pair.Key.Equals(_currentCharacter ?? "\0", StringComparison.OrdinalIgnoreCase)) continue;
+            string key = pair.Value.Hotkey;
+            if (key.Length == 0) continue;
+            string name = pair.Key;
+            yield return (null, name, key, () => _work.Characters[name].Hotkey = "");
+        }
+
+        // profile hotkeys other than the one on screen
+        foreach (var pair in _profileHotkeys)
+        {
+            if (pair.Key.Equals(_shownProfile, StringComparison.OrdinalIgnoreCase)) continue;
+            if (pair.Value.Length == 0) continue;
+            string name = pair.Key;
+            yield return (null, "profile " + name, pair.Value, () => _profileHotkeys.Remove(name));
+        }
+
+        // the client-hotkey group in use, when a different group is on screen
+        var active = _work.FindSlotGroup(_work.ActiveClientHotkeyGroup);
+        if (active is not null && !ReferenceEquals(active, _shownSlotGroup))
+        {
+            foreach (var pair in active.Hotkeys)
+            {
+                if (!int.TryParse(pair.Key, out int slot) || slot < 1 || pair.Value.Length == 0) continue;
+                yield return (null, $"Login {slot} of group “{active.Name}”", pair.Value, () => active.Hotkeys.Remove(pair.Key));
+            }
+        }
+    }
+
     protected override void OnClosed(EventArgs e)
     {
         JabberHub.Instance.Changed -= JabberChanged;
@@ -2617,7 +3001,7 @@ public partial class SettingsWindow : Window
         ("decloak", "Decloaked", "Your cloak dropped."),
         ("cloak-failed", "Cloak failed", "Your cloak couldn't turn on."),
         ("crystal", "Mining crystal broke", "A mining crystal was used up."),
-        ("mining", "Mining stopped", "Hold full, rock gone, or no mining for the time set."),
+        ("mining", "Mining stopped", "The game says a miner stopped: the hold is full, the rock is gone, or a module turned itself off."),
         ("compression", "Compression done", "Ore was compressed."),
         ("fleet-follow", "Warp follow", "You're following a fleet warp."),
         ("regroup", "Fleet regroup", "Your fleet is regrouping."),
@@ -2732,16 +3116,15 @@ public partial class SettingsWindow : Window
             var test = new Button { Content = "Test", Padding = new Thickness(10, 4, 10, 4), Margin = new Thickness(6, 0, 0, 0), [ToolTip.TipProperty] = "Play this alert's sound" };
             test.Click += (_, _) => TestRowSound(row);
 
-            bool mining = kind == "mining";
             row.Cooldown = new TextBox
             {
                 Width = 56,
                 Margin = new Thickness(8, 0, 0, 0),
                 VerticalAlignment = VerticalAlignment.Center,
-                Text = (mining ? s.LogMiningIdleSeconds : s.CooldownFor(kind)).ToString(),
-                [ToolTip.TipProperty] = mining ? "0 = automatic: alerts as soon as a mining cycle is missed." : "Cooldown (s). 0 = every time."
+                Text = s.CooldownFor(kind).ToString(),
+                [ToolTip.TipProperty] = "Cooldown (s). 0 = every time."
             };
-            var unit = new TextBlock { Text = mining ? "s idle" : "s", Width = 34, Margin = new Thickness(5, 0, 0, 0), Foreground = IronTheme.Muted, VerticalAlignment = VerticalAlignment.Center };
+            var unit = new TextBlock { Text = "s", Width = 34, Margin = new Thickness(5, 0, 0, 0), Foreground = IronTheme.Muted, VerticalAlignment = VerticalAlignment.Center };
             var cooldownPanel = new StackPanel { Orientation = Orientation.Horizontal };
             cooldownPanel.Children.Add(row.Cooldown);
             cooldownPanel.Children.Add(unit);
@@ -2814,8 +3197,7 @@ public partial class SettingsWindow : Window
             int volume = (int)Math.Round(row.Volume.Value);
             if (volume != main) s.AlertVolumes[row.Kind] = volume;
             if (!int.TryParse((row.Cooldown.Text ?? "").Trim(), out int seconds)) continue;
-            if (row.Kind == "mining") s.LogMiningIdleSeconds = seconds;
-            else s.AlertCooldowns[row.Kind] = seconds;
+            s.AlertCooldowns[row.Kind] = seconds;
         }
         if (_intelJumpsBox is not null && int.TryParse((_intelJumpsBox.Text ?? "").Trim(), out int jumps))
             s.IntelAlertMaxJumps = Math.Clamp(jumps, 0, 25);
@@ -2828,11 +3210,7 @@ public partial class SettingsWindow : Window
         foreach (var row in _alertRows)
         {
             string name = AlertKinds.First(k => k.Kind == row.Kind).Text;
-            if (row.Kind == "mining")
-            {
-                if (!InRange(row.Cooldown.Text, 0, 86400, out _)) return name + ": 0–86400 seconds.";
-            }
-            else if (!InRange(row.Cooldown.Text, 0, 3600, out _)) return name + ": cooldown 0–3600 seconds.";
+            if (!InRange(row.Cooldown.Text, 0, 3600, out _)) return name + ": cooldown 0–3600 seconds.";
         }
         if (_intelJumpsBox is not null && !InRange(_intelJumpsBox.Text, 0, 25, out _))
             return "Intel report nearby: 0–25 jumps.";
@@ -2869,6 +3247,13 @@ public partial class SettingsWindow : Window
         var skipped = new List<string>();
         foreach (string file in fileNames)
         {
+            // try the file with the same player the alerts use, so a broken one is refused now instead of failing at alert time
+            string? reason = NotificationService.ValidateFile(file);
+            if (reason is not null)
+            {
+                skipped.Add(Path.GetFileName(file) + ": " + reason);
+                continue;
+            }
             if (SoundLibrary.TryAdd(file, out string id, out string error)) added.Add(id);
             else skipped.Add(Path.GetFileName(file) + ": " + error);
         }
@@ -2883,15 +3268,6 @@ public partial class SettingsWindow : Window
             SetStatus(added.Count == 1 ? "Sound added and set as the main sound." : $"{added.Count} sounds added.", true);
         }
         if (skipped.Count > 0) Dialogs.Info(this, "Skipped:" + Environment.NewLine + string.Join(Environment.NewLine, skipped));
-    }
-
-    private void MiningManual_Changed(object sender, RoutedEventArgs e) => UpdateMiningRow();
-
-    /// <summary>The seconds box on the Mining stopped row only matters for a stop by hand.</summary>
-    private void UpdateMiningRow()
-    {
-        var row = _alertRows.FirstOrDefault(r => r.Kind == "mining");
-        if (row is not null) row.Cooldown.IsEnabled = MiningManualBox.IsChecked == true;
     }
 
     // ---------- switcher per client ----------
@@ -2954,6 +3330,12 @@ public partial class SettingsWindow : Window
         _state.Performance.Enabled = enabled;
         PerfEnabledBox.IsChecked = enabled;
         if (clean) _stateBaseline = StateSnapshot();
+    }
+
+    /// <summary>The tray's Disable Intel went on or off: dim the Scanner and Map links to match.</summary>
+    internal void FollowIntel(bool enabled)
+    {
+        foreach (var text in _intelNavTexts) text.Opacity = enabled ? 1 : 0.4;
     }
 
     // ---------- saved layouts ----------
@@ -3309,7 +3691,6 @@ public partial class SettingsWindow : Window
 
         _work.LogMonitoringEnabled = NotifyEnabledBox.IsChecked == true || LogSystemBox.IsChecked == true;   // alerts on = log monitoring on
         _work.LogPollMilliseconds = 250;
-        _work.LogMiningManualStop = MiningManualBox.IsChecked == true;
         _work.GameLogFolder = (GameFolderBox.Text ?? "").Trim();
         _work.ChatLogFolder = (ChatFolderBox.Text ?? "").Trim();
         ReadAlertRows(_work);

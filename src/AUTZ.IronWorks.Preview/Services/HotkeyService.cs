@@ -18,9 +18,11 @@ public sealed class HotkeyService : IDisposable
     {
         public HotkeySpec Spec = new();
         public string Text = "";
+        public string Owner = "";                   //  what this key is for ("PILOT03", "Client 4"), for log messages
         public Action Action = () => { };
         public int Weight => Spec.Inputs.Count * 4 + Spec.Modifiers.Count;
-        public volatile int SystemId;        //  non-zero while registered with Windows (RegisterHotKey)
+        public volatile int SystemId;               //  non-zero while registered with Windows (RegisterHotKey)
+        public int SystemError = int.MinValue;      //  the last RegisterHotKey error, so each failure is logged once and only when it changes
     }
 
     private static readonly int[] MouseVk = { 0, 0x01, 0x02, 0x04, 0x05, 0x06 };
@@ -60,10 +62,10 @@ public sealed class HotkeyService : IDisposable
         _mouseProc = MouseProc;
     }
 
-    public bool Register(string? text, Action action)
+    public bool Register(string? text, Action action, string owner = "")
     {
         if (!HotkeyParser.TryParse(text, out var spec)) return false;
-        _bindings.Add(new Binding { Spec = spec, Text = text ?? "", Action = action });
+        _bindings.Add(new Binding { Spec = spec, Text = text ?? "", Owner = owner, Action = action });
         ApplySystemHotkeys();                 // also decides which hooks are needed
         return true;
     }
@@ -185,11 +187,23 @@ public sealed class HotkeyService : IDisposable
             if (RegisterHotKey(_msgWindow.Handle, id, mods, (uint)b.Spec.Inputs[0].Code))
             {
                 b.SystemId = id;
+                b.SystemError = int.MinValue;
                 Log.Debug("HOTKEY", $"'{b.Text}' registered with Windows (switches allowed directly)");
             }
             else
             {
-                Log.Debug("HOTKEY", $"'{b.Text}' couldn't be registered with Windows (error {Marshal.GetLastWin32Error()}, another program may own it): using the hook");
+                // ApplySystemHotkeys runs on every Register(), so say each failure once: only when the error is new for this binding.
+                int error = Marshal.GetLastWin32Error();
+                if (b.SystemError != error)
+                {
+                    b.SystemError = error;
+                    var taken = _bindings.FirstOrDefault(o => !ReferenceEquals(o, b) && o.SystemId != 0 && SameCombo(o, b));
+                    string why = error != 1409 ? ""
+                        : taken is null ? "another program is using it"
+                        : taken.Owner.Length > 0 ? $"it is already registered here for '{taken.Owner}'"
+                        : "it is already registered by this app";
+                    Log.Debug("HOTKEY", $"'{b.Text}' couldn't be registered with Windows (error {error}{(why.Length > 0 ? ", " + why : "")}): using the hook");
+                }
             }
         }
         _snapshot = _bindings.ToArray();
@@ -202,6 +216,13 @@ public sealed class HotkeyService : IDisposable
         if (_msgWindow is not null) UnregisterHotKey(_msgWindow.Handle, b.SystemId);
         b.SystemId = 0;
     }
+
+    /// <summary>Two bindings Windows would see as the same hot key: one key and the same modifiers.</summary>
+    private static bool SameCombo(Binding a, Binding b) =>
+        a.Spec.Inputs.Count == 1 && b.Spec.Inputs.Count == 1 &&
+        a.Spec.Inputs[0] == b.Spec.Inputs[0] &&
+        a.Spec.Modifiers.Count == b.Spec.Modifiers.Count &&
+        a.Spec.Modifiers.All(m => b.Spec.Modifiers.Contains(m));
 
     private nint WndProc(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {

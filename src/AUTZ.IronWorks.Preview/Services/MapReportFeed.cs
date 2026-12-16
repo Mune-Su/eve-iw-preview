@@ -72,6 +72,8 @@ internal sealed class MapReportFeed
     private static readonly HashSet<string> CoalitionNames = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<int, string> AllianceNames = new();
     private static readonly Dictionary<string, (int Corp, int Alliance)> SelfOrgs = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The character ids of the logged-in characters, filled in with the corp/alliance lookup above.</summary>
+    private static readonly Dictionary<string, int> SelfCharacterIds = new(StringComparer.OrdinalIgnoreCase);
     private static readonly object StandingsGate = new();
     private static string[] _wantedSelf = [];
     private static DateTime _nextSelfTry = DateTime.MinValue;
@@ -88,6 +90,12 @@ internal sealed class MapReportFeed
             _wantedSelf = list;
             _nextSelfTry = DateTime.MinValue;               // a new character is worth resolving right away
         }
+    }
+
+    /// <summary>The character id of a logged-in character (resolved once with public ESI), or 0 when it isn't known yet.</summary>
+    internal static int SelfCharacterId(string name)
+    {
+        lock (StandingsGate) return name.Length == 0 ? 0 : SelfCharacterIds.GetValueOrDefault(name);
     }
 
     /// <summary>The coalition paste-box (Intel > Settings): kills by these alliances draw blue rings too.</summary>
@@ -133,6 +141,10 @@ internal sealed class MapReportFeed
             lock (StandingsGate)
             {
                 _nextSelfTry = DateTime.UtcNow.AddHours(6);    // a corp or alliance can change: refresh rarely
+                // The ids are kept too: the map draws a portrait beside each character-presence ring.
+                foreach (string want in todo)
+                    foreach (var (name, id) in found)
+                        if (name.Equals(want, StringComparison.OrdinalIgnoreCase)) { SelfCharacterIds[want] = id; break; }
                 if (found.Count > 0)
                     Log.Debug("INTEL", $"blue standings: {BlueCorps.Count} own corp(s), {BlueAlliances.Count} own alliance(s) from {found.Count} logged-in character(s)");
             }
@@ -204,7 +216,8 @@ internal sealed class MapReportFeed
     }
     public async Task<IReadOnlyDictionary<long, IReadOnlyList<IntelMapHoverReport>>> IntelAsync(IntelLogRow[] rows, CancellationToken ct)
     {
-        var cutoff = DateTime.UtcNow.AddMinutes(-15);
+        // Intel rings last ten minutes in total: red for the first five, white for the next five (see MapControl).
+        var cutoff = DateTime.UtcNow.AddMinutes(-10);
         var active = new Dictionary<long, List<(IntelLogRow Row, string Body, bool Clear)>>();
         long? lastSystem = null;
         foreach (var row in rows.Where(r => r.Time.ToUniversalTime() >= cutoff).OrderBy(r => r.Time).ThenBy(r => r.Serial))
@@ -229,8 +242,9 @@ internal sealed class MapReportFeed
             else continue;
             if (Clear.IsMatch(rest))
             {
-                // "clr" is its own news: it replaces the system's reports and draws the white ring.
-                active[nodeId] = new List<(IntelLogRow, string, bool)> { (row, "clear", true) };
+                // "clr" clears the system completely: everything reported for it so far is dropped, so the
+                // ring disappears at once instead of turning white for the rest of its life.
+                active.Remove(nodeId);
                 continue;
             }
             if (rest.Length == 0 || rest.EndsWith('?')) continue;
@@ -317,6 +331,33 @@ internal sealed class MapReportFeed
                     Ships = ships, Hostiles = pilots, HostileCount = pilots.Count });
             }
             result[system] = items;
+        }
+
+        // Only the newest mention of a reported pilot survives: pilot X seen in system A and then in system B
+        // leaves B's report alone and drops X from A. Ship sightings stay wherever they were reported (the later
+        // report may not have named them), and a report left with nothing at all is dropped.
+        var newest = new Dictionary<string, IntelMapHoverReport>(StringComparer.OrdinalIgnoreCase);
+        foreach (var report in result.Values.SelectMany(x => x).OrderByDescending(r => r.TimestampUtc))
+            foreach (var hostile in report.Hostiles)
+                if (!newest.ContainsKey(hostile.Name)) newest[hostile.Name] = report;
+        foreach (var system in result.Keys.ToArray())
+        {
+            var kept = new List<IntelMapHoverReport>();
+            foreach (var report in result[system])
+            {
+                var hostiles = report.Hostiles.Where(h => ReferenceEquals(newest[h.Name], report)).ToList();
+                if (hostiles.Count == report.Hostiles.Count) { kept.Add(report); continue; }
+                if (hostiles.Count == 0 && report.Ships.Count == 0 && !report.IsClear) continue;   // nothing left to show
+                kept.Add(new()
+                {
+                    ReportId = report.ReportId, TimestampUtc = report.TimestampUtc, ReporterName = report.ReporterName,
+                    MessageText = report.MessageText, IsClear = report.IsClear, Ships = report.Ships,
+                    HiddenShipCount = report.HiddenShipCount, Hostiles = hostiles, HiddenHostileCount = report.HiddenHostileCount,
+                    HostileCount = hostiles.Count
+                });
+            }
+            if (kept.Count == 0) result.Remove(system);
+            else result[system] = kept;
         }
         return result;
     }

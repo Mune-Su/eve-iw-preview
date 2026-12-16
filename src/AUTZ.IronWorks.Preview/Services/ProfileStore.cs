@@ -178,7 +178,7 @@ public static class ProfileStore
             // one shared cooldown became one per alert: a value you had changed is copied to every alert, once
             if (s.NotifyCooldownSeconds != 20 && s.AlertCooldowns.Count == 0)
                 foreach (string kind in LogMonitorService.Kinds)
-                    if (kind != "mining") s.AlertCooldowns[kind] = Math.Clamp(s.NotifyCooldownSeconds, 0, 3600);
+                    s.AlertCooldowns[kind] = Math.Clamp(s.NotifyCooldownSeconds, 0, 3600);
             s.AlertCooldownsMigrated = true;
         }
         return s;

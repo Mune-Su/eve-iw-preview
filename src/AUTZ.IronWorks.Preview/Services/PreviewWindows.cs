@@ -49,4 +49,38 @@ internal static class PreviewWindows
             if (activate) _intel.Activate();
         });
     }
+
+    /// <summary>Closes the scanner popout without marking it user-closed, so "Disable Intel" can bring it back.</summary>
+    public static void CloseIntel() => Win32Host.InvokeOnUi(() =>
+    {
+        if (_intel is { IsLoaded: true }) _intel.Close();
+        _intel = null;
+    });
+
+    /// <summary>Closes the map popout without marking it user-closed, so "Disable Intel" can bring it back.</summary>
+    public static void CloseMap() => Win32Host.InvokeOnUi(() =>
+    {
+        if (_map is { IsLoaded: true }) _map.Close();
+        _map = null;
+    });
+
+    private static MemoryWindow? _memory;
+
+    /// <summary>The memory-in-use popout: one small window that always shows how much memory the PC is using.</summary>
+    public static void OpenMemory(PreviewManager? manager, bool activate = true)
+    {
+        Win32Host.InvokeOnUi(() =>
+        {
+            if (_memory is null || !_memory.IsLoaded)
+            {
+                _memory = new MemoryWindow(manager);
+                _memory.Show();
+            }
+            else
+            {
+                if (_memory.WindowState == WindowState.Minimized) _memory.WindowState = WindowState.Normal;
+            }
+            if (activate) _memory.Activate();
+        });
+    }
 }

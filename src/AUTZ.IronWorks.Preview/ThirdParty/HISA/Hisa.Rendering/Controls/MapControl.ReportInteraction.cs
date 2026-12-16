@@ -169,12 +169,10 @@ public sealed partial class MapControl
         _reportMarkerHits.Clear();
         if (Graph is not null && ViewMode != MapViewMode.UniverseRegions)
         {
-            // Report halos must remain visible in the reduced-detail map too.
+            // Report halos must remain visible in the reduced-detail map too, and so must the cards that
+            // explain them: the hover card is drawn at every zoom level.
             DrawReportMarkers(context);
-            if (!HasReducedIntelDetail)
-                DrawNodeOverlays(context);
-            else
-                UpdateReportOverlayTimer();
+            DrawNodeOverlays(context);
         }
         else UpdateReportOverlayTimer();
         // Hovering a sov upgrade icon on the map names it here; the hover card no longer lists them.

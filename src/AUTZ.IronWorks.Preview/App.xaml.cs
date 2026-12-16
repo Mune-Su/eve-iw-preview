@@ -96,6 +96,7 @@ public partial class App : Application
         Log.PerSessionFiles = state.DebugLogMode == "PerSession";
         Log.DebugToMain = state.DebugLogs;
         Log.Verbose = state.DebugLogging;
+        UiWatchdog.Start();
         FlashWatch.Install();
         Log.Trace("APP", $"startup: args={string.Join(" ", args.Select(Log.ArgCode))}; admin={MemoryCleaner.IsAdministrator}; switcher={state.SwitcherEnabled}; memoryCleaner={state.MemoryCleanerEnabled}");
         _manager = new PreviewManager(settings, state);
@@ -108,8 +109,10 @@ public partial class App : Application
             if (PopoutLayout.WasOpen("Pings")) JabberHub.OpenWindow(false);
             if (PopoutLayout.WasOpen("Chat")) JabberHub.OpenChat(false);
             if (PopoutLayout.WasOpen("Settings")) _manager.OpenSettings(false);
-            if (PopoutLayout.WasOpen("Intel")) PreviewWindows.OpenIntel(activate: false);
-            if (PopoutLayout.WasOpen("Map")) PreviewWindows.OpenMap(_manager, activate: false);
+            // A disabled intel stays closed after a restart; the tray's Enable Intel brings the windows back.
+            if (state.IntelEnabled && PopoutLayout.WasOpen("Intel")) PreviewWindows.OpenIntel(activate: false);
+            if (state.IntelEnabled && PopoutLayout.WasOpen("Map")) PreviewWindows.OpenMap(_manager, activate: false);
+            if (PopoutLayout.WasOpen("Memory")) PreviewWindows.OpenMemory(_manager, activate: false);
         }, DispatcherPriority.ApplicationIdle);
 
         bool updated = UpdateService.ConsumeUpdatedLaunch();
@@ -179,9 +182,9 @@ public partial class App : Application
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             var existing = _lifetime?.Windows.OfType<ChangelogWindow>().FirstOrDefault();
-            if (existing is not null) { existing.ShowUpdate(latest.Version, latest.Notes); return; }
+            if (existing is not null) { existing.ShowUpdate(latest.Version, latest.Title, latest.Items); return; }
             var popup = new ChangelogWindow(AppInfo.Version);
-            popup.ShowUpdate(latest.Version, latest.Notes);
+            popup.ShowUpdate(latest.Version, latest.Title, latest.Items);
             popup.Show();
         });
     }

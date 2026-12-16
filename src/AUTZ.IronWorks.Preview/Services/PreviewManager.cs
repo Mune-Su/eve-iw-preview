@@ -21,7 +21,7 @@ using AUTZ.IronWorks.Preview.Views;
 namespace AUTZ.IronWorks.Preview.Services;
 
 /// <summary>Online thumbnail characters and their current systems, for the New Eden map.</summary>
-public sealed record MapSnapshot(IReadOnlyDictionary<string, string> Characters, string ActiveCharacter);
+public sealed record MapSnapshot(IReadOnlyDictionary<string, string> Characters, string ActiveCharacter, IReadOnlyDictionary<string, int> CharacterIds);
 
 /// <summary>
 /// Runs the app: thumbnails, hotkeys, profiles, alerts, memory cleaner and the Configuration window.
@@ -93,6 +93,7 @@ public sealed class PreviewManager : IDisposable
     private bool _scanDirty = true;                    // true = the next scan must redo the whole layout even if no client changed
     private static readonly TimeSpan IdleScan = TimeSpan.FromSeconds(3);                // scan interval while no EVE client is open
     private IReadOnlyList<EveClientWindow> _clients = Array.Empty<EveClientWindow>();
+    private bool _eveHadClients;                       // so the last client logging out can trigger a UI layout adapt
     private Dictionary<nint, string> _loginAssign = new();   //  login screen -> the saved character whose place it holds
     private Dictionary<nint, int> _slots = new();            //  client -> its numbered place (Saved / Manual order keep a closed client's place free)
     private SettingsWindow? _settingsWindow;
@@ -157,6 +158,7 @@ public sealed class PreviewManager : IDisposable
     public MapSnapshot MapCharacters()
     {
         var characters = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var ids = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var window in _windows.Values)
         {
             if (window.Client.IsLoginScreen) continue;
@@ -164,7 +166,11 @@ public sealed class PreviewManager : IDisposable
             if (string.IsNullOrWhiteSpace(character)) continue;
             if (_settings.TryGetCharacter(character)?.Hidden == true) continue;
             if (_systems.TryGetValue(character, out string? system) && !string.IsNullOrWhiteSpace(system))
+            {
                 characters[character] = system.Trim();
+                int id = MapReportFeed.SelfCharacterId(character);      // for the portrait on the map's presence ring
+                if (id > 0) ids[character] = id;
+            }
         }
 
         nint handle = _activeClient != 0 ? _activeClient : _lastActive;
@@ -172,7 +178,7 @@ public sealed class PreviewManager : IDisposable
             .Where(w => !w.Client.IsLoginScreen && w.Client.Handle == handle)
             .Select(w => w.Client.CharacterName)
             .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)) ?? "";
-        return new MapSnapshot(characters, active);
+        return new MapSnapshot(characters, active, ids);
     }
 
     /// <summary>Raised when something should be shown as a Windows notification (title, text).</summary>
@@ -217,6 +223,7 @@ public sealed class PreviewManager : IDisposable
         {
             _displayTimer.Stop();
             RecoverOffscreen(false);
+            AutoAdaptEveLayouts(0);                     // resolution changed: fit EVE's saved window layouts to it
         };
         _refreshSoonTimer.Tick += (_, _) =>
         {
@@ -363,6 +370,12 @@ public sealed class PreviewManager : IDisposable
         }
         _clientSnap = _clientHandles.ToArray();
         var live = _clients.ToDictionary(c => c.Handle);
+
+        // the last EVE client just went away: its settings files are written for the last time now, so the saved
+        // window layouts can be fitted to this display (a short delay lets the client's own writes settle)
+        bool eveRunning = _allClients.Count > 0;
+        if (_eveHadClients && !eveRunning) AutoAdaptEveLayouts(2500);
+        _eveHadClients = eveRunning;
 
         foreach (nint stale in _inherit.Keys.Where(h => !live.ContainsKey(h)).ToList()) _inherit.Remove(stale);
         foreach (nint gone in _everFocused.Where(h => !live.ContainsKey(h)).ToList()) _everFocused.Remove(gone);
@@ -907,6 +920,108 @@ public sealed class PreviewManager : IDisposable
             _displayTimer.Stop();
             _displayTimer.Start();
         }));
+    }
+
+    // ---------- EVE UI layout adaptation (resolution changes) ----------
+
+    public void SetEveUiAutoAdapt(bool on) => Persist(s => s.EveUiAutoAdapt = on);
+
+    /// <summary>Fits every character's saved EVE window layout to the current display resolution. Only ever runs
+    /// with the setting on and every EVE client logged out - the client rewrites these files at logout, so a copy
+    /// made while it runs would be thrown away. Backups are taken by EveUiRescale.</summary>
+    private void AutoAdaptEveLayouts(int delayMs)
+    {
+        if (!_settings.EveUiAutoAdapt) return;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                if (delayMs > 0) await Task.Delay(delayMs);
+                if (EveSettingsService.AnyClientRunning())
+                {
+                    Log.Debug("EVEUI", "display or client state changed, but EVE is running - layouts not adapted");
+                    return;
+                }
+                var bounds = Win32Host.PrimaryMonitor().Bounds;
+                var stats = EveUiRescale.AdaptAll(bounds.Width, bounds.Height);
+                Log.Debug("EVEUI", $"layout adapt: scanned {stats.FilesScanned}, adapted {stats.FilesAdapted}, " +
+                                   $"{stats.WindowsMoved} window(s) to {bounds.Width}x{bounds.Height}, failed {stats.Failed}");
+                if (stats.FilesAdapted == 0) return;
+                Dispatcher.UIThread.Post(() => Toast?.Invoke(AppInfo.Name,
+                    $"EVE UI layouts adapted to {bounds.Width}x{bounds.Height} ({stats.WindowsMoved} windows)."));
+            }
+            catch (Exception ex) { Log.Write("EVE UI auto-adapt failed: " + ex.Message); }
+        });
+    }
+
+    // ---------- arranging inside a screen region ----------
+
+    /// <summary>The screen area thumbnails are arranged inside, in physical pixels. Null clears it. Saved straight away.</summary>
+    public void SetRegion(ScreenRegion? region)
+    {
+        Persist(s => s.ThumbRegion = region);
+        Log.Debug("THUMB", region is null
+            ? "region cleared"
+            : $"region set to {region.Left},{region.Top} {region.Width}x{region.Height}");
+    }
+
+    /// <summary>Packs every thumbnail into a uniform grid inside the saved region, in client order.
+    /// Returns what to show the user.</summary>
+    public string ArrangeInRegion()
+    {
+        var region = _settings.ThumbRegion;
+        if (region is null) return "No screen region is set yet. Press Set screen region and drag one out.";
+
+        var windows = new List<ThumbnailWindow>();
+        foreach (var client in _clients)
+            if (_windows.TryGetValue(client.Handle, out var w)) windows.Add(w);
+        if (windows.Count == 0) return "There are no thumbnails to arrange.";
+
+        // the region has to sit on a monitor now (after a resolution change it may not)
+        var area = new PixelRect(region.Left, region.Top, region.Width, region.Height);
+        bool onScreen = Win32Host.Monitors().Any(m =>
+            Math.Min(m.Bounds.Right, area.Right) - Math.Max(m.Bounds.X, area.X) > 0 &&
+            Math.Min(m.Bounds.Bottom, area.Bottom) - Math.Max(m.Bounds.Y, area.Y) > 0);
+        if (!onScreen) return "That region isn't on any monitor any more. Press Set screen region and drag it out again.";
+
+        // one cell big enough for the largest thumbnail, so mixed sizes still line up
+        int cellW = 1, cellH = 1;
+        foreach (var w in windows)
+        {
+            var b = w.GetBounds();
+            cellW = Math.Max(cellW, b.Right - b.Left);
+            cellH = Math.Max(cellH, b.Bottom - b.Top);
+        }
+
+        const int pad = 8, gap = 8;
+        int cols = Math.Max(1, (region.Width - 2 * pad + gap) / (cellW + gap));
+        int rows = (windows.Count + cols - 1) / cols;
+
+        for (int i = 0; i < windows.Count; i++)
+        {
+            int x = region.Left + pad + (i % cols) * (cellW + gap);
+            int y = region.Top + pad + (i / cols) * (cellH + gap);
+            windows[i].Position = new PixelPoint(x, y);     // physical pixels, like dragging does
+        }
+
+        // save every spot in one write (the windows' Left / Top getters do the px -> DIP conversion)
+        Persist(s =>
+        {
+            foreach (var w in windows)
+            {
+                if (!_meta.TryGetValue(w, out var meta)) continue;
+                var c = s.GetOrAddCharacter(meta.LayoutKey);
+                c.Left = w.Left;
+                c.Top = w.Top;
+            }
+        });
+
+        bool spill = 2 * pad + rows * cellH + (rows - 1) * gap > region.Height;
+        string grid = $"{windows.Count} thumbnails in a {cols}x{rows} grid";
+        Log.Debug("THUMB", $"arranged {grid} inside the region");
+        return spill
+            ? $"Arranged {grid}, but they run past the bottom of the region - make the region taller or the thumbnails smaller."
+            : $"Arranged {grid} inside the region.";
     }
 
     // ---------- focus tracking: highlight, hide-active, hide-when-EVE-not-focused, auto-minimise ----------
@@ -1607,11 +1722,10 @@ public sealed class PreviewManager : IDisposable
             _settings.LogWatchWarpBubble,
             _settings.LogWatchCloakFailed,
             _settings.LogWatchFleetInvite,
-            _settings.LogMiningIdleSeconds,
             keywords,
             _settings.ShowSystemName,
-            true,                                                               // always read Local chat logs for map character tracking
-            _settings.LogMiningManualStop));
+            true                                                                // always read Local chat logs for map character tracking
+        ));
 
         // the alert reads the same intel chat channels as the scanner window
         var feed = IntelLogFeed.For(_settings);
@@ -1889,7 +2003,7 @@ public sealed class PreviewManager : IDisposable
         void Register(string? text, string what, Action action)
         {
             if (string.IsNullOrWhiteSpace(text)) return;
-            if (!_hotkeys.Register(text, action)) invalid.Add(what + ": " + text);
+            if (!_hotkeys.Register(text, action, what)) invalid.Add(what + ": " + text);
             else Log.Debug("HOTKEY", $"registered '{text}' = {what}");
         }
 
@@ -1925,11 +2039,12 @@ public sealed class PreviewManager : IDisposable
         _toggleKeys.UnregisterAll();
         if (!string.IsNullOrWhiteSpace(_state.SuspendHotkey))
         {
-            if (_toggleKeys.Register(_state.SuspendHotkey, ToggleHotkeysSuspended)) Log.Debug("HOTKEY", $"registered '{_state.SuspendHotkey}' = Pause / resume hotkeys");
+            if (_toggleKeys.Register(_state.SuspendHotkey, ToggleHotkeysSuspended, "Pause / resume hotkeys")) Log.Debug("HOTKEY", $"registered '{_state.SuspendHotkey}' = Pause / resume hotkeys");
             else invalid.Add("Pause / resume hotkeys: " + _state.SuspendHotkey);
         }
 
-        if (invalid.Count > 0) Log.Write("Hotkeys that couldn't be read: " + string.Join("; ", invalid));
+        // the text couldn't be turned into a key (unlike a hot key Windows refused, which is reported per binding by the hotkey service)
+        if (invalid.Count > 0) Log.Write("Hotkeys with text that isn't a supported key (these won't work): " + string.Join("; ", invalid));
     }
 
     /// <summary>Pauses every hotkey (so the keys type normally) or turns them back on. A badge shows while they are paused.</summary>
@@ -2201,7 +2316,7 @@ public sealed class PreviewManager : IDisposable
         try
         {
             var feed = _intelFeed;
-            if (feed is null || !_settings.NotificationsEnabled || !_settings.LogWatchIntel) return;
+            if (feed is null || !_state.IntelEnabled || !_settings.NotificationsEnabled || !_settings.LogWatchIntel) return;
             var rows = feed.Read();
             if (rows.Count == 0) return;
             if (_intelSerial == 0) { _intelSerial = rows[^1].Serial; return; }   // first run: the files' history is not news
@@ -2376,7 +2491,7 @@ public sealed class PreviewManager : IDisposable
 
         string key = client.CharacterName + "|" + e.Kind;
         var now = DateTime.UtcNow;
-        int cooldown = e.Kind == "mining" ? 0 : _settings.CooldownFor(e.Kind);       // mining stopped has its own timer instead
+        int cooldown = _settings.CooldownFor(e.Kind);
         if (_lastNotified.TryGetValue(key, out var last) && (now - last).TotalSeconds < cooldown)
         {
             NoteBlocked(e.Kind, e.Character, $"cooldown ({cooldown} s)");
@@ -2449,6 +2564,33 @@ public sealed class PreviewManager : IDisposable
             _blink = !_blink;
         }
         UpdateBorders();
+    }
+
+    // ---------- intel master switch ----------
+
+    /// <summary>Everything intel (tray menu): the feed behind the alerts, map rings, the scanner and the map popout.</summary>
+    public bool IntelEnabled => _state.IntelEnabled;
+
+    /// <summary>Turns everything intel off at once. The scanner and map popouts close while it is off and come
+    /// back the way they were when it is turned on again.</summary>
+    public void ToggleIntel()
+    {
+        _state.IntelEnabled = !_state.IntelEnabled;
+        ProfileStore.SaveState(_state);
+        if (_state.IntelEnabled)
+        {
+            if (PopoutLayout.WasOpen("Intel")) PreviewWindows.OpenIntel(activate: false);
+            if (PopoutLayout.WasOpen("Map")) PreviewWindows.OpenMap(this, activate: false);
+            Log.Debug("INTEL", "intel enabled from the tray (feed, alerts and rings on)");
+        }
+        else
+        {
+            // Closed by the program, not by the user, so PopoutLayout still counts them as open for the reopen above.
+            PreviewWindows.CloseIntel();
+            PreviewWindows.CloseMap();
+            Log.Debug("INTEL", "intel disabled from the tray (feed, alerts, rings and popouts off)");
+        }
+        _settingsWindow?.FollowIntel(_state.IntelEnabled);
     }
 
     // ---------- visibility ----------

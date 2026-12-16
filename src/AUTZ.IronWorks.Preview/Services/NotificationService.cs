@@ -5,7 +5,6 @@
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
-using Avalonia.Threading;
 
 namespace AUTZ.IronWorks.Preview.Services;
 
@@ -14,6 +13,7 @@ internal sealed class NotificationService
 {
     // Sounds play through Windows' MCI player (winmm): .wav, .mp3, .wma and, with the codecs Windows ships, .m4a / .aac.
     [DllImport("winmm.dll", CharSet = CharSet.Unicode)] private static extern int mciSendString(string command, StringBuilder? result, int length, nint callback);
+    [DllImport("winmm.dll", CharSet = CharSet.Unicode)] private static extern bool mciGetErrorString(int error, StringBuilder message, int length);
     [DllImport("winmm.dll", CharSet = CharSet.Unicode)] private static extern bool PlaySound(byte[]? sound, nint module, uint flags);
     [DllImport("user32.dll")] private static extern bool MessageBeep(uint type);
     private const uint SND_ASYNC = 0x0001, SND_NODEFAULT = 0x0002, SND_MEMORY = 0x0004;
@@ -22,16 +22,17 @@ internal sealed class NotificationService
     private sealed class Playing
     {
         public string Alias = "";
-        public DispatcherTimer Poll = null!;
         public DateTime Until;
     }
 
+    private readonly object _sync = new();
     private readonly List<Playing> _playing = new();
     private byte[]? _fallback;                       // kept alive while PlaySound reads it
     private object? _voice;
     private int _next;
 
-    /// <summary>Plays a sound at 0–100% volume, for up to 10 s. If it can't play, the default sound plays and the reason is logged.</summary>
+    /// <summary>Plays a sound at 0–100% volume, for up to 10 s. If it can't play, the default sound plays and the reason is logged.
+    /// The media player is driven from a background thread: opening a file can block, and this runs on the UI thread.</summary>
     public void Play(string id, int volume, string legacyFile = "")
     {
         if (id == SoundLibrary.NoneId) return;
@@ -57,16 +58,27 @@ internal sealed class NotificationService
             return;
         }
 
+        Task.Run(() => PlayFile(path, what, volume));
+    }
+
+    /// <summary>Background thread: open, start, then watch it until it finishes or the 10 s limit is up.</summary>
+    private void PlayFile(string path, string what, int volume)
+    {
         try
         {
-            while (_playing.Count >= 6) Stop(_playing[0]);        // never pile up players
+            while (true)                            // never pile up players
+            {
+                Playing? oldest;
+                lock (_sync) oldest = _playing.Count >= 6 ? _playing[0] : null;
+                if (oldest is null) break;
+                Stop(oldest);
+            }
 
-            string alias = "iwsound" + (++_next);
+            string alias = "iwsound" + Interlocked.Increment(ref _next);
             int error = mciSendString($"open \"{path}\" type mpegvideo alias {alias}", null, 0, 0);
             if (error != 0)
             {
-                Log.Write($"Alert sound couldn't play ({what}: MCI error {error}). Played the default sound.");
-                PlayDefault();
+                Fail(what, error);
                 return;
             }
             mciSendString($"setaudio {alias} volume to {Math.Clamp(volume, 0, 100) * 10}", null, 0, 0);
@@ -74,23 +86,26 @@ internal sealed class NotificationService
             if (error != 0)
             {
                 mciSendString($"close {alias}", null, 0, 0);
-                Log.Write($"Alert sound couldn't play ({what}: MCI error {error}). Played the default sound.");
-                PlayDefault();
+                Fail(what, error);
                 return;
             }
 
             var item = new Playing { Alias = alias, Until = DateTime.UtcNow.AddSeconds(SoundLibrary.MaxSeconds) };
-            item.Poll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-            item.Poll.Tick += (_, _) =>
-            {
-                // finished, or past the 10 s limit
-                var mode = new StringBuilder(32);
-                mciSendString($"status {alias} mode", mode, mode.Capacity, 0);
-                if (DateTime.UtcNow >= item.Until || !mode.ToString().StartsWith("playing", StringComparison.OrdinalIgnoreCase)) Stop(item);
-            };
-            _playing.Add(item);
-            item.Poll.Start();
+            lock (_sync) _playing.Add(item);
             Log.Debug("ALERT", $"sound '{what}' at {Math.Clamp(volume, 0, 100)}%");
+
+            var mode = new StringBuilder(32);
+            while (true)                            // finished, or past the 10 s limit
+            {
+                Thread.Sleep(250);
+                bool alive;
+                lock (_sync) alive = _playing.Contains(item);
+                if (!alive || DateTime.UtcNow >= item.Until) break;
+                mode.Clear();
+                mciSendString($"status {alias} mode", mode, mode.Capacity, 0);
+                if (!mode.ToString().StartsWith("playing", StringComparison.OrdinalIgnoreCase)) break;
+            }
+            Stop(item);
         }
         catch (Exception ex)
         {
@@ -99,12 +114,49 @@ internal sealed class NotificationService
         }
     }
 
-    private void Stop(Playing item)
+    private void Fail(string what, int error)
     {
-        _playing.Remove(item);
+        Log.Write($"Alert sound couldn't play ({what}: MCI error {error}: {MciText(error)}). Played the default sound.");
+        PlayDefault();
+    }
+
+    /// <summary>Windows' own words for an MCI error number, so the log says what went wrong and not just a code.</summary>
+    private static string MciText(int error)
+    {
+        var sb = new StringBuilder(256);
+        return mciGetErrorString(error, sb, sb.Capacity) ? sb.ToString() : "no description";
+    }
+
+    /// <summary>Opens and immediately closes a file with the same player the alerts use, silently (volume 0).
+    /// Null = it will play; otherwise a short reason, for a pop-up when the file is picked.</summary>
+    public static string? ValidateFile(string path)
+    {
+        string alias = "iwcheck" + Interlocked.Increment(ref _check);
+        int error = mciSendString($"open \"{path}\" type mpegvideo alias {alias}", null, 0, 0);
+        if (error != 0) return "it couldn't be opened (" + MciText(error) + ")";
         try
         {
-            item.Poll.Stop();
+            mciSendString($"setaudio {alias} volume to 0", null, 0, 0);
+            error = mciSendString($"play {alias}", null, 0, 0);
+            if (error != 0) return "it couldn't be played (" + MciText(error) + ")";
+            return null;
+        }
+        finally
+        {
+            mciSendString($"close {alias}", null, 0, 0);
+        }
+    }
+
+    private static int _check;
+
+    private void Stop(Playing item)
+    {
+        lock (_sync)
+        {
+            if (!_playing.Remove(item)) return;     // already stopped
+        }
+        try
+        {
             mciSendString($"stop {item.Alias}", null, 0, 0);
             mciSendString($"close {item.Alias}", null, 0, 0);
         }
@@ -153,4 +205,3 @@ internal sealed class NotificationService
         }
     }
 }
-

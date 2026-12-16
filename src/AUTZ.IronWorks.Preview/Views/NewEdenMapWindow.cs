@@ -31,8 +31,8 @@ internal sealed class NewEdenMapWindow : Window
     private static readonly Brush ToolBorder = new SolidColorBrush(Color.FromRgb(38, 60, 85));
     private static readonly Brush ButtonBackground = new SolidColorBrush(Color.FromRgb(24, 35, 51));
     private static readonly Brush LegendMuted = new SolidColorBrush(Color.FromRgb(159, 180, 210));
-    private static readonly Brush CharacterRing = new SolidColorBrush(Color.FromRgb(249, 115, 22));
-    private static readonly Brush ActiveRing = new SolidColorBrush(Color.FromRgb(74, 222, 128));
+    private static readonly Brush CharacterRing = new SolidColorBrush(Color.FromRgb(255, 156, 53));   // matches the ring the map draws
+    private static readonly Brush ActiveRing = new SolidColorBrush(Color.FromRgb(95, 255, 145));
 
     /// <summary>The unreachable Jove sub-galaxy (J7HZ-F, A821-A): real map data, drawn as background.</summary>
     private static readonly IReadOnlySet<int> DimmedRegions = new HashSet<int> { 10000017, 10000019 };
@@ -61,6 +61,11 @@ internal sealed class NewEdenMapWindow : Window
         _readingIntel = true;
         try
         {
+            if (_manager is not null && !_manager.IntelEnabled)      // tray's Disable Intel: no rings either
+            {
+                _map.IntelRecentReportsByNodeId = null;
+                return;
+            }
             var settings = _manager?.Settings ?? (_fallbackReportSettings ??= ProfileStore.LoadActive().Settings);
             var rows = IntelLogFeed.For(settings).Read().ToArray();
             var reports = await _intelFeed.IntelAsync(rows, ct);
@@ -101,6 +106,7 @@ internal sealed class NewEdenMapWindow : Window
     private readonly DispatcherTimer _zoomTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
 
     private IReadOnlyDictionary<string, string> _characters = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyDictionary<string, int> _characterIds = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
     private string _activeCharacter = "";
     private string _activeSystem = "";
     private string _pendingActiveCharacter = "";
@@ -252,6 +258,7 @@ internal sealed class NewEdenMapWindow : Window
             _map.Graph = null;
             _map.CharacterPresenceCountsByNodeId = null;
             _map.CharacterPresenceNamesByNodeId = null;
+            _map.CharacterPresenceCharacterIdsByNodeId = null;
             _map.CharacterPresenceLastUpdatedUtcByNodeId = null;
             _map.ActiveCharacterNodeId = null;
             _map.DimmedRegionIds = null;
@@ -438,6 +445,7 @@ internal sealed class NewEdenMapWindow : Window
     {
         var counts = new Dictionary<long, int>();
         var names = new Dictionary<long, IReadOnlyList<string>>();
+        var ids = new Dictionary<long, IReadOnlyList<int>>();
         var updated = new Dictionary<long, DateTime>();
         foreach (var pair in _characters)
         {
@@ -446,12 +454,16 @@ internal sealed class NewEdenMapWindow : Window
             counts[nodeId] = counts.TryGetValue(nodeId, out int count) ? count + 1 : 1;
             if (!names.TryGetValue(nodeId, out var existing)) names[nodeId] = existing = new List<string>();
             if (existing is List<string> list) list.Add(pair.Key);
+            // Kept aligned with the names: 0 for a character whose id isn't known yet (the map draws a letter then).
+            if (!ids.TryGetValue(nodeId, out var existingIds)) ids[nodeId] = existingIds = new List<int>();
+            if (existingIds is List<int> idList) idList.Add(_characterIds.GetValueOrDefault(pair.Key));
             updated[nodeId] = DateTime.UtcNow;
         }
 
         // HISA draws the presence rings; the header carries no roster any more.
         _map.CharacterPresenceCountsByNodeId = counts;
         _map.CharacterPresenceNamesByNodeId = names;
+        _map.CharacterPresenceCharacterIdsByNodeId = ids;
         _map.CharacterPresenceLastUpdatedUtcByNodeId = updated;
         _map.ActiveCharacterNodeId = (_characters.TryGetValue(_activeCharacter, out var activeSystem) ? SystemId(activeSystem) : null) is int activeId ? activeId : null;
     }
@@ -461,15 +473,19 @@ internal sealed class NewEdenMapWindow : Window
         if (_manager is null) return;
         var snapshot = _manager.MapCharacters();
         bool charactersChanged = !SameCharacters(_characters, snapshot.Characters);
+        // The ids arrive one ESI lookup after the names, so an id change alone must rebuild the presence
+        // layer too - otherwise the portraits next to the rings never appear.
+        bool idsChanged = !SameCharacterIds(_characterIds, snapshot.CharacterIds);
+        if (idsChanged) _characterIds = snapshot.CharacterIds;
         if (charactersChanged)
         {
             var currentSystem = snapshot.Characters.TryGetValue(snapshot.ActiveCharacter, out var newSystem) ? newSystem : "(unknown)";
             Log.Debug("MAP-FOCUS", $"roster refreshed: active='{snapshot.ActiveCharacter}' cachedSystem='{currentSystem}' previousActive='{_activeCharacter}'");
             _characters = snapshot.Characters;
-            // New dictionaries make the HISA map rebuild its character-presence layer. Only hand it a new
-            // set when something really changed; otherwise the 2 s refresh would invalidate the map forever.
-            ApplyCharacterPresence();
         }
+        // New dictionaries make the HISA map rebuild its character-presence layer. Only hand it a new
+        // set when something really changed; otherwise the 2 s refresh would invalidate the map forever.
+        if (charactersChanged || idsChanged) ApplyCharacterPresence();
 
         string pending = snapshot.ActiveCharacter;
         string pendingSystem = _characters.TryGetValue(pending, out var location) ? location : "(unknown)";
@@ -501,6 +517,18 @@ internal sealed class NewEdenMapWindow : Window
             if (!current.TryGetValue(pair.Key, out string? system) ||
                 !system.Equals(pair.Value, StringComparison.OrdinalIgnoreCase))
                 return false;
+        }
+        return true;
+    }
+
+    private static bool SameCharacterIds(
+        IReadOnlyDictionary<string, int> current,
+        IReadOnlyDictionary<string, int> next)
+    {
+        if (current.Count != next.Count) return false;
+        foreach (var pair in next)
+        {
+            if (!current.TryGetValue(pair.Key, out int id) || id != pair.Value) return false;
         }
         return true;
     }

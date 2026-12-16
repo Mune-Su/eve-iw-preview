@@ -68,7 +68,7 @@ internal static class Log
             {
                 string off = Stamp("LOG", "===== detailed logging OFF =====");
                 Queue.Enqueue((_activePath, off));
-                if (_debugToMain) AppendMain(Scrub(off));
+                if (_debugToMain) Queue.Enqueue((FilePath, off));
                 Signal.Set();
                 _verbose = false;
             }
@@ -167,10 +167,12 @@ internal static class Log
         bool toDebug = _verbose;
         bool toMain = mirrorToMain && _debugToMain;
         if (!toDebug && !toMain) return;
-        string line = Stamp(area, text);
-        if (toDebug) Queue.Enqueue((_activePath, line));
-        if (toMain) AppendMain(Scrub(line));
-        if (toDebug) Signal.Set();
+        // Every destination goes through the background writer: Debug and Trace lines are also written from the
+        // keyboard/mouse hook thread (KEYINPUT, MOUSEINPUT), where a synchronous disk write would stall input
+        // system-wide. Scrubbing and writing happen on the writer thread instead.
+        Queue.Enqueue((toDebug ? _activePath : FilePath, Stamp(area, text)));
+        StartWriter();
+        Signal.Set();
     }
 
     /// <summary>One line in debug.log; also in preview.log while Debug Logs is on. Inert while both are off.</summary>
@@ -204,31 +206,31 @@ internal static class Log
     private static string Stamp(string area, string text) =>
         $"{DateTime.Now:HH:mm:ss.fff}  +{Clock.ElapsedMilliseconds,9}ms  t{Environment.CurrentManagedThreadId,-3} {area,-8} {text}";
 
-    /// <summary>A window for the log: an EVE client shows its code, our own windows show [this app], anything else shows [other window].</summary>
+    /// <summary>A window for the log: an EVE client shows its code, our own windows show [this app], anything else shows [other window].
+    /// A hung window also shows its process id and title, so an unresponsive window can still be identified.</summary>
     public static string Win(nint hwnd)
     {
         if (hwnd == 0) return "0x0 (none)";
         try
         {
             if (!NativeMethods.IsWindow(hwnd)) return $"0x{hwnd:X} (gone)";
-            if (NativeMethods.IsHungAppWindow(hwnd)) return $"0x{hwnd:X} (NOT RESPONDING)";
-            string state = NativeMethods.IsIconic(hwnd) ? " min" : NativeMethods.IsZoomed(hwnd) ? " max" : "";
-
+            // The owner is resolved first and for every window: the process id never blocks, not even on a hung window.
             NativeMethods.GetWindowThreadProcessId(hwnd, out uint pid);
-            if (pid == (uint)Environment.ProcessId) return $"0x{hwnd:X} [this app]{state}";
+            bool hung = NativeMethods.IsHungAppWindow(hwnd);
+            string state = NativeMethods.IsIconic(hwnd) ? " min" : NativeMethods.IsZoomed(hwnd) ? " max" : "";
+            if (pid == (uint)Environment.ProcessId) return $"0x{hwnd:X} [this app]{state}{(hung ? " (NOT RESPONDING)" : "")}";
 
+            // Another process's title is read from Windows' own copy of it, so this works even when that window is hung.
             int len = NativeMethods.GetWindowTextLength(hwnd);
             var sb = new StringBuilder(Math.Max(1, len + 1));
             if (len > 0) NativeMethods.GetWindowText(hwnd, sb, sb.Capacity);
             string title = sb.ToString().Trim();
 
-            if (title.Equals("EVE", StringComparison.OrdinalIgnoreCase)) return $"0x{hwnd:X} 'EVE'{state}";
-            if (title.StartsWith("EVE - ", StringComparison.OrdinalIgnoreCase))
-            {
-                string name = title[6..].Trim();
-                return $"0x{hwnd:X} 'EVE - {Pilot(name)}'{state}";
-            }
-            return $"0x{hwnd:X} [other window]{state}";
+            string what;
+            if (title.Equals("EVE", StringComparison.OrdinalIgnoreCase)) what = "'EVE'";
+            else if (title.StartsWith("EVE - ", StringComparison.OrdinalIgnoreCase)) what = $"'EVE - {Pilot(title[6..].Trim())}'";
+            else what = "[other window]";
+            return hung ? $"0x{hwnd:X} pid {pid} {what}{state} (NOT RESPONDING)" : $"0x{hwnd:X} {what}{state}";
         }
         catch
         {
@@ -429,7 +431,11 @@ internal static class Log
         try
         {
             Directory.CreateDirectory(Folder);
-            if (path.Equals(DebugPath, StringComparison.OrdinalIgnoreCase))
+            if (path.Equals(FilePath, StringComparison.OrdinalIgnoreCase))
+            {
+                if (File.Exists(FilePath) && new FileInfo(FilePath).Length > MainMaxBytes) File.Delete(FilePath);
+            }
+            else if (path.Equals(DebugPath, StringComparison.OrdinalIgnoreCase))
             {
                 if (File.Exists(DebugPath) && new FileInfo(DebugPath).Length > DebugMaxBytes)
                 {

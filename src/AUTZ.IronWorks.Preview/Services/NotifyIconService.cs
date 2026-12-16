@@ -58,6 +58,7 @@ public sealed class NotifyIconService : IDisposable
         var manager = _manager;
         bool switcher = manager.SwitcherEnabled;
         bool memory = manager.MemoryCleanerEnabled;
+        bool intel = manager.IntelEnabled;
 
         var settingsItem = new TrayItem { Text = "Configuration", Bold = true, Click = () => { Log.Debug("TRAY", "clicked Configuration"); manager.OpenSettings(); } };
 
@@ -69,22 +70,37 @@ public sealed class NotifyIconService : IDisposable
         var toggleItem = new TrayItem { Text = switcher ? "Disable Switcher" : "Enable Switcher" };
         FillSwitcher(toggleItem, manager);
 
+        // Disable Intel: everything intel at once - feed, alerts, rings, scanner and map (they close and come back on enable)
+        var intelItem = new TrayItem
+        {
+            Text = intel ? "Disable Intel" : "Enable Intel",
+            Click = () => { Log.Debug("TRAY", "clicked Intel on / off"); manager.ToggleIntel(); }
+        };
+
         var pauseItem = new TrayItem
         {
             Text = manager.HotkeysSuspended ? "Resume Hotkeys" : "Pause Hotkeys",
             Enabled = switcher,
             Click = () => { Log.Debug("TRAY", "clicked Pause / Resume Hotkeys"); manager.ToggleHotkeysSuspended(); }
         };
-        var perfItem = new TrayItem
+        // Performance gathers everything that used to sit on its own two lines: the two on/off switches,
+        // the memory popout and the three actions.
+        var perfItem = new TrayItem { Text = "Performance" };
+        perfItem.Children.Add(new TrayItem
         {
             Text = manager.State.Performance.Enabled ? "Disable Performance" : "Enable Performance",
             Click = () => { Log.Debug("TRAY", "clicked Performance on / off"); manager.TogglePerformance(); }
-        };
-        var memoryToggleItem = new TrayItem
+        });
+        perfItem.Children.Add(new TrayItem
         {
             Text = memory ? "Disable Memory Cleaner" : "Enable Memory Cleaner",
             Click = () => { Log.Debug("TRAY", "clicked Memory Cleaner on / off"); manager.ToggleMemoryCleaner(); }
-        };
+        });
+        perfItem.Children.Add(new TrayItem
+        {
+            Text = "Memory in Use",
+            Click = () => { Log.Debug("TRAY", "clicked Memory in Use"); PreviewWindows.OpenMemory(manager); }
+        });
         var trimItem = new TrayItem
         {
             Text = "Trim Programs",
@@ -129,6 +145,10 @@ public sealed class NotifyIconService : IDisposable
                 await manager.RestartExplorerAsync();
             }
         };
+        perfItem.Children.Add(TrayItem.Line());
+        perfItem.Children.Add(trimItem);
+        perfItem.Children.Add(cacheItem);
+        perfItem.Children.Add(explorerItem);
         var debugItem = new TrayItem
         {
             Text = "Detailed Logging",
@@ -154,8 +174,7 @@ public sealed class NotifyIconService : IDisposable
         return new List<TrayItem>
         {
             settingsItem, profilesItem, TrayItem.Line(),
-            toggleItem, memoryToggleItem, perfItem, pauseItem, TrayItem.Line(),
-            trimItem, cacheItem, explorerItem, TrayItem.Line(),
+            toggleItem, intelItem, perfItem, pauseItem, TrayItem.Line(),
             debugItem, openDebugItem, TrayItem.Line(),
             exitItem
         };

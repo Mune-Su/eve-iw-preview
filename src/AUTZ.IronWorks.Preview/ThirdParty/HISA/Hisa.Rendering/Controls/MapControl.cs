@@ -1933,7 +1933,7 @@ public sealed partial class MapControl : Control
             _sovUpgradeIconHitTargets.Clear();
             _systemMarkClusterHits.Clear();
             DrawReducedIntelMap(context, bounds, GetIntelZoomPercent() >= 40);
-            DrawReportOverlays(context); // Clear hit targets and stop the overlay timer below 60%.
+            DrawReportOverlays(context); // Report halos and their hover cards still draw over the reduced map.
             return;
         }
         if (UseUniverseFastPath())
@@ -2936,6 +2936,7 @@ public sealed partial class MapControl : Control
                 var ringRadius = radius + 3.5;
                 var ringPen = ActiveCharacterNodeId == node.Id ? ActiveCharacterRingPen : CharacterPresenceRingPen;
                 context.DrawEllipse(null, ringPen, p, ringRadius, ringRadius);
+                DrawCharacterPresenceTag(context, p, ringRadius, node.Id);
             }
 
             var labelVisibilityMargin = ViewMode == MapViewMode.Universe ? 180 : 96;
@@ -7573,6 +7574,40 @@ public sealed partial class MapControl : Control
         var corporation = string.IsNullOrWhiteSpace(hostile.CorporationTicker) ? null : $"[{hostile.CorporationTicker}]";
         var alliance = string.IsNullOrWhiteSpace(hostile.AllianceTicker) ? null : $"[{hostile.AllianceTicker}]";
         return string.Join("  ", new[] { corporation, alliance }.Where(x => x is not null));
+    }
+
+    /// <summary>The portrait and name beside a character-presence ring, so the orange/green circle says whose it is.
+    /// Drawn only zoomed in far enough for the name to read (the same 60% the hover cards use); further out the
+    /// ring alone says "you are here".</summary>
+    private void DrawCharacterPresenceTag(DrawingContext context, Point point, double ringRadius, long nodeId)
+    {
+        if (GetIntelZoomPercent() < 60) return;
+        IReadOnlyList<string>? names = null;
+        CharacterPresenceNamesByNodeId?.TryGetValue(nodeId, out names);
+        IReadOnlyList<int>? ids = null;
+        CharacterPresenceCharacterIdsByNodeId?.TryGetValue(nodeId, out ids);
+        // The two lists are kept aligned by the map window; index 0 is the character the tag speaks for.
+        string? name = names is { Count: > 0 } ? names[0] : null;
+        int id = ids is { Count: > 0 } ? ids[0] : 0;
+        if (name is null && id <= 0) return;
+        int extra = Math.Max(names?.Count ?? 0, ids?.Count ?? 0) - 1;
+        string label = (name ?? $"Character {id}") + (extra > 0 ? $" +{extra}" : "");
+        var text = MapTypography.Create(label, MapTypography.LabelSize, OverlayTextBrush);
+        const double portrait = 14;
+        double height = portrait + 6;
+        double width = 3 + portrait + 3 + text.Width + 5;
+        double extent = ringRadius + 6;
+        double left = point.X + extent;
+        double top = point.Y - height / 2;
+        var viewport = new Rect(Bounds.Size);
+        if (left + width > viewport.Width - 4) left = point.X - extent - width;      // flip rather than run off the edge
+        left = Math.Clamp(left, 4, Math.Max(4, viewport.Width - width - 4));
+        top = Math.Clamp(top, 2, Math.Max(2, viewport.Height - height - 2));
+        var box = new Rect(left, top, width, height);
+        context.FillRectangle(new ImmutableSolidColorBrush(Color.FromArgb(220, 12, 18, 28)), box);
+        context.DrawRectangle(new Pen(new ImmutableSolidColorBrush(Color.Parse("#36506A")), 1), box);
+        DrawCharacterPortraitChip(context, left + 3, top + 3, portrait, id, name);
+        context.DrawText(text, new Point(left + 3 + portrait + 3, top + (height - text.Height) / 2));
     }
 
     private bool TryOpenIntelOverlayLink(Point point)
