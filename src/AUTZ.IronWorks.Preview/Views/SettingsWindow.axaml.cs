@@ -209,6 +209,7 @@ public partial class SettingsWindow : Window
         FolderText.Text = "Settings:  " + DataFolder + "\nLog:       " + LogPath;
 
         BuildNav();
+        RestoreCardStates();            // cards remember open/closed across restarts
         FollowIntel(_manager.IntelEnabled);
         AutoHideScrollbars.Attach(this);
         foreach (var page in _pages) AutoHideScrollbars.Attach(page.Page);
@@ -411,10 +412,15 @@ public partial class SettingsWindow : Window
         }
     }
 
-    /// <summary>Opens a collapsed card (a card the user has collapsed would otherwise hide what the search or an error points at).</summary>
-    private static void ExpandCard(Control card)
+    /// <summary>Opens a collapsed card (a card the user has collapsed would otherwise hide what the search or an error points at).
+    /// The app opening a card is not the user's choice, so it is not written to the remembered card state.</summary>
+    private void ExpandCard(Control card)
     {
-        if (card is Expander expander) expander.IsExpanded = true;
+        if (card is not Expander expander) return;
+        bool was = _cardStateQuiet;
+        _cardStateQuiet = true;
+        try { expander.IsExpanded = true; }
+        finally { _cardStateQuiet = was; }
     }
 
     private void ExpandCardsOnPage(int page)
@@ -422,6 +428,32 @@ public partial class SettingsWindow : Window
         if (page < 0 || page >= _pages.Count) return;
         foreach (var card in _pages[page].Cards) ExpandCard(card);
     }
+
+    /// <summary>true while the app opens a card itself (search, error focus), so that isn't saved as the user's choice.</summary>
+    private bool _cardStateQuiet;
+
+    /// <summary>Puts every card back the way it was left last time and remembers the next click on a header.
+    /// Called once after BuildNav, when every card (including the ones built in code) exists.</summary>
+    private void RestoreCardStates()
+    {
+        foreach (var page in _pages)
+            foreach (var card in page.Cards)
+            {
+                if (card is not Expander expander) continue;
+                string key = CardKey(expander);
+                if (SettingsCardState.Get(key) is bool open) expander.IsExpanded = open;
+                expander.PropertyChanged += (_, e) =>
+                {
+                    if (e.Property == Expander.IsExpandedProperty && !_cardStateQuiet)
+                        SettingsCardState.Set(key, expander.IsExpanded);
+                };
+            }
+    }
+
+    /// <summary>The card's x:Name (stable across reworded headers); cards built in code have no name, so they
+    /// fall back to their header text.</summary>
+    private static string CardKey(Expander expander) =>
+        !string.IsNullOrEmpty(expander.Name) ? expander.Name : "hdr:" + (expander.Header?.ToString() ?? "");
 
     private static void ScrollToCard(ScrollViewer page, Control card)
     {

@@ -11,6 +11,7 @@ Every version of EVE-IW-Preview, newest first.
 - New next to Import in the profile bar: Export. It writes the profile as it looks on screen to a .json you pick, and the file is read back before it claims success, so it round-trips through Import.
 - Uninstall now asks whether to keep your settings and profiles (in %LOCALAPPDATA%\EVE-IronWorks-Preview): Yes removes them too, No keeps them for a later reinstall. Silent uninstalls keep them.
 - Popout windows keep their layout across updates: it is written to disk before an update installs, and a saved position that is off-screen or unreadable after a display change falls back to the default position with a log line instead of restoring something unusable.
+- Settings cards remember whether you left them open or closed: expand a card's header, close the app, and it's still open next time. Saved the moment you click, on every page (cards the app opens by itself for a search or an error are not counted as your choice).
 ## v0.20.24 - Intel timing, disable intel, memory popout
 - Intel rings last 10 minutes in total: red (or blue) for the first 5 minutes, white for the next 5, then gone. The ship / NV badge above the system drops out with the white phase, so an ageing ring can't be mistaken for a fresh one.
 - "clr" clears a system completely: its rings disappear at once instead of turning white.
