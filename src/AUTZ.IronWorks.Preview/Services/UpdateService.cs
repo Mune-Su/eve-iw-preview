@@ -102,6 +102,7 @@ internal static class UpdateService
             }
             File.WriteAllText(marker, DateTime.Now.ToString("s"));
               File.WriteAllText(SkipChangelogMarker, newest.Version.ToString());
+            PopoutLayout.Flush();           // popout windows only save on events: write their layout to disk before closing
 
             string script =
                 $"Wait-Process -Id {Environment.ProcessId} -Timeout 30 -ErrorAction SilentlyContinue; " +

@@ -70,7 +70,8 @@
                             <Button Content="Copy" Margin="0,0,5,0" Padding="10,5" FontSize="12" Click="CopyProfile_Click"/>
                             <Button Content="Rename" Margin="0,0,5,0" Padding="10,5" FontSize="12" Click="RenameProfile_Click"/>
                             <Button Content="Delete" Margin="0,0,5,0" Padding="10,5" FontSize="12" Classes="danger" Click="DeleteProfile_Click"/>
-                            <Button Content="Import" Padding="10,5" FontSize="12" Click="ImportProfile_Click"/>
+                            <Button Content="Import" Margin="0,0,5,0" Padding="10,5" FontSize="12" Click="ImportProfile_Click"/>
+                            <Button Content="Export" Padding="10,5" FontSize="12" Click="ExportProfile_Click"/>
                         </StackPanel>
                         <TextBlock x:Name="ProfileNote" Foreground="{StaticResource BrushAccentHover}" FontSize="11.5" Margin="0,6,0,0" HorizontalAlignment="Right"
                                    IsVisible="False" Text="Save switches to this profile"/>
@@ -163,6 +164,8 @@
 </Expander>
 </StackPanel></ScrollViewer>
 <ScrollViewer x:Name="PageEveUi" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" IsVisible="False"><StackPanel Margin="16,12,16,4" HorizontalAlignment="Stretch">
+<SelectableTextBlock Classes="desc" Text="Owner only: copies one character's EVE UI to others and fits saved window layouts to a display. The tools stay off until you turn them on."/>
+<CheckBox x:Name="EveToolsEnableCheck" Margin="0,0,0,8" Checked="EveToolsEnable_Changed" Unchecked="EveToolsEnable_Changed"><SelectableTextBlock Classes="selectableText" HorizontalAlignment="Left" Text="Enable EVE UI tools"/></CheckBox>
 <Expander x:Name="CardEveProfiles" Header="EVE UI PROFILES" Classes="card" IsExpanded="True"><StackPanel>
 <SelectableTextBlock Classes="desc" Text="Copies one character's complete EVE UI settings (window layout, overview, chat channels, keys) to other characters - the same as renaming core_char files by hand, but with backups. EVE must be fully logged out first."/>
 <SelectableTextBlock Classes="fieldLabel" Text="Settings Folder"/><ComboBox x:Name="EveFolderBox" Margin="0,0,0,10" SelectionChanged="EveFolder_Changed"/>
@@ -174,8 +177,16 @@
 <SelectableTextBlock Classes="fieldLabel" Text="Backups"/><SelectableTextBlock x:Name="EveBackupNote" Classes="desc" Text="No backups yet."/><ScrollViewer MaxHeight="150" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="EveBackupList"/></ScrollViewer>
 <SelectableTextBlock Classes="desc" Text="A backup is taken automatically before anything is overwritten. Restore puts one back."/>
 </StackPanel></Expander>
+<Expander x:Name="CardEveTemplates" Header="TEMPLATES" Classes="card" IsExpanded="False"><StackPanel>
+<SelectableTextBlock Classes="desc" Text="Save the source character's UI together with an account's settings (the core_char and core_user files) as a named template, kept apart from the automatic backups. EVE stores no character-to-account link on disk, so you choose which account is saved and which account it replaces when applying. EVE must be logged out."/>
+<WrapPanel Margin="0,0,0,6"><ComboBox x:Name="EveTemplateBox" MinWidth="210" SelectionChanged="EveTemplate_Changed"/><Button x:Name="EveTemplateApplyBtn" Content="Apply to ticked" Padding="10,4" Margin="8,0,0,0" Click="EveTemplateApply_Click"/><Button x:Name="EveTemplateSaveBtn" Content="Save as template" Padding="10,4" Margin="8,0,0,0" Click="EveTemplateSave_Click"/><Button x:Name="EveTemplateDeleteBtn" Content="Delete" Padding="10,4" Margin="8,0,0,0" Click="EveTemplateDelete_Click"/></WrapPanel>
+<SelectableTextBlock Classes="fieldLabel" Text="Account settings to include when saving"/><ComboBox x:Name="EveTemplateAccountBox" Margin="0,0,0,6"/>
+<SelectableTextBlock Classes="fieldLabel" Text="Account settings to replace when applying"/><ComboBox x:Name="EveTemplateApplyAccountBox" Margin="0,0,0,6"/>
+<SelectableTextBlock x:Name="EveTemplateStatus" Classes="desc" Text="No templates yet."/>
+</StackPanel></Expander>
 <Expander x:Name="CardEveAdapt" Header="ADAPT TO THIS DISPLAY" Classes="card" IsExpanded="True"><StackPanel>
-<SelectableTextBlock Classes="desc" Text="EVE saves every window at the resolution it was open on. After a resolution change the windows would come back off-screen; this rewrites their saved positions and sizes to fit this display."/>
+<SelectableTextBlock Classes="desc" Text="EVE saves every window at the resolution it was open on. After a resolution change the windows would come back off-screen; this rewrites their saved positions and sizes to fit the target display. Window shapes are scaled uniformly, so nothing gets stretched."/>
+<SelectableTextBlock Classes="fieldLabel" Text="Adapt target display"/><ComboBox x:Name="EveAdaptDisplayBox" Margin="0,0,0,10" SelectionChanged="EveAdaptDisplay_Changed"/>
 <SelectableTextBlock x:Name="EveAdaptNote" Classes="selectableText" FontSize="15" FontWeight="SemiBold" Margin="0,0,0,8" Text=""/>
 <WrapPanel Margin="0,0,0,2"><Button x:Name="EveAdaptBtn" Content="Adapt layouts to this display" Classes="primary" Padding="12,5" Click="EveAdapt_Click"/><CheckBox x:Name="EveAutoAdaptCheck" Content="Do this automatically when the display changes" Margin="12,0,0,0" VerticalAlignment="Center" Checked="EveAutoAdapt_Changed" Unchecked="EveAutoAdapt_Changed"/></WrapPanel>
 <SelectableTextBlock x:Name="EveAdaptStatus" Classes="desc" Text="Automatic adapting only ever runs while every EVE client is logged out. Each file is backed up first."/>

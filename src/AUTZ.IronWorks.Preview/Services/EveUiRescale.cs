@@ -52,6 +52,25 @@ internal static class EveUiRescale
         return counts.OrderByDescending(kv => kv.Value).First().Key;
     }
 
+    /// <summary>The display to adapt layouts to: the manual override if that monitor is still connected, else
+    /// wherever EVE's window was last seen, else the primary display. Returns its size and device name.</summary>
+    public static (int W, int H, string Device) TargetDisplay(string overrideDevice, string lastEveDevice)
+    {
+        var all = Win32Host.Monitors();
+        Win32Host.Monitor? found = null;
+        if (!string.IsNullOrWhiteSpace(overrideDevice))
+            foreach (var m in all)
+                if (m.Device.Equals(overrideDevice, StringComparison.OrdinalIgnoreCase)) { found = m; break; }
+        if (found is null && !string.IsNullOrWhiteSpace(lastEveDevice))
+            foreach (var m in all)
+                if (m.Device.Equals(lastEveDevice, StringComparison.OrdinalIgnoreCase)) { found = m; break; }
+        if (found is null)
+            foreach (var m in all)
+                if (m.Primary) { found = m; break; }
+        var pick = found ?? all[0];
+        return (pick.Bounds.Width, pick.Bounds.Height, pick.Device);
+    }
+
     /// <summary>Adapts every character file in every settings folder to toW x toH. Never throws for a single bad
     /// file - those are counted in Failed. The caller must have checked that no EVE client is running.</summary>
     public static Stats AdaptAll(int toW, int toH)
@@ -119,13 +138,18 @@ internal static class EveUiRescale
                 double x = Num(items[0]), y = Num(items[1]), w = Num(items[2]), h = Num(items[3]);
                 if (double.IsNaN(x) || double.IsNaN(y) || double.IsNaN(w) || double.IsNaN(h)) continue;
 
-                // each row's saved resolution is its own coordinate space; only pull a window fully into view
-                // when it was fully in view before (a window EVE itself left hanging over the edge keeps its
-                // proportional overhang, which also keeps a later switch back drift-free)
+                // each row's saved resolution is its own coordinate space; sizes scale uniformly (the smaller
+                // of the two axis factors) so windows keep their shape - scaling X and Y by different factors
+                // distorts them - and the smaller factor keeps a fully-inside window fully inside without
+                // clamping. Positions map per axis so a window keeps its relative spot on the screen.
+                // only pull a window fully into view when it was fully in view before (a window EVE itself left
+                // hanging over the edge keeps its proportional overhang, which also keeps a later switch back
+                // drift-free)
                 double sxr = (double)toW / rw, syr = (double)toH / rh;
+                double scale = Math.Min(sxr, syr);
                 bool inside = x >= 0 && y >= 0 && x + w <= rw && y + h <= rh;
-                int nw = Math.Clamp((int)Math.Round(w * sxr), 1, toW);
-                int nh = Math.Clamp((int)Math.Round(h * syr), 1, toH);
+                int nw = Math.Clamp((int)Math.Round(w * scale), 1, toW);
+                int nh = Math.Clamp((int)Math.Round(h * scale), 1, toH);
                 int nx = (int)Math.Round(x * sxr);
                 int ny = (int)Math.Round(y * syr);
                 if (inside)
@@ -151,7 +175,7 @@ internal static class EveUiRescale
 
         EveSettingsService.BackupFile(path, characterId);
         File.WriteAllBytes(path, rewritten);
-        Log.Debug("EVEUI", $"layout rescaled {fromW}x{fromH} -> {toW}x{toH}: {changed} window(s) in {Path.GetFileName(path)}");
+        Log.Write($"EVE UI layout: {changed} window(s) in {Path.GetFileName(path)} rescaled {fromW}x{fromH} -> {toW}x{toH}");
         return changed;
     }
 

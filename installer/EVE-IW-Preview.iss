@@ -90,9 +90,18 @@ begin
       + #13#10 + #13#10 + 'Continue installing EVE-IW-Preview now?', mbConfirmation, MB_YESNO) = IDYES;
 end;
 
-// Settings and profiles live in %LOCALAPPDATA%\EVE-IronWorks-Preview and are left alone. Only the start-up entry is removed.
+// Settings and profiles live in %LOCALAPPDATA%\EVE-IronWorks-Preview. The uninstaller asks whether to keep
+// them: Yes removes them too, No leaves them for a later reinstall. A silent uninstall always keeps them
+// (SuppressibleMsgBox returns the default, IDNO, when message boxes are suppressed).
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
+  if CurUninstallStep = usUninstall then
+    if SuppressibleMsgBox('Remove your settings and profiles too?' + #13#10 + #13#10
+      + 'They live in %LOCALAPPDATA%\EVE-IronWorks-Preview: profiles, saved positions, backups and logs.'
+      + #13#10 + #13#10
+      + 'Choose No to keep them - a later reinstall will pick them up again.',
+      mbConfirmation, MB_YESNO, IDNO) = IDYES then
+      DelTree(ExpandConstant('{localappdata}\EVE-IronWorks-Preview'), True, True, True);
   if CurUninstallStep = usPostUninstall then
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'EVE-IronWorks-Preview');
 end;

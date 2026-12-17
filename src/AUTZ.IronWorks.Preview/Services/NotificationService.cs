@@ -32,7 +32,8 @@ internal sealed class NotificationService
     private int _next;
 
     /// <summary>Plays a sound at 0–100% volume, for up to 10 s. If it can't play, the default sound plays and the reason is logged.
-    /// The media player is driven from a background thread: opening a file can block, and this runs on the UI thread.</summary>
+    /// The media player runs on its own background STA thread: opening a file can block (so not the UI thread), and the
+    /// MCI "mpegvideo" driver only loads from an STA thread — a thread-pool (MTA) thread fails with MCI error 266.</summary>
     public void Play(string id, int volume, string legacyFile = "")
     {
         if (id == SoundLibrary.NoneId) return;
@@ -58,10 +59,12 @@ internal sealed class NotificationService
             return;
         }
 
-        Task.Run(() => PlayFile(path, what, volume));
+        var thread = new Thread(() => PlayFile(path, what, volume)) { IsBackground = true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
     }
 
-    /// <summary>Background thread: open, start, then watch it until it finishes or the 10 s limit is up.</summary>
+    /// <summary>Background STA thread: open, start, then watch it until it finishes or the 10 s limit is up.</summary>
     private void PlayFile(string path, string what, int volume)
     {
         try

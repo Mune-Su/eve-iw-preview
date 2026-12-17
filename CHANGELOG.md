@@ -1,5 +1,16 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.25 - EVE UI tools, templates, alert sound fix
+- Fixed: your chosen alert sound never played. Every sound failed to open with "MCI error 266" and the built-in chime answered for it instead — so "Test plays fine" was really the chime. Sounds now play on a dedicated thread that Windows' media player accepts, and the file you picked is the file you hear.
+- The EVE UI page is now owner-only (it needs the admin key, like the Admin page) and has its own "Enable EVE UI tools" switch, off until you turn it on. Nothing on that page runs before both are on.
+- "Adapt layouts to this display" actually works now: sizes are scaled by one factor (so window shapes and full-inside layouts survive) and positions map per axis. Your repro — 3440x1440, Win+Shift+Left to 1920x1080, then back — no longer leaves windows oversized or shifted. The log names the display it adapted for.
+- The adapt target display is remembered automatically (where EVE's window last was) and can be overridden with a new "Adapt target display" drop-down on the page (Automatic + each display).
+- "Auto-adapt on display change" is off by default from this version: existing profiles are switched off once, so nothing rewrites EVE's layouts unless you ask for it.
+- The login-screen client (window title "EVE") no longer appears as a copy source or target: it has no character id and no settings file of its own.
+- New on the page: Templates. Save the source character's core_char file together with an account's core_user file as a named template, kept apart from the automatic backups, and apply one later to any ticked characters and optionally an account. EVE stores no character-to-account link on disk, so you choose which account is saved and which one is replaced. EVE must be logged out; every file is backed up first and hash-verified, and templates can be deleted.
+- New next to Import in the profile bar: Export. It writes the profile as it looks on screen to a .json you pick, and the file is read back before it claims success, so it round-trips through Import.
+- Uninstall now asks whether to keep your settings and profiles (in %LOCALAPPDATA%\EVE-IronWorks-Preview): Yes removes them too, No keeps them for a later reinstall. Silent uninstalls keep them.
+- Popout windows keep their layout across updates: it is written to disk before an update installs, and a saved position that is off-screen or unreadable after a display change falls back to the default position with a log line instead of restoring something unusable.
 ## v0.20.24 - Intel timing, disable intel, memory popout
 - Intel rings last 10 minutes in total: red (or blue) for the first 5 minutes, white for the next 5, then gone. The ship / NV badge above the system drops out with the white phase, so an ageing ring can't be mistaken for a fresh one.
 - "clr" clears a system completely: its rings disappear at once instead of turning white.

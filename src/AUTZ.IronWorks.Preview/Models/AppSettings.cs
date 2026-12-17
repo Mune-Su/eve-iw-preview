@@ -132,8 +132,17 @@ public sealed class AppSettings
     /// <summary>The screen area thumbnails are arranged inside (physical pixels). Null = none set.</summary>
     public ScreenRegion? ThumbRegion { get; set; }
     /// <summary>After a display resolution change (or the last client logging out), rescale EVE's saved window
-    /// layouts to the new resolution automatically - only ever while no EVE client is running.</summary>
-    public bool EveUiAutoAdapt { get; set; } = true;
+    /// layouts to the new resolution automatically - only ever while no EVE client is running. Off by default
+    /// (v0.20.25: it used to rewrite layouts on its own); existing profiles are switched off once by Migrate.</summary>
+    public bool EveUiAutoAdapt { get; set; } = false;
+    /// <summary>Set once existing profiles have had EveUiAutoAdapt switched off.</summary>
+    public bool EveUiAutoAdaptMigrated { get; set; } = false;
+    /// <summary>The owner's switch for the EVE UI tools page: when off, copying and adapting are disabled.</summary>
+    public bool EveUiToolsEnabled { get; set; } = false;
+    /// <summary>Manual display override for "Adapt layouts" (a \\.\DISPLAYn device name). Empty = automatic.</summary>
+    public string EveUiAdaptDisplay { get; set; } = "";
+    /// <summary>Which display EVE's window was last seen on, recorded while a client runs. Empty = unknown.</summary>
+    public string EveUiLastDisplay { get; set; } = "";
 
     // ----- appearance -----
     /// <summary>How solid the thumbnails are (10-100). 60 = a bit see-through.</summary>

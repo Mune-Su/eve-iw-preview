@@ -137,6 +137,8 @@ public partial class SettingsWindow : Window
     private readonly List<(string Name, CheckBox Box, SelectableTextBlock Label)> _eveTargets = new();
     private readonly Dictionary<string, long> _eveIds = new(StringComparer.OrdinalIgnoreCase);
     private bool _eveIdsDone;                   // true once the ESI lookup has come back (known names or not)
+    private IReadOnlyList<long> _eveUserIds = Array.Empty<long>();   // account (core_user) ids in the selected folder
+    private IReadOnlyList<EveUiTemplateStore.Template> _eveTemplates = Array.Empty<EveUiTemplateStore.Template>();
 
     public SettingsWindow(PreviewManager manager)
     {
@@ -270,7 +272,7 @@ public partial class SettingsWindow : Window
         _pages.Add(new PageDef("Alerts", PageAlerts, new Control[] { CardNotifyMain, CardLogEvents, CardLogMain }));
         _pages.Add(new PageDef("Settings", NewPage("PageIntelSettings"), new Control[] { NewControl("CardIntelSettings") }.Concat(BuildIntelImportCards()).ToArray()));
         _pages.Add(new PageDef("Performance", PageMemory, new Control[] { CardMemoryNow, CardMemoryTop }));
-        _pages.Add(new PageDef("EVE UI", NewPage("PageEveUi"), new Control[] { NewControl("CardEveProfiles"), NewControl("CardEveAdapt") }));
+        if (AdminAccess.IsOwner) _pages.Add(new PageDef("EVE UI", NewPage("PageEveUi"), new Control[] { NewControl("CardEveProfiles"), NewControl("CardEveTemplates"), NewControl("CardEveAdapt") }));   // owner only: copies and rewrites EVE's own files
         _pages.Add(new PageDef("Diagnostics", PageDiagnostics, new Control[] { CardFiles, CardDiagnostics }));
         if (AdminAccess.IsOwner) _pages.Add(new PageDef("Admin", PageAdmin, new Control[] { NewControl("CardOwnerTrace") }));
         _pages.Add(new PageDef("About", PageAbout, new Control[] { CardAbout }));
@@ -386,7 +388,7 @@ public partial class SettingsWindow : Window
 
         // the memory and program readings are only taken while the Performance page is showing
         if (index == PageMemory_) RefreshMemory();
-        if (index == PageEveUi_) RefreshEveUi();          // EVE's settings files change outside the app
+        if (AdminAccess.IsOwner && index == PageEveUi_) RefreshEveUi();   // EVE's settings files change outside the app (page only exists for the owner)
         UpdateMemoryTimers();
     }
 
@@ -1775,6 +1777,32 @@ public partial class SettingsWindow : Window
         else SetStatus($"Imported as “{name}”. Press Save to use it.", true);
     }
 
+    private async void ExportProfile_Click(object sender, RoutedEventArgs e)
+    {
+        if (!TryApply()) return;                        // export what's on screen now, not what was last saved
+        var picked = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export a profile",
+            SuggestedFileName = _shownProfile + ".json",
+            DefaultExtension = "json",
+            FileTypeChoices = new[] { new FilePickerFileType("Profile (json)") { Patterns = new[] { "*.json" } } }
+        });
+        string? fileName = picked?.TryGetLocalPath();
+        if (fileName is null) return;
+        try
+        {
+            ProfileStore.WriteTo(fileName, _work.Clone());
+            // prove the file reads back before claiming success: the export must survive a round trip
+            if (!ProfileImportService.TryImport(fileName, out var check, out string error) || check is null)
+            {
+                Warn("Exported, but it doesn't read back: " + (error.Length > 0 ? error : "unknown format"));
+                return;
+            }
+            SetStatus($"Profile “{_shownProfile}” exported to {fileName}.", true);
+        }
+        catch (Exception ex) { Warn("Couldn't export the profile: " + ex.Message); }
+    }
+
     // ---------- general page buttons ----------
 
     private void Recover_Click(object sender, RoutedEventArgs e)
@@ -1836,6 +1864,11 @@ public partial class SettingsWindow : Window
 
     private void RefreshEveUi()
     {
+        EveToolsEnableCheck.IsChecked = _work.EveUiToolsEnabled;
+        CardEveProfiles.IsEnabled = _work.EveUiToolsEnabled;
+        CardEveTemplates.IsEnabled = _work.EveUiToolsEnabled;
+        CardEveAdapt.IsEnabled = _work.EveUiToolsEnabled;
+        RefreshEveAdaptDisplayBox();
         _eveFolders = EveSettingsService.FindProfileFolders();
         EveFolderBox.ItemsSource = _eveFolders.Select(f => $"{f.Name}  (last used {f.LastWrite:yyyy-MM-dd HH:mm})").ToList();
         if (_eveFolders.Count == 0)
@@ -1847,6 +1880,7 @@ public partial class SettingsWindow : Window
         }
         else if (EveFolderBox.SelectedIndex < 0) EveFolderBox.SelectedIndex = 0;   // fires EveFolder_Changed
         else LoadEveFolder();
+        RefreshEveTemplates();
         RefreshEveBackups();
         RefreshEveAdaptNote();
     }
@@ -1862,13 +1896,18 @@ public partial class SettingsWindow : Window
         if (_eveFiles.Count > 0) EveSourceBox.SelectedIndex = 0;
         EveStatusText.Text = _eveFiles.Count == 0 ? "No character settings in this folder." : "";
         BuildEveTargets();
+        RefreshEveTemplates();               // the account lists belong to this folder
     }
 
     private void BuildEveTargets()
     {
         EveTargetList.Children.Clear();
         _eveTargets.Clear();
+        // The login-screen client is titled "EVE" (same test as EveClientWindow.IsLoginScreen): it has no
+        // character id and no core_char file, so it can never be a copy target. The profile can still hold a
+        // stale Characters["EVE"] entry - leave the data alone, just don't offer it here.
         var names = _work.Characters.Keys.Where(AppSettings.IsCharacterKey)
+            .Where(name => !name.Equals("EVE", StringComparison.OrdinalIgnoreCase))
             .Concat(_runningList)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
@@ -1921,6 +1960,7 @@ public partial class SettingsWindow : Window
 
     private async void EveCopy_Click(object sender, RoutedEventArgs e)
     {
+        if (!_work.EveUiToolsEnabled) { SetStatus("Turn on Enable EVE UI tools first.", false); return; }
         int sourceIndex = EveSourceBox.SelectedIndex;
         if (sourceIndex < 0 || sourceIndex >= _eveFiles.Count) { SetStatus("Choose a character to copy from.", false); return; }
         var source = _eveFiles[sourceIndex];
@@ -1972,9 +2012,58 @@ public partial class SettingsWindow : Window
 
     // ---------- adapt layouts to this display (resolution changes) ----------
 
+    private readonly List<string> _eveAdaptDevices = new() { "" };   // parallel to EveAdaptDisplayBox items; [0] = automatic
+
+    /// <summary>Fills the adapt target drop-down: automatic (where EVE's window was last), then every monitor.</summary>
+    private void RefreshEveAdaptDisplayBox()
+    {
+        _eveAdaptDevices.Clear();
+        _eveAdaptDevices.Add("");
+        var items = new List<string> { "Automatic - wherever EVE's window was last" };
+        foreach (var m in Win32Host.Monitors())
+        {
+            _eveAdaptDevices.Add(m.Device);
+            items.Add($"{m.Device}  {m.Bounds.Width}x{m.Bounds.Height}{(m.Primary ? "  (primary)" : "")}");
+        }
+        EveAdaptDisplayBox.ItemsSource = items;
+        int wanted = _eveAdaptDevices.FindIndex(d => d.Equals(_work.EveUiAdaptDisplay, StringComparison.OrdinalIgnoreCase));
+        EveAdaptDisplayBox.SelectedIndex = wanted >= 0 ? wanted : 0;
+    }
+
+    private void EveAdaptDisplay_Changed(object? sender, SelectionChangedEventArgs e)
+    {
+        int index = EveAdaptDisplayBox.SelectedIndex;
+        if (index < 0 || index >= _eveAdaptDevices.Count) return;
+        string device = _eveAdaptDevices[index];
+        if (device == _work.EveUiAdaptDisplay) return;       // refreshing the box must not count as a change
+        _work.EveUiAdaptDisplay = device;
+        _manager.SetEveUiAdaptDisplay(device);
+        RefreshEveAdaptNote();
+    }
+
+    private void EveToolsEnable_Changed(object? sender, RoutedEventArgs e)
+    {
+        bool on = EveToolsEnableCheck.IsChecked == true;
+        if (on == _work.EveUiToolsEnabled) return;           // refreshing the box must not count as a change
+        _work.EveUiToolsEnabled = on;
+        _manager.SetEveUiToolsEnabled(on);
+        CardEveProfiles.IsEnabled = on;
+        CardEveAdapt.IsEnabled = on;
+        if (!on)                                             // tools off = nothing may adapt on its own either
+        {
+            _work.EveUiAutoAdapt = false;
+            _manager.SetEveUiAutoAdapt(false);
+            EveAutoAdaptCheck.IsChecked = false;
+        }
+    }
+
+    /// <summary>The adapt target as a human phrase: the device name, or "this display" when it is unnamed.</summary>
+    private static string EveTargetPhrase(string device, int w, int h) =>
+        device.Length > 0 ? $"{device} ({w}x{h})" : $"this display ({w}x{h})";
+
     private void RefreshEveAdaptNote()
     {
-        var bounds = Win32Host.PrimaryMonitor().Bounds;
+        var (tw, th, device) = EveUiRescale.TargetDisplay(_work.EveUiAdaptDisplay, _work.EveUiLastDisplay);
         EveAutoAdaptCheck.IsChecked = _work.EveUiAutoAdapt;
         var paths = _eveFolders.SelectMany(f => EveSettingsService.ListCharacters(f)).Select(c => c.Path).ToList();
         var saved = EveUiRescale.DominantResolution(paths);
@@ -1985,29 +2074,30 @@ public partial class SettingsWindow : Window
             return;
         }
         var (w, h) = saved.Value;
-        bool match = w == bounds.Width && h == bounds.Height;
+        bool match = w == tw && h == th;
         EveAdaptNote.Text = match
-            ? $"Character layouts already match this display ({w}x{h})."
-            : $"Character layouts are saved at {w}x{h}; this display is {bounds.Width}x{bounds.Height}.";
+            ? $"Character layouts already match the target display ({w}x{h})."
+            : $"Character layouts are saved at {w}x{h}; the target is {EveTargetPhrase(device, tw, th)}.";
         EveAdaptBtn.IsEnabled = !match;
     }
 
     private async void EveAdapt_Click(object sender, RoutedEventArgs e)
     {
+        if (!_work.EveUiToolsEnabled) { SetStatus("Turn on Enable EVE UI tools first.", false); return; }
         if (EveSettingsService.AnyClientRunning())
         {
             await Dialogs.InfoAsync(this, "EVE is running. Log out of every client first - the game rewrites its settings files when a character logs out, so a change made now would be thrown away.", "EVE must be logged out");
             return;
         }
-        var bounds = Win32Host.PrimaryMonitor().Bounds;
-        string question = $"Rewrite every character's saved window positions and sizes to fit {bounds.Width}x{bounds.Height}?\n\n" +
+        var (toW, toH, device) = EveUiRescale.TargetDisplay(_work.EveUiAdaptDisplay, _work.EveUiLastDisplay);
+        string question = $"Rewrite every character's saved window positions and sizes to fit {EveTargetPhrase(device, toW, toH)}?\n\n" +
                           "EVE must stay logged out until it's done. Every file is backed up first.";
         if (await Dialogs.AskAsync(this, "Adapt UI layouts", question, "Adapt", "Cancel") != 0) return;
 
         EveAdaptBtn.IsEnabled = false;
         try
         {
-            var stats = await Task.Run(() => EveUiRescale.AdaptAll(bounds.Width, bounds.Height));
+            var stats = await Task.Run(() => EveUiRescale.AdaptAll(toW, toH));
             EveAdaptStatus.Text = stats.Summary;
             SetStatus(stats.Summary, stats.FilesAdapted > 0 || stats.Failed == 0);
             RefreshEveAdaptNote();
@@ -2043,6 +2133,132 @@ public partial class SettingsWindow : Window
             row.Children.Add(restore);
             EveBackupList.Children.Add(row);
         }
+    }
+
+    // ---------- named templates (core_char + core_user) ----------
+
+    private void RefreshEveTemplates()
+    {
+        // the account lists belong to the selected settings folder
+        string folder = EveFolderBox.SelectedIndex >= 0 && EveFolderBox.SelectedIndex < _eveFolders.Count
+            ? _eveFolders[EveFolderBox.SelectedIndex].Path : "";
+        _eveUserIds = EveUiTemplateStore.ListUserIds(folder);
+        KeepSelection(EveTemplateAccountBox, _eveUserIds.Select(id => $"account {id}  (core_user_{id}.dat)").ToList(), fallback: 0);
+        var applyItems = new List<string> { "(leave account settings alone)" };
+        applyItems.AddRange(_eveUserIds.Select(id => $"account {id}  (core_user_{id}.dat)"));
+        KeepSelection(EveTemplateApplyAccountBox, applyItems, fallback: 0);
+
+        _eveTemplates = EveUiTemplateStore.List();
+        KeepSelection(EveTemplateBox, _eveTemplates.Select(t => t.Name).ToList());
+        EveTemplateSaveBtn.IsEnabled = _work.EveUiToolsEnabled && _eveFiles.Count > 0 && _eveUserIds.Count > 0;
+        RefreshEveTemplateStatus();
+    }
+
+    /// <summary>Repoints a combo box at new items, keeping the selection when the same entry is still there.</summary>
+    private static void KeepSelection(ComboBox box, IReadOnlyList<string> items, int fallback = -1)
+    {
+        int previous = box.SelectedIndex;
+        box.ItemsSource = items;
+        box.SelectedIndex = previous >= 0 && previous < items.Count ? previous : fallback;
+    }
+
+    private void EveTemplate_Changed(object? sender, SelectionChangedEventArgs e) => RefreshEveTemplateStatus();
+
+    private void RefreshEveTemplateStatus()
+    {
+        var template = SelectedEveTemplate();
+        bool usable = template is not null && _work.EveUiToolsEnabled;
+        EveTemplateApplyBtn.IsEnabled = usable;
+        EveTemplateDeleteBtn.IsEnabled = usable;
+        EveTemplateStatus.Text = template is null
+            ? _eveTemplates.Count == 0 ? "No templates yet." : "Pick a template."
+            : $"saved {template.Saved:yyyy-MM-dd HH:mm} from character {template.CharId}, account {template.UserId}";
+    }
+
+    private EveUiTemplateStore.Template? SelectedEveTemplate()
+    {
+        int i = EveTemplateBox.SelectedIndex;
+        return i >= 0 && i < _eveTemplates.Count ? _eveTemplates[i] : null;
+    }
+
+    private async void EveTemplateSave_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_work.EveUiToolsEnabled) { SetStatus("Turn on Enable EVE UI tools first.", false); return; }
+        int sourceIndex = EveSourceBox.SelectedIndex;
+        if (sourceIndex < 0 || sourceIndex >= _eveFiles.Count) { SetStatus("Choose a character to save from.", false); return; }
+        int accountIndex = EveTemplateAccountBox.SelectedIndex;
+        if (accountIndex < 0 || accountIndex >= _eveUserIds.Count) { SetStatus("Choose which account's settings to include.", false); return; }
+        if (EveFolderBox.SelectedIndex < 0 || EveFolderBox.SelectedIndex >= _eveFolders.Count) { SetStatus("Choose a settings folder first.", false); return; }
+
+        if (EveSettingsService.AnyClientRunning())
+        {
+            await Dialogs.InfoAsync(this, "EVE is running. Log out of every client first: the game rewrites its settings files when a character logs out, so a template saved now would be thrown away.", "EVE must be logged out");
+            return;
+        }
+
+        string? name = await PromptWindow.AskAsync(this, "Save template", "Template name:", "");
+        if (string.IsNullOrWhiteSpace(name)) return;
+
+        var source = _eveFiles[sourceIndex];
+        long userId = _eveUserIds[accountIndex];
+        string folder = _eveFolders[EveFolderBox.SelectedIndex].Path;
+        string? error = await Task.Run(() => EveUiTemplateStore.Save(name, source, userId, folder));
+        if (error is null) SetStatus($"Template '{name.Trim()}' saved (character {source.CharacterId}, account {userId}).", true);
+        else SetStatus(error, false);
+        RefreshEveTemplates();
+    }
+
+    private async void EveTemplateApply_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_work.EveUiToolsEnabled) { SetStatus("Turn on Enable EVE UI tools first.", false); return; }
+        var template = SelectedEveTemplate();
+        if (template is null) { SetStatus("Choose a template first.", false); return; }
+        if (EveFolderBox.SelectedIndex < 0 || EveFolderBox.SelectedIndex >= _eveFolders.Count) { SetStatus("Choose a settings folder first.", false); return; }
+
+        var targets = _eveTargets.Where(t => t.Box.IsChecked == true)
+            .Select(t => _eveIds.GetValueOrDefault(t.Name))
+            .Where(id => id > 0 && id != template.CharId)             // never overwrite the file the template came from
+            .Distinct().ToList();
+        if (targets.Count == 0) { SetStatus("Tick at least one character to apply to.", false); return; }
+
+        int accountIndex = EveTemplateApplyAccountBox.SelectedIndex;
+        long targetUser = accountIndex > 0 && accountIndex <= _eveUserIds.Count ? _eveUserIds[accountIndex - 1] : 0;
+
+        if (EveSettingsService.AnyClientRunning())
+        {
+            await Dialogs.InfoAsync(this, "EVE is running. Log out of every client first: the game rewrites its settings files when a character logs out, so a change made now would be thrown away.", "EVE must be logged out");
+            return;
+        }
+
+        string question = $"Apply template '{template.Name}' to {targets.Count} character(s)?" +
+                          (targetUser > 0 ? $"\n\nAlso replace the settings of account {targetUser}?" : "") +
+                          "\n\nEach target's current file is backed up first.";
+        if (await Dialogs.AskAsync(this, "Apply template", question, "Apply", "Cancel") != 0) return;
+
+        string folder = _eveFolders[EveFolderBox.SelectedIndex].Path;
+        EveTemplateApplyBtn.IsEnabled = false;
+        try
+        {
+            var results = await Task.Run(() => EveUiTemplateStore.ApplyTo(template, targets, targetUser, folder));
+            RefreshEveBackups();
+            int ok = results.Count(r => r.Ok);
+            if (ok == results.Count) SetStatus($"Applied template '{template.Name}' to {ok} file(s).", true);
+            else SetStatus("Apply had problems: " + string.Join("; ", results.Where(r => !r.Ok).Select(r => $"{r.CharacterId}: {r.Message}")), false);
+        }
+        finally { RefreshEveTemplates(); }
+    }
+
+    private async void EveTemplateDelete_Click(object sender, RoutedEventArgs e)
+    {
+        var template = SelectedEveTemplate();
+        if (template is null) return;
+        if (await Dialogs.AskAsync(this, "Delete template",
+                $"Delete template '{template.Name}'?\n\nIts saved files are removed. The automatic settings-backups are not affected.",
+                "Delete", "Cancel") != 0) return;
+        string? error = EveUiTemplateStore.Delete(template);
+        if (error is null) SetStatus($"Template '{template.Name}' deleted.", true);
+        else SetStatus(error, false);
+        RefreshEveTemplates();
     }
 
     // ---------- notifications and log monitoring ----------

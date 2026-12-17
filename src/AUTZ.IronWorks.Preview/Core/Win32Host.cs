@@ -49,20 +49,21 @@ internal static class Win32Host
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfo(nint monitor, ref MONITORINFO info);
     [DllImport("user32.dll")] private static extern int GetSystemMetrics(int index);
 
-    /// <summary>One monitor: its whole area, the part not covered by the taskbar, and whether it is the main one.</summary>
-    public readonly record struct Monitor(PixelRect Bounds, PixelRect WorkArea, bool Primary);
+    /// <summary>One monitor: its whole area, the part not covered by the taskbar, whether it is the main one,
+    /// and its device name (\\.\DISPLAY1...).</summary>
+    public readonly record struct Monitor(PixelRect Bounds, PixelRect WorkArea, bool Primary, string Device);
 
     public static IReadOnlyList<Monitor> Monitors()
     {
         var list = new List<Monitor>();
         EnumDisplayMonitors(0, 0, (nint m, nint hdc, ref RECT clip, nint data) =>
         {
-            var info = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
-            if (GetMonitorInfo(m, ref info))
-                list.Add(new Monitor(ToRect(info.rcMonitor), ToRect(info.rcWork), (info.dwFlags & 1) != 0));
+            var info = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>(), szDevice = "" };
+            if (GetMonitorInfoEx(m, ref info))
+                list.Add(new Monitor(ToRect(info.rcMonitor), ToRect(info.rcWork), (info.dwFlags & 1) != 0, info.szDevice));
             return true;
         }, 0);
-        if (list.Count == 0) list.Add(new Monitor(new PixelRect(0, 0, 1920, 1080), new PixelRect(0, 0, 1920, 1040), true));
+        if (list.Count == 0) list.Add(new Monitor(new PixelRect(0, 0, 1920, 1080), new PixelRect(0, 0, 1920, 1040), true, ""));
         return list;
     }
 

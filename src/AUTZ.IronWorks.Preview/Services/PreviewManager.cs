@@ -351,6 +351,7 @@ public sealed class PreviewManager : IDisposable
         _scanDirty = false;
         _lastScan = raw;
 
+        RememberEveDisplay(raw);                        // which display "Adapt layouts" should target
         _clients = OrderClients(raw);                   // the client order: opening order, or the saved / manual order
         if (Log.Verbose || Log.DebugToMain)
         {
@@ -926,12 +927,31 @@ public sealed class PreviewManager : IDisposable
 
     public void SetEveUiAutoAdapt(bool on) => Persist(s => s.EveUiAutoAdapt = on);
 
-    /// <summary>Fits every character's saved EVE window layout to the current display resolution. Only ever runs
-    /// with the setting on and every EVE client logged out - the client rewrites these files at logout, so a copy
-    /// made while it runs would be thrown away. Backups are taken by EveUiRescale.</summary>
+    public void SetEveUiToolsEnabled(bool on) => Persist(s => s.EveUiToolsEnabled = on);
+
+    public void SetEveUiAdaptDisplay(string device) => Persist(s => s.EveUiAdaptDisplay = device ?? "");
+
+    /// <summary>Remembers which display EVE's window is on, so "Adapt layouts" targets it instead of the
+    /// primary display. Recorded while clients run - once they are gone their windows are, too.</summary>
+    private void RememberEveDisplay(IReadOnlyList<EveClientWindow> clients)
+    {
+        foreach (var c in clients)
+        {
+            if (c.IsLoginScreen) continue;
+            string name = Win32Host.ScreenNameOf(c.Handle);
+            if (name.Length == 0 || name == "?" || name == _settings.EveUiLastDisplay) return;
+            Log.Debug("EVEUI", $"EVE window is on {name} - remembered as the adapt target");
+            Persist(s => s.EveUiLastDisplay = name);
+            return;
+        }
+    }
+
+    /// <summary>Fits every character's saved EVE window layout to the adapt target display. Only ever runs with
+    /// the tools switch and auto-adapt on and every EVE client logged out - the client rewrites these files at
+    /// logout, so a copy made while it runs would be thrown away. Backups are taken by EveUiRescale.</summary>
     private void AutoAdaptEveLayouts(int delayMs)
     {
-        if (!_settings.EveUiAutoAdapt) return;
+        if (!_settings.EveUiToolsEnabled || !_settings.EveUiAutoAdapt) return;
         _ = Task.Run(async () =>
         {
             try
@@ -939,16 +959,16 @@ public sealed class PreviewManager : IDisposable
                 if (delayMs > 0) await Task.Delay(delayMs);
                 if (EveSettingsService.AnyClientRunning())
                 {
-                    Log.Debug("EVEUI", "display or client state changed, but EVE is running - layouts not adapted");
+                    Log.Write("EVE UI auto-adapt: skipped - EVE is running (log out of every client first)");
                     return;
                 }
-                var bounds = Win32Host.PrimaryMonitor().Bounds;
-                var stats = EveUiRescale.AdaptAll(bounds.Width, bounds.Height);
-                Log.Debug("EVEUI", $"layout adapt: scanned {stats.FilesScanned}, adapted {stats.FilesAdapted}, " +
-                                   $"{stats.WindowsMoved} window(s) to {bounds.Width}x{bounds.Height}, failed {stats.Failed}");
+                var (toW, toH, device) = EveUiRescale.TargetDisplay(_settings.EveUiAdaptDisplay, _settings.EveUiLastDisplay);
+                var stats = EveUiRescale.AdaptAll(toW, toH);
+                Log.Write($"EVE UI auto-adapt: scanned {stats.FilesScanned}, adapted {stats.FilesAdapted}, " +
+                          $"{stats.WindowsMoved} window(s) to {toW}x{toH} ({device}), failed {stats.Failed}");
                 if (stats.FilesAdapted == 0) return;
                 Dispatcher.UIThread.Post(() => Toast?.Invoke(AppInfo.Name,
-                    $"EVE UI layouts adapted to {bounds.Width}x{bounds.Height} ({stats.WindowsMoved} windows)."));
+                    $"EVE UI layouts adapted to {toW}x{toH} ({stats.WindowsMoved} windows)."));
             }
             catch (Exception ex) { Log.Write("EVE UI auto-adapt failed: " + ex.Message); }
         });

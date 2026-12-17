@@ -77,20 +77,34 @@ internal static class PopoutLayout
         UserClosed.Remove(key);
         if (Saved.TryGetValue(key, out var saved))
         {
-            if (saved.Width >= window.MinWidth && saved.Height >= window.MinHeight)
-            { window.Width = saved.Width; window.Height = saved.Height; }
-            double scale = ScaleOf(window);
-            int left = (int)Math.Round(saved.Left * scale), top = (int)Math.Round(saved.Top * scale);
-            int width = (int)Math.Round(window.Width * scale);
-            bool onScreen = Win32Host.Monitors().Select(m => m.WorkArea).Any(a =>
-                left + width > a.X + 60 && left < a.Right - 60 &&
-                top + 40 < a.Bottom && top >= a.Y - 10);
-            if (onScreen)
+            // a layout saved against another display can be garbage (NaN, absurd size, off-screen): clamp the
+            // size and fall back to the default position rather than restoring something unusable
+            if (double.IsNaN(saved.Left) || double.IsNaN(saved.Top) || double.IsNaN(saved.Width) || double.IsNaN(saved.Height))
             {
-                window.WindowStartupLocation = WindowStartupLocation.Manual;
-                window.Position = new PixelPoint(left, top);
+                Log.Write($"popout '{key}': the saved layout was unreadable, using the default position and size");
+                Saved.Remove(key);
             }
-            if (saved.Maximized) window.WindowState = WindowState.Maximized;
+            else
+            {
+                if (saved.Width >= window.MinWidth && saved.Height >= window.MinHeight)
+                {
+                    window.Width = Math.Min(saved.Width, window.MaxWidth);
+                    window.Height = Math.Min(saved.Height, window.MaxHeight);
+                }
+                double scale = ScaleOf(window);
+                int left = (int)Math.Round(saved.Left * scale), top = (int)Math.Round(saved.Top * scale);
+                int width = (int)Math.Round(window.Width * scale);
+                bool onScreen = Win32Host.Monitors().Select(m => m.WorkArea).Any(a =>
+                    left + width > a.X + 60 && left < a.Right - 60 &&
+                    top + 40 < a.Bottom && top >= a.Y - 10);
+                if (onScreen)
+                {
+                    window.WindowStartupLocation = WindowStartupLocation.Manual;
+                    window.Position = new PixelPoint(left, top);
+                }
+                else Log.Write($"popout '{key}': the saved position {left},{top} is off-screen, using the default position");
+                if (saved.Maximized) window.WindowState = WindowState.Maximized;
+            }
         }
         void Capture()
         {
@@ -121,6 +135,18 @@ internal static class PopoutLayout
     public static void Shutdown()
     {
         _shuttingDown = true;
+        foreach (var (key, window) in Live.ToArray())
+        {
+            var now = Snapshot(window);
+            if (now is not null) Saved[key] = now;
+        }
+        Save();
+    }
+
+    /// <summary>Writes the live window layout to disk now, without marking anything as closed. Called before an
+    /// update installs, because the helper closes this app without the normal shutdown path.</summary>
+    public static void Flush()
+    {
         foreach (var (key, window) in Live.ToArray())
         {
             var now = Snapshot(window);

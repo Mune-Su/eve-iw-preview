@@ -181,6 +181,13 @@ public static class ProfileStore
                     s.AlertCooldowns[kind] = Math.Clamp(s.NotifyCooldownSeconds, 0, 3600);
             s.AlertCooldownsMigrated = true;
         }
+        if (!s.EveUiAutoAdaptMigrated)
+        {
+            // v0.20.25: auto-adapt used to be on by default and rewrote EVE's layouts on display changes;
+            // existing profiles get switched off once, so nothing changes without the owner asking for it
+            s.EveUiAutoAdapt = false;
+            s.EveUiAutoAdaptMigrated = true;
+        }
         return s;
     }
 
@@ -193,6 +200,10 @@ public static class ProfileStore
         }
         catch { }
     }
+
+    /// <summary>Writes a profile to a path the user picked (the Export button). Same JSON as Save, so the
+    /// file round-trips through ProfileImportService.TryImport.</summary>
+    public static void WriteTo(string path, AppSettings settings) => File.WriteAllText(path, JsonSerializer.Serialize(settings, Options));
 
     /// <summary>Writes to a temporary file and swaps it in, so a crash or power cut in the middle of a save can never leave a half-written profile.</summary>
     private static void WriteFile(string path, string text)
