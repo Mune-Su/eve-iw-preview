@@ -161,6 +161,7 @@ public partial class SettingsWindow : Window
         FontBox.AddHandler(PointerPressedEvent, (_, _) => EnsureFonts(), RoutingStrategies.Tunnel);
         FontBox.GotFocus += (_, _) => EnsureFonts();
         LabelPositionBox.ItemsSource = Positions;
+        SwitchingModeBox.ItemsSource = new[] { "Character", "Client" };
         ActiveStyleBox.ItemsSource = BorderStyles;
         InactiveStyleBox.ItemsSource = BorderStyles;
         CharActionBox.ItemsSource = ActionTexts;
@@ -572,6 +573,8 @@ public partial class SettingsWindow : Window
         HotkeysOnlyEveBox.IsChecked = s.HotkeysOnlyInEve;
         PassThroughBox.IsChecked = s.HotkeyPassThrough;
         HotkeysInConfigBox.IsChecked = s.HotkeysInConfig;
+        SwitchingModeBox.SelectedIndex = s.SwitchingMode == AppSettings.ModeClient ? 1 : 0;
+        ApplySwitchingModeUi();
         LoadSlotGroups();
         ProfileHotkeyBox.Text = _profileHotkeys.TryGetValue(_shownProfile, out var hotkey) ? hotkey : "";
 
@@ -686,7 +689,7 @@ public partial class SettingsWindow : Window
         BuildSlotRows();
     }
 
-    /// <summary>One row per login, with its jump-to key and optional switching options. The list is as long as
+    /// <summary>One row per client, with its jump-to key and optional switching options. The list is as long as
     /// the player runs: "+ Add client" appends a row, and any row can be unticked or removed.</summary>
     private void BuildSlotRows()
     {
@@ -720,13 +723,13 @@ public partial class SettingsWindow : Window
                 IsChecked = true,
                 Margin = new Thickness(0, 14, 8, 0),
                 VerticalAlignment = VerticalAlignment.Center,
-                [ToolTip.TipProperty] = "Untick to drop this login and move the ones after it up"
+                [ToolTip.TipProperty] = "Untick to drop this client and move the ones after it up"
             };
             tick.Click += (_, _) => { if (tick.IsChecked != true) RemoveSlotRow(index); };
 
             var name = new TextBlock
             {
-                Text = "Login " + slot,
+                Text = "Client " + slot,
                 FontWeight = FontWeight.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 14, 8, 0)
@@ -756,7 +759,7 @@ public partial class SettingsWindow : Window
                 FontSize = 11,
                 Padding = new Thickness(10, 3, 10, 3),
                 Margin = new Thickness(8, 14, 0, 0),
-                [ToolTip.TipProperty] = "Drop this login and move the ones after it up"
+                [ToolTip.TipProperty] = "Drop this client and move the ones after it up"
             };
             remove.Click += (_, _) => RemoveSlotRow(index);
             Grid.SetColumn(remove, 5);
@@ -771,7 +774,7 @@ public partial class SettingsWindow : Window
             {
                 var stack = new StackPanel { Margin = new Thickness(0, 0, column < 5 ? 8 : 0, 0) };
                 var label = new SelectableTextBlock { Classes = { "fieldLabel" }, Text = title };
-                Avalonia.Automation.AutomationProperties.SetName(control, $"Login {slot}: {title}");
+                Avalonia.Automation.AutomationProperties.SetName(control, $"Client {slot}: {title}");
                 stack.Children.Add(label);
                 stack.Children.Add(control);
                 Grid.SetColumn(stack, column);
@@ -779,7 +782,7 @@ public partial class SettingsWindow : Window
             }
         }
 
-        SlotCountText.Text = rows == 1 ? "1 login" : $"{rows} logins";
+        SlotCountText.Text = rows == 1 ? "1 client" : $"{rows} clients";
     }
 
     /// <summary>Drops one row: the hotkeys and switching options of the rows after it move up a place.</summary>
@@ -3110,9 +3113,26 @@ public partial class SettingsWindow : Window
         yield return PrevDesktopBox;
     }
 
+    /// <summary>Which jump-to keys are live: only the chosen mode's card can be edited; the other is greyed out
+    /// but keeps every value, so switching back restores it exactly. The value itself is saved with the profile
+    /// through the normal Save/OK flow (TryApply).</summary>
+    private void SwitchingMode_Changed(object? sender, SelectionChangedEventArgs e)
+    {
+        if (_loading) return;
+        ApplySwitchingModeUi();
+    }
+
+    private void ApplySwitchingModeUi()
+    {
+        bool clientMode = SwitchingModeBox.SelectedIndex == 1;
+        CardSlotKeys.IsEnabled = clientMode;        // Client N keys: live only in Client mode
+        CardCharActions.IsEnabled = !clientMode;    // per-character keys: live only in Character mode
+    }
+
     /// <summary>A hotkey was recorded in a box: when another hotkey on this page already uses the same keys, one of them
     /// would silently stop working, so ask before taking it. Covers every source the app binds (characters, client rows,
-    /// cycling, profiles, desktops and pause).</summary>
+    /// cycling, profiles, desktops and pause). Two characters sharing one key is allowed in Character mode: it is
+    /// reported with an OK button and both are kept.</summary>
     private async void OnHotkeyFieldChanged(HotkeyField field)
     {
         if (_loading) return;
@@ -3121,6 +3141,18 @@ public partial class SettingsWindow : Window
         var conflict = FindHotkeyConflict(field, key);
         if (conflict is null) return;
         string owner = conflict.Value.Owner;
+
+        // character <-> character: legal (the key jumps to whichever of them is logged in), so only say so
+        if (ReferenceEquals(field, CharHotkeyBox) && _work.Characters.ContainsKey(owner))
+        {
+            Log.Debug("HOTKEY", $"'{key}' given to two characters ({owner} and {_currentCharacter}) in the settings window");
+            await Dialogs.InfoAsync(this,
+                $"'{key}' is already assigned to {owner} too. That's allowed - the key jumps to whichever of them is logged in." +
+                $"{Environment.NewLine}{Environment.NewLine}If both are logged in it won't work until you change one.",
+                "Same key for two characters");
+            return;                                 // both values are kept
+        }
+
         int answer = await Dialogs.AskAsync(this, "Hotkey already used",
             $"'{key}' is already assigned to {owner}.{Environment.NewLine}{Environment.NewLine}Replacing it removes it from {owner}.",
             "Replace", "Cancel");
@@ -3170,24 +3202,35 @@ public partial class SettingsWindow : Window
             One(PrevDesktopBox, "Previous Desktop")
         })
         {
-            if (entry is not null && entry.Value.Owner.Length > 0) yield return entry.Value;
+            if (entry is not null && entry.Value.Owner.Length > 0)
+            {
+                // only the chosen mode's jump-to keys are registered, so the greyed-out card's keys are not a conflict
+                if (ReferenceEquals(entry.Value.Box, CharHotkeyBox) && SwitchingModeBox.SelectedIndex == 1) continue;
+                yield return entry.Value;
+            }
         }
 
-        for (int i = 0; i < _slotFields.Count; i++)
+        if (SwitchingModeBox.SelectedIndex == 1)      // Client mode: the client rows speak, the character entries don't
         {
-            var entry = One(_slotFields[i], "Login " + (i + 1));
-            if (entry is not null) yield return entry.Value;
+            for (int i = 0; i < _slotFields.Count; i++)
+            {
+                var entry = One(_slotFields[i], "Client " + (i + 1));
+                if (entry is not null) yield return entry.Value;
+            }
         }
 
         // characters other than the one on screen (its box above speaks for it)
-        foreach (var pair in _work.Characters)
+        if (SwitchingModeBox.SelectedIndex != 1)      // Character mode
         {
-            if (!AppSettings.IsCharacterKey(pair.Key)) continue;
-            if (pair.Key.Equals(_currentCharacter ?? "\0", StringComparison.OrdinalIgnoreCase)) continue;
-            string key = pair.Value.Hotkey;
-            if (key.Length == 0) continue;
-            string name = pair.Key;
-            yield return (null, name, key, () => _work.Characters[name].Hotkey = "");
+            foreach (var pair in _work.Characters)
+            {
+                if (!AppSettings.IsCharacterKey(pair.Key)) continue;
+                if (pair.Key.Equals(_currentCharacter ?? "\0", StringComparison.OrdinalIgnoreCase)) continue;
+                string key = pair.Value.Hotkey;
+                if (key.Length == 0) continue;
+                string name = pair.Key;
+                yield return (null, name, key, () => _work.Characters[name].Hotkey = "");
+            }
         }
 
         // profile hotkeys other than the one on screen
@@ -3206,7 +3249,7 @@ public partial class SettingsWindow : Window
             foreach (var pair in active.Hotkeys)
             {
                 if (!int.TryParse(pair.Key, out int slot) || slot < 1 || pair.Value.Length == 0) continue;
-                yield return (null, $"Login {slot} of group “{active.Name}”", pair.Value, () => active.Hotkeys.Remove(pair.Key));
+                yield return (null, $"Client {slot} of group “{active.Name}”", pair.Value, () => active.Hotkeys.Remove(pair.Key));
             }
         }
     }
@@ -3918,6 +3961,7 @@ public partial class SettingsWindow : Window
         _work.HotkeysOnlyInEve = HotkeysOnlyEveBox.IsChecked == true;
         _work.HotkeyPassThrough = PassThroughBox.IsChecked == true;
         _work.HotkeysInConfig = HotkeysInConfigBox.IsChecked == true;
+        _work.SwitchingMode = SwitchingModeBox.SelectedIndex == 1 ? AppSettings.ModeClient : AppSettings.ModeCharacter;
         CommitSlotGroup();
 
         _work.AutoMinimiseInactive = AutoMinBox.IsChecked == true;

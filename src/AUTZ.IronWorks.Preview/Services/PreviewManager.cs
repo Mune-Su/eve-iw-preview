@@ -2032,17 +2032,47 @@ public sealed class PreviewManager : IDisposable
         Register(_settings.CycleLoginForwardHotkey, "Next login screen", () => Cycle(1, true));
         Register(_settings.CycleLoginBackHotkey, "Previous login screen", () => Cycle(-1, true));
 
-        foreach (var pair in _settings.Characters)
+        // only the chosen mode's jump-to keys are registered; the other mode's keys stay saved in the profile
+        if (_settings.SwitchingMode == AppSettings.ModeClient)
         {
-            string name = pair.Key;
-            if (!AppSettings.IsCharacterKey(name)) continue;
-            Register(pair.Value.Hotkey, name, () => ActivateCharacter(name));
+            foreach (var pair in _settings.ActiveSlotHotkeys())        // the client-hotkey group in use
+            {
+                if (!int.TryParse(pair.Key, out int slot) || slot < 1) continue;
+                Register(pair.Value, "Client " + slot, () => ActivateSlot(slot));
+            }
         }
-
-        foreach (var pair in _settings.ActiveSlotHotkeys())            // the client-hotkey group in use
+        else
         {
-            if (!int.TryParse(pair.Key, out int slot) || slot < 1) continue;
-            Register(pair.Value, "Client " + slot, () => ActivateSlot(slot));
+            // Character mode: the same key may be given to several characters. Windows only accepts one
+            // registration per key, so a shared key is registered once and works out which character it means
+            // when it is pressed (and says so when two of them are logged in at once).
+            var shared = new List<(string Key, List<string> Names)>();
+            foreach (var pair in _settings.Characters)
+            {
+                string name = pair.Key;
+                if (!AppSettings.IsCharacterKey(name)) continue;
+                string key = pair.Value.Hotkey;
+                if (string.IsNullOrWhiteSpace(key)) continue;
+                int at = -1;
+                for (int g = 0; g < shared.Count; g++)
+                    if (HotkeyParser.SameKeys(key, shared[g].Key)) { at = g; break; }
+                if (at < 0) shared.Add((key, new List<string> { name }));
+                else shared[at].Names.Add(name);
+            }
+            foreach (var group in shared)
+            {
+                if (group.Names.Count == 1)
+                {
+                    string only = group.Names[0];
+                    Register(group.Key, only, () => ActivateCharacter(only));
+                }
+                else
+                {
+                    string owner = string.Join(", ", group.Names);
+                    var names = group.Names;
+                    Register(group.Key, owner, () => ActivateCharacterShared(group.Key, names));
+                }
+            }
         }
 
         Register(_state.NextDesktopHotkey, "Next desktop", () => SwitchDesktop(1));
@@ -2293,6 +2323,36 @@ public sealed class PreviewManager : IDisposable
         }
         Log.Debug("SWITCH", $"character hotkey -> '{name}'");
         if (!SwitchTo(client, out string how)) Log.Write($"Hotkey switch to '{name}' failed ({how})");
+    }
+
+    /// <summary>true while the "two characters share this key" warning is on screen, so key repeat can't stack dialogs.</summary>
+    private bool _ambiguousKeyWarningOpen;
+    /// <summary>A jump-to key given to several characters. It works only while exactly one of them is logged in;
+    /// two logged-in characters with the same key is ambiguous, so it switches nothing and warns - on every press,
+    /// so the dead key can't be mistaken for a working one.</summary>
+    private async void ActivateCharacterShared(string key, IReadOnlyList<string> names)
+    {
+        var logged = CurrentClients()
+            .Where(c => names.Any(n => n.Equals(c.CharacterName, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+        if (logged.Count == 1)
+        {
+            Log.Debug("SWITCH", $"character hotkey '{key}' -> '{logged[0].CharacterName}'");
+            if (!SwitchTo(logged[0], out string how)) Log.Write($"Hotkey switch to '{logged[0].CharacterName}' failed ({how})");
+            return;
+        }
+        if (logged.Count == 0)
+        {
+            Log.Debug("SWITCH", $"character hotkey '{key}': none of {string.Join(", ", names)} is logged in");
+            return;
+        }
+
+        string who = string.Join(" and ", logged.Select(c => c.CharacterName));
+        Log.Write($"Hotkey '{key}' did nothing: {who} are both logged in and both use it - change one of them in Configuration.");
+        if (_ambiguousKeyWarningOpen) return;           // the warning from the previous press is still up
+        _ambiguousKeyWarningOpen = true;
+        try { await Dialogs.InfoAsync(null, $"This key won't work until it's fixed: {who} are both logged in and both use '{key}'.", "Ambiguous hotkey"); }
+        finally { _ambiguousKeyWarningOpen = false; }
     }
 
     /// <summary>Hotkey for "client N": the client in place N of the client order (login screens count too).</summary>

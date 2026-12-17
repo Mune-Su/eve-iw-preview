@@ -1,5 +1,12 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.26 - Character and client switching modes
+- New "Switching mode" drop-down at the top of Hotkey Options: Character (the default) or Client. Character mode binds a jump-to key per character; Client mode binds the Client 1, Client 2… keys. Only the chosen mode's keys are registered and only its card can be edited — the other card is greyed out but every setting in it stays saved, so switching back restores it exactly.
+- The same jump-to key may now be given to several characters. It is registered once and jumps to whichever of them is logged in. If two of them are logged in at the same time, pressing it does nothing and a warning says the key won't work until it's fixed — shown on every press, so a dead key can't be mistaken for a working one.
+- The settings window tells you when you give a character a key another character already has: "'F6' is already assigned to PILOT03 too. That's allowed…" with an OK button, and both keep the key.
+- Next / Previous Client cycling works the same in both modes, and so do the switching actions (maximise, minimise, inherit from character) — only jump-to keys change.
+- "Login N" is now "Client N" in the per-client hotkey rows: row label, row count and tooltips. Login screen terminology (Next Login Screen keys, login-screen thumbnails) stays where it means the actual login screen.
+- Existing profiles start in Character mode; any Client N keys they already had are saved but turned off until you switch the mode.
 ## v0.20.25 - EVE UI tools, templates, alert sound fix
 - Fixed: your chosen alert sound never played. Every sound failed to open with "MCI error 266" and the built-in chime answered for it instead — so "Test plays fine" was really the chime. Sounds now play on a dedicated thread that Windows' media player accepts, and the file you picked is the file you hear.
 - The EVE UI page is now owner-only (it needs the admin key, like the Admin page) and has its own "Enable EVE UI tools" switch, off until you turn it on. Nothing on that page runs before both are on.

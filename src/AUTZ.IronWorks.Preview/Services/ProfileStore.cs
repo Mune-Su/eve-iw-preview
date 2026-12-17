@@ -188,6 +188,9 @@ public static class ProfileStore
             s.EveUiAutoAdapt = false;
             s.EveUiAutoAdaptMigrated = true;
         }
+        // v0.20.26 SwitchingMode needs no migration: an old profile simply deserializes the default
+        // (Character), which is where everyone starts. Any Client N keys it already has stay saved in
+        // the profile and are just not registered until the mode is switched back to Client.
         return s;
     }
 

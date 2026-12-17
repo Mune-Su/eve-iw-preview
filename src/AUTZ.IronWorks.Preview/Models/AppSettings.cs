@@ -190,6 +190,11 @@ public sealed class AppSettings
     public int HideDelayMs { get; set; } = 500;
 
     // ----- hotkeys and cycling -----
+    /// <summary>Which jump-to keys are registered: ModeCharacter = per-character keys (the same key may be given
+    /// to several characters; it jumps to whichever is logged in), ModeClient = the "Client N" keys. The inactive
+    /// mode's settings stay saved in the profile but are not registered. No migration: old profiles deserialize
+    /// the default (Character), which is the intended starting point for everyone.</summary>
+    public string SwitchingMode { get; set; } = ModeCharacter;
     public string CycleForwardHotkey { get; set; } = "Ctrl+Alt+Right";
     public string CycleBackHotkey { get; set; } = "Ctrl+Alt+Left";
     /// <summary>Next / previous login screen. These only go to clients that aren't logged in yet.</summary>
