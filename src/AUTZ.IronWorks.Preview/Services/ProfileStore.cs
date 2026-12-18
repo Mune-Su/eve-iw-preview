@@ -181,13 +181,6 @@ public static class ProfileStore
                     s.AlertCooldowns[kind] = Math.Clamp(s.NotifyCooldownSeconds, 0, 3600);
             s.AlertCooldownsMigrated = true;
         }
-        if (!s.EveUiAutoAdaptMigrated)
-        {
-            // v0.20.25: auto-adapt used to be on by default and rewrote EVE's layouts on display changes;
-            // existing profiles get switched off once, so nothing changes without the owner asking for it
-            s.EveUiAutoAdapt = false;
-            s.EveUiAutoAdaptMigrated = true;
-        }
         // v0.20.26 SwitchingMode needs no migration: an old profile simply deserializes the default
         // (Character), which is where everyone starts. Any Client N keys it already has stay saved in
         // the profile and are just not registered until the mode is switched back to Client.

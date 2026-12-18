@@ -131,18 +131,6 @@ public sealed class AppSettings
     public List<SavedLayout> Layouts { get; set; } = new();
     /// <summary>The screen area thumbnails are arranged inside (physical pixels). Null = none set.</summary>
     public ScreenRegion? ThumbRegion { get; set; }
-    /// <summary>After a display resolution change (or the last client logging out), rescale EVE's saved window
-    /// layouts to the new resolution automatically - only ever while no EVE client is running. Off by default
-    /// (v0.20.25: it used to rewrite layouts on its own); existing profiles are switched off once by Migrate.</summary>
-    public bool EveUiAutoAdapt { get; set; } = false;
-    /// <summary>Set once existing profiles have had EveUiAutoAdapt switched off.</summary>
-    public bool EveUiAutoAdaptMigrated { get; set; } = false;
-    /// <summary>The owner's switch for the EVE UI tools page: when off, copying and adapting are disabled.</summary>
-    public bool EveUiToolsEnabled { get; set; } = false;
-    /// <summary>Manual display override for "Adapt layouts" (a \\.\DISPLAYn device name). Empty = automatic.</summary>
-    public string EveUiAdaptDisplay { get; set; } = "";
-    /// <summary>Which display EVE's window was last seen on, recorded while a client runs. Empty = unknown.</summary>
-    public string EveUiLastDisplay { get; set; } = "";
 
     // ----- appearance -----
     /// <summary>How solid the thumbnails are (10-100). 60 = a bit see-through.</summary>
@@ -545,6 +533,15 @@ public sealed class AppState
     public List<string> DisabledClients { get; set; } = new();
     /// <summary>Client key -> the name last seen for it, so the menu can list clients that are closed.</summary>
     public Dictionary<string, string> ClientLabels { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The owner's one-time account sort (EVE UI page): account id (the core_user_&lt;id&gt;.dat file) ->
+    /// the character ids (core_char_&lt;id&gt;.dat) that belong to it. EVE stores no character-to-account link on
+    /// disk, so this is sorted by hand and kept; a character no account claims yet is simply absent, and new
+    /// accounts or characters stay unsorted until the owner sorts them too.</summary>
+    public Dictionary<long, List<long>> EveAccountMap { get; set; } = new();
+    /// <summary>Character id -> name, learned from ESI once and kept on this PC so the EVE UI page can show names
+    /// without asking ESI every open (and works offline). Refresh on that page is the one deliberate re-check,
+    /// for a character that has been renamed.</summary>
+    public Dictionary<long, string> EveCharacterNames { get; set; } = new();
 
     /// <summary>Performance options. All off until switched on.</summary>
     public PerformanceSettings Performance { get; set; } = new();

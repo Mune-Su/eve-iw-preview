@@ -25,10 +25,14 @@ internal static class EveSettingsService
     /// <summary>One character's settings file.</summary>
     public sealed record CharFile(string Path, long CharacterId, long Size, DateTime LastWrite);
 
-    /// <summary>One backup we took before overwriting a target.</summary>
-    public sealed record Backup(string Path, long CharacterId, string ProfileName, DateTime Taken, long Size);
+    /// <summary>One account's settings file (core_user_&lt;id&gt;.dat - the file EVE keeps per logged-in account).</summary>
+    public sealed record UserFile(string Path, long AccountId, long Size, DateTime LastWrite);
+
+    /// <summary>One backup we took before overwriting or deleting a file. IsAccount = it is a core_user backup.</summary>
+    public sealed record Backup(string Path, long Id, string ProfileName, DateTime Taken, long Size, bool IsAccount);
 
     private const string CharPrefix = "core_char_";
+    private const string UserPrefix = "core_user_";
 
     public static string EveRoot =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "CCP", "EVE");
@@ -91,13 +95,34 @@ internal static class EveSettingsService
         return list.OrderByDescending(c => c.LastWrite).ToList();
     }
 
-    /// <summary>The backups we have taken, newest first. Name: core_char_&lt;id&gt;_&lt;timestamp&gt;_&lt;profile folder&gt;.dat</summary>
+    /// <summary>Every core_user file in a settings folder, most recently used first.</summary>
+    public static IReadOnlyList<UserFile> ListAccounts(ProfileFolder folder)
+    {
+        var list = new List<UserFile>();
+        foreach (var file in SafeFiles(folder.Path, UserPrefix + "*.dat"))
+        {
+            string stem = Path.GetFileNameWithoutExtension(file);          // core_user_123456789
+            string raw = stem[UserPrefix.Length..];
+            if (!long.TryParse(raw, out long id) || id <= 0) continue;
+            try
+            {
+                var info = new FileInfo(file);
+                list.Add(new UserFile(file, id, info.Length, info.LastWriteTime));
+            }
+            catch { }
+        }
+        return list.OrderByDescending(a => a.LastWrite).ToList();
+    }
+
+    /// <summary>The backups we have taken, newest first. Only one is kept per file (per character and per account):
+    /// anything older - including the pile earlier versions left behind - is removed here. Name:
+    /// &lt;core_char_ or core_user_&gt;&lt;id&gt;_&lt;timestamp&gt;_&lt;profile folder&gt;.dat</summary>
     public static IReadOnlyList<Backup> ListBackups()
     {
         var list = new List<Backup>();
-        foreach (var file in SafeFiles(BackupFolder, "core_char_*.dat"))
+        foreach (var (file, isAccount) in PrefixedFiles(CharPrefix, "core_user_*.dat"))
         {
-            string raw = Path.GetFileName(file)[CharPrefix.Length..];
+            string raw = Path.GetFileName(file)[(isAccount ? UserPrefix : CharPrefix).Length..];
             int first = raw.IndexOf('_');
             int last = raw.LastIndexOf('_');
             if (first <= 0 || last <= first) continue;
@@ -106,28 +131,52 @@ internal static class EveSettingsService
             try
             {
                 var info = new FileInfo(file);
-                list.Add(new Backup(file, id, profile, info.LastWriteTime, info.Length));
+                list.Add(new Backup(file, id, profile, info.LastWriteTime, info.Length, isAccount));
             }
             catch { }
         }
-        return list.OrderByDescending(b => b.Taken).ToList();
+        // one backup per file: the newest of each id stays, every older twin goes (a file we can't parse the
+        // name of is left alone - better than guessing at a delete)
+        var keep = new Dictionary<(long Id, bool IsAccount), Backup>();
+        foreach (var backup in list.OrderByDescending(b => b.Taken))
+            if (keep.ContainsKey((backup.Id, backup.IsAccount))) TryDelete(backup.Path);
+            else keep[(backup.Id, backup.IsAccount)] = backup;
+        return keep.Values.OrderByDescending(b => b.Taken).ToList();
     }
 
-    /// <summary>Copies a character file into the backup folder under its canonical name
-    /// (core_char_&lt;id&gt;_&lt;timestamp&gt;_&lt;profile folder&gt;.dat) and returns the backup path.
-    /// ListBackups/Restore parse that name back apart.</summary>
-    public static string BackupFile(string targetPath, long characterId)
+    /// <summary>Every core_char file in the backup folder, then every core_user file, each tagged with its kind.</summary>
+    private static IEnumerable<(string Path, bool IsAccount)> PrefixedFiles(string prefix, string otherPattern)
+    {
+        foreach (var file in SafeFiles(BackupFolder, prefix + "*.dat")) yield return (file, false);
+        foreach (var file in SafeFiles(BackupFolder, otherPattern)) yield return (file, true);
+    }
+
+    /// <summary>Copies a file into the backup folder under its own name plus a timestamp
+    /// (core_char_&lt;id&gt;_&lt;timestamp&gt;_&lt;profile folder&gt;.dat) and returns the backup path. Only one
+    /// backup per file is kept: every older backup of the same id is deleted, so the slot always holds the state
+    /// right before the last write. ListBackups/Restore parse that name back apart.</summary>
+    public static string BackupFile(string targetPath, long id)
     {
         Directory.CreateDirectory(BackupFolder);
         string stamp = DateTime.Now.ToString("yyyyMMddHHmmssfff");
         string profile = new DirectoryInfo(Path.GetDirectoryName(targetPath)!).Name;
-        string dest = Path.Combine(BackupFolder, $"{CharPrefix}{characterId}_{stamp}_{profile}.dat");
+        string stem = Path.GetFileNameWithoutExtension(targetPath);            // core_char_123 / core_user_456
+        string dest = Path.Combine(BackupFolder, $"{stem}_{stamp}_{profile}.dat");
         File.Copy(targetPath, dest, overwrite: true);
+        foreach (string old in SafeFiles(BackupFolder, stem + "_*.dat"))       // same id only: the "_" after it
+            if (!old.Equals(dest, StringComparison.OrdinalIgnoreCase)) TryDelete(old);   // keeps core_char_1234 out
         return dest;
     }
 
-    /// <summary>What happened to one target.</summary>
-    public sealed record CopyResult(long CharacterId, bool Ok, string Message);
+    /// <summary>Deletes a file, ignoring a failure (a locked backup must not fail the write it was taken for).</summary>
+    private static void TryDelete(string path)
+    {
+        try { File.Delete(path); }
+        catch (Exception ex) { Log.Debug("EVEUI", "old backup not removed: " + ex.GetType().Name); }
+    }
+
+    /// <summary>What happened to one target (the id is a character id or an account id, depending on the call).</summary>
+    public sealed record CopyResult(long Id, bool Ok, string Message);
 
     /// <summary>Copies the source character's file over each target's own file. Every target is backed up first and
     /// the copy is hash-verified. The caller must have checked that no EVE client is running.</summary>
@@ -146,49 +195,138 @@ internal static class EveSettingsService
                 results.Add(new CopyResult(id, false, "no settings file yet - log this character in once first"));
                 continue;
             }
-            try
-            {
-                BackupFile(targetPath, id);                 // back the target up before it is overwritten
-
-                File.Copy(source.Path, targetPath, overwrite: true);
-                if (Hash(targetPath) != sourceHash)
-                    throw new IOException("the copied file does not match the source");
-                results.Add(new CopyResult(id, true, "copied"));
-                Log.Debug("EVEUI", $"UI profile copied: {source.CharacterId} -> {id}");
-            }
-            catch (Exception ex)
-            {
-                Log.Write($"EVE settings copy to {id} failed: {ex.Message}");
-                results.Add(new CopyResult(id, false, ex.Message));
-            }
+            results.Add(CopyOne(source.Path, sourceHash, targetPath, id, "character"));
         }
         return results;
     }
 
-    /// <summary>Puts a backup back over the character file it came from (the current file is backed up first).
-    /// The caller must have checked that no EVE client is running.</summary>
+    /// <summary>Copies one account's core_user file over each target account's own file - the account half of the
+    /// copy page. Backed up first, hash-verified. The caller must have checked that no EVE client is running.</summary>
+    public static IReadOnlyList<CopyResult> CopyAccountsToTargets(ProfileFolder folder, long sourceAccountId, IEnumerable<long> targetIds)
+    {
+        var results = new List<CopyResult>();
+        string sourcePath = Path.Combine(folder.Path, UserPrefix + sourceAccountId + ".dat");
+        if (!File.Exists(sourcePath)) return [new CopyResult(sourceAccountId, false, "the account's settings file is gone")];
+        string sourceHash = Hash(sourcePath);
+        Directory.CreateDirectory(BackupFolder);
+
+        foreach (long id in targetIds.Distinct())
+        {
+            if (id == sourceAccountId) { results.Add(new CopyResult(id, false, "that is the source account")); continue; }
+            string targetPath = Path.Combine(folder.Path, UserPrefix + id + ".dat");
+            if (!File.Exists(targetPath))
+            {
+                results.Add(new CopyResult(id, false, "no settings file yet - log into that account once first"));
+                continue;
+            }
+            results.Add(CopyOne(sourcePath, sourceHash, targetPath, id, "account"));
+        }
+        return results;
+    }
+
+    /// <summary>One verified copy: back the target up, overwrite it, then compare hashes.</summary>
+    private static CopyResult CopyOne(string sourcePath, string sourceHash, string targetPath, long id, string what)
+    {
+        try
+        {
+            BackupFile(targetPath, id);                     // back the target up before it is overwritten
+            File.Copy(sourcePath, targetPath, overwrite: true);
+            if (Hash(targetPath) != sourceHash)
+                throw new IOException("the copied file does not match the source");
+            Log.Debug("EVEUI", $"{what} settings copied: {id}");
+            return new CopyResult(id, true, "copied");
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"EVE {what} settings copy to {id} failed: {ex.Message}");
+            return new CopyResult(id, false, ex.Message);
+        }
+    }
+
+    /// <summary>Removes a departed character's settings file completely: no backup of it is kept anywhere - not
+    /// even one an earlier copy took - and if the character logs in again, CCP creates a brand-new file. The
+    /// caller must have checked that no EVE client is running (EVE rewrites these files at logout).</summary>
+    public static CopyResult DeleteCharacterFile(ProfileFolder folder, long characterId)
+    {
+        try
+        {
+            string path = Path.Combine(folder.Path, CharPrefix + characterId + ".dat");
+            bool hadFile = File.Exists(path);
+            if (hadFile) File.Delete(path);
+            int purged = 0;                                     // backups of a removed character go too
+            foreach (string old in SafeFiles(BackupFolder, CharPrefix + characterId + "_*.dat"))
+            {
+                TryDelete(old);
+                if (!File.Exists(old)) purged++;
+            }
+            if (!hadFile && purged == 0) return new CopyResult(characterId, false, "no settings file in this folder");
+            Log.Debug("EVEUI", $"character settings file removed for good: {characterId} (file: {hadFile}, backups: {purged})");
+            return new CopyResult(characterId, true, "deleted");
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"EVE settings delete for {characterId} failed: {ex.Message}");
+            return new CopyResult(characterId, false, ex.Message);
+        }
+    }
+
+    /// <summary>The private account code the app already uses for a running client (ClientDiagnostics reads it from
+    /// the launcher's LauncherData argument, which is base64 of "eve-online:tranquility::&lt;account id&gt;:").
+    /// Recomputed here from the core_user file name so an account can be matched to the character it last showed
+    /// (State.ClientLabels) without a client running. The code is salted and never stored.</summary>
+    public static string AccountSignature(long accountId)
+    {
+        string launcherData = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes($"eve-online:tranquility::{accountId}:"));
+        return Log.ArgCode(launcherData);
+    }
+
+    /// <summary>Puts a backup back over the file it came from (the current file is backed up first; if the file was
+    /// deleted, the backup simply becomes the file again). The caller must have checked that no EVE client is running.</summary>
     public static CopyResult Restore(Backup backup)
     {
         try
         {
             var folders = FindProfileFolders();
-            // the folder the backup came from, or the first folder that still has this character's file
+            string prefix = backup.IsAccount ? UserPrefix : CharPrefix;
+            // the folder the backup came from, or the first folder that still has this file
             ProfileFolder? folder = folders.FirstOrDefault(f => f.Name == backup.ProfileName)
-                                   ?? folders.FirstOrDefault(f => File.Exists(Path.Combine(f.Path, CharPrefix + backup.CharacterId + ".dat")));
-            if (folder is null) return new CopyResult(backup.CharacterId, false, "the profile folder is gone");
-            string targetPath = Path.Combine(folder.Path, CharPrefix + backup.CharacterId + ".dat");
-            if (!File.Exists(targetPath)) return new CopyResult(backup.CharacterId, false, "the character's settings file is gone");
+                                   ?? folders.FirstOrDefault(f => File.Exists(Path.Combine(f.Path, prefix + backup.Id + ".dat")));
+            if (folder is null) return new CopyResult(backup.Id, false, "the profile folder is gone");
+            string targetPath = Path.Combine(folder.Path, prefix + backup.Id + ".dat");
 
-            BackupFile(targetPath, backup.CharacterId);     // the file about to be replaced is backed up first
-            File.Copy(backup.Path, targetPath, overwrite: true);
-            Log.Debug("EVEUI", $"settings restored for {backup.CharacterId} from {Path.GetFileName(backup.Path)}");
-            return new CopyResult(backup.CharacterId, true, "restored");
+            if (File.Exists(targetPath))
+            {
+                // there is only one backup slot per file, so the backup being restored has to survive the new
+                // backup: stage it aside first, then back the current file up (which clears the slot), then write.
+                string staged = Path.Combine(Path.GetTempPath(), $"eve-iw-restore-{Guid.NewGuid():N}.dat");
+                File.Copy(backup.Path, staged, overwrite: true);
+                try
+                {
+                    BackupFile(targetPath, backup.Id);      // the file about to be replaced is backed up first
+                    CopyVerified(staged, targetPath, backup.Id, "restored");
+                }
+                finally { TryDelete(staged); }
+            }
+            else                                            // the file was deleted: the backup becomes it again
+            {
+                CopyVerified(backup.Path, targetPath, backup.Id, "restored");
+            }
+            Log.Debug("EVEUI", $"settings restored for {backup.Id} from {Path.GetFileName(backup.Path)}");
+            return new CopyResult(backup.Id, true, "restored");
         }
         catch (Exception ex)
         {
             Log.Write($"EVE settings restore failed: {ex.Message}");
-            return new CopyResult(backup.CharacterId, false, ex.Message);
+            return new CopyResult(backup.Id, false, ex.Message);
         }
+    }
+
+    /// <summary>Copies a file and checks the copy by hash; throws when they don't match.</summary>
+    private static void CopyVerified(string from, string to, long id, string what)
+    {
+        string expected = Hash(from);
+        File.Copy(from, to, overwrite: true);
+        if (Hash(to) != expected) throw new IOException($"the copied {what} file does not match its source ({id})");
     }
 
     /// <summary>Character name -> id, through public ESI (one call for every name). Names EVE doesn't know are left out.</summary>
@@ -220,6 +358,72 @@ internal static class EveSettingsService
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex) { Log.Debug("EVEUI", "character id lookup failed: " + ex.GetType().Name); }
+        return found;
+    }
+
+    /// <summary>Character id -> name, through public ESI (one call for up to 100 ids). Ids ESI doesn't know are
+    /// left out. The other direction of <see cref="ResolveIdsAsync"/> - used to name the settings files on the
+    /// EVE UI page, which only know their id.</summary>
+    public static async Task<Dictionary<long, string>> ResolveNamesAsync(IEnumerable<long> ids, CancellationToken ct)
+    {
+        var wanted = ids.Where(i => i > 0).Distinct().ToArray();
+        var found = new Dictionary<long, string>();
+        if (wanted.Length == 0) return found;
+        try
+        {
+            using var http = new HttpClient(new HttpClientHandler { AutomaticDecompression = DecompressionMethods.All })
+            {
+                Timeout = TimeSpan.FromSeconds(10)
+            };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("EVE-IW-Preview/" + AppInfo.Version);
+            for (int start = 0; start < wanted.Length; start += 100)          // ESI's limit per request
+            {
+                var chunk = wanted[start..Math.Min(start + 100, wanted.Length)];
+                foreach (var pair in await PostNamesAsync(http, chunk, ct))
+                    found[pair.Key] = pair.Value;
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) { Log.Debug("EVEUI", "character name lookup failed: " + ex.GetType().Name); }
+        return found;
+    }
+
+    /// <summary>One batch to ESI. ESI answers 404 for a whole request containing any id it doesn't know, so a
+    /// rejected batch is asked again one id at a time: an unknown id then simply drops out and every other
+    /// character still gets its name. A failure that isn't an HTTP answer (no network, timeout) is not retried -
+    /// every id would fail the same way.</summary>
+    private static async Task<Dictionary<long, string>> PostNamesAsync(HttpClient http, long[] ids, CancellationToken ct)
+    {
+        try { return await PostNamesOnce(http, ids, ct); }
+        catch (HttpRequestException ex) when (ex.StatusCode is not null && ids.Length > 1) { }
+
+        var found = new Dictionary<long, string>();
+        foreach (long id in ids)
+        {
+            try { foreach (var pair in await PostNamesOnce(http, [id], ct)) found[pair.Key] = pair.Value; }
+            catch (HttpRequestException) { }               // this id is unknown to ESI (404): it stays unnamed
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (TaskCanceledException) { break; }       // timeout - the network is gone, stop asking
+        }
+        return found;
+    }
+
+    /// <summary>POSTs ids to ESI's universe/names and returns id -> name.</summary>
+    private static async Task<Dictionary<long, string>> PostNamesOnce(HttpClient http, long[] ids, CancellationToken ct)
+    {
+        var found = new Dictionary<long, string>();
+        using var content = new StringContent(JsonSerializer.Serialize(ids), System.Text.Encoding.UTF8);
+        content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("application/json");
+        using var response = await http.PostAsync("https://esi.evetech.net/latest/universe/names/", content, ct);
+        response.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+        if (doc.RootElement.ValueKind != JsonValueKind.Array) return found;
+        foreach (var row in doc.RootElement.EnumerateArray())
+        {
+            if (!row.TryGetProperty("id", out var id) || id.ValueKind != JsonValueKind.Number) continue;
+            if (!row.TryGetProperty("name", out var name) || name.ValueKind != JsonValueKind.String) continue;
+            found[id.GetInt64()] = name.GetString() ?? "";
+        }
         return found;
     }
 

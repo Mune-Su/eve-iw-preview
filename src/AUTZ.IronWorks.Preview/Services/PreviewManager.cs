@@ -93,7 +93,6 @@ public sealed class PreviewManager : IDisposable
     private bool _scanDirty = true;                    // true = the next scan must redo the whole layout even if no client changed
     private static readonly TimeSpan IdleScan = TimeSpan.FromSeconds(3);                // scan interval while no EVE client is open
     private IReadOnlyList<EveClientWindow> _clients = Array.Empty<EveClientWindow>();
-    private bool _eveHadClients;                       // so the last client logging out can trigger a UI layout adapt
     private Dictionary<nint, string> _loginAssign = new();   //  login screen -> the saved character whose place it holds
     private Dictionary<nint, int> _slots = new();            //  client -> its numbered place (Saved / Manual order keep a closed client's place free)
     private SettingsWindow? _settingsWindow;
@@ -223,7 +222,6 @@ public sealed class PreviewManager : IDisposable
         {
             _displayTimer.Stop();
             RecoverOffscreen(false);
-            AutoAdaptEveLayouts(0);                     // resolution changed: fit EVE's saved window layouts to it
         };
         _refreshSoonTimer.Tick += (_, _) =>
         {
@@ -325,20 +323,28 @@ public sealed class PreviewManager : IDisposable
         Scan();
     }
 
-    /// <summary>The regular client scan. If nothing changed, it only keeps the focus state up to date.</summary>
+    /// <summary>The regular client scan. With the switcher off it only discovers clients and remembers which
+    /// character each account showed (pure observation: window titles only, nothing is ever sent to EVE) - the
+    /// EVE UI page's account-sort pre-fill needs those labels, and it must not depend on the switcher being on.
+    /// If nothing changed, it only keeps the focus state up to date.</summary>
     private void Scan()
     {
-        if (!_state.SwitcherEnabled)
-        {
-            Log.Trace("SCAN", "skipped: switcher disabled");
-            return;
-        }
         Log.Trace("SCAN", $"begin: dirty={_scanDirty}; previous={_lastScan.Count}; interval={_scanTimer.Interval.TotalMilliseconds:0}ms");
         var found = _eve.FindClients();
         Log.Trace("SCAN", $"windows enumerated: {found.Count} EVE client(s)");
         _watcher.WatchProcesses(_eve.ClientProcessIds);       // title changes are only watched inside the EVE processes
         _allClients = found;
         RememberClientLabels(found);
+        if (!_state.SwitcherEnabled)
+        {
+            // everything the switcher actually does stays off: no layout, no popups, no hotkeys. Keep the pace up
+            // while a client is open (a login has to be noticed within seconds) and slow down when none is.
+            Log.Trace("SCAN", "switcher disabled: clients remembered only");
+            var wanted = TimeSpan.FromMilliseconds(Math.Clamp(_settings.RefreshMilliseconds, 500, 10000));
+            if (found.Count == 0 && wanted < IdleScan) wanted = IdleScan;
+            if (_scanTimer.Interval != wanted) _scanTimer.Interval = wanted;
+            return;
+        }
         var raw = EnabledOnly(found);                         // clients switched off under Disable Switcher are left alone
 
         if (!_scanDirty && SameClients(raw, _lastScan))
@@ -351,7 +357,6 @@ public sealed class PreviewManager : IDisposable
         _scanDirty = false;
         _lastScan = raw;
 
-        RememberEveDisplay(raw);                        // which display "Adapt layouts" should target
         _clients = OrderClients(raw);                   // the client order: opening order, or the saved / manual order
         if (Log.Verbose || Log.DebugToMain)
         {
@@ -371,12 +376,6 @@ public sealed class PreviewManager : IDisposable
         }
         _clientSnap = _clientHandles.ToArray();
         var live = _clients.ToDictionary(c => c.Handle);
-
-        // the last EVE client just went away: its settings files are written for the last time now, so the saved
-        // window layouts can be fitted to this display (a short delay lets the client's own writes settle)
-        bool eveRunning = _allClients.Count > 0;
-        if (_eveHadClients && !eveRunning) AutoAdaptEveLayouts(2500);
-        _eveHadClients = eveRunning;
 
         foreach (nint stale in _inherit.Keys.Where(h => !live.ContainsKey(h)).ToList()) _inherit.Remove(stale);
         foreach (nint gone in _everFocused.Where(h => !live.ContainsKey(h)).ToList()) _everFocused.Remove(gone);
@@ -921,57 +920,6 @@ public sealed class PreviewManager : IDisposable
             _displayTimer.Stop();
             _displayTimer.Start();
         }));
-    }
-
-    // ---------- EVE UI layout adaptation (resolution changes) ----------
-
-    public void SetEveUiAutoAdapt(bool on) => Persist(s => s.EveUiAutoAdapt = on);
-
-    public void SetEveUiToolsEnabled(bool on) => Persist(s => s.EveUiToolsEnabled = on);
-
-    public void SetEveUiAdaptDisplay(string device) => Persist(s => s.EveUiAdaptDisplay = device ?? "");
-
-    /// <summary>Remembers which display EVE's window is on, so "Adapt layouts" targets it instead of the
-    /// primary display. Recorded while clients run - once they are gone their windows are, too.</summary>
-    private void RememberEveDisplay(IReadOnlyList<EveClientWindow> clients)
-    {
-        foreach (var c in clients)
-        {
-            if (c.IsLoginScreen) continue;
-            string name = Win32Host.ScreenNameOf(c.Handle);
-            if (name.Length == 0 || name == "?" || name == _settings.EveUiLastDisplay) return;
-            Log.Debug("EVEUI", $"EVE window is on {name} - remembered as the adapt target");
-            Persist(s => s.EveUiLastDisplay = name);
-            return;
-        }
-    }
-
-    /// <summary>Fits every character's saved EVE window layout to the adapt target display. Only ever runs with
-    /// the tools switch and auto-adapt on and every EVE client logged out - the client rewrites these files at
-    /// logout, so a copy made while it runs would be thrown away. Backups are taken by EveUiRescale.</summary>
-    private void AutoAdaptEveLayouts(int delayMs)
-    {
-        if (!_settings.EveUiToolsEnabled || !_settings.EveUiAutoAdapt) return;
-        _ = Task.Run(async () =>
-        {
-            try
-            {
-                if (delayMs > 0) await Task.Delay(delayMs);
-                if (EveSettingsService.AnyClientRunning())
-                {
-                    Log.Write("EVE UI auto-adapt: skipped - EVE is running (log out of every client first)");
-                    return;
-                }
-                var (toW, toH, device) = EveUiRescale.TargetDisplay(_settings.EveUiAdaptDisplay, _settings.EveUiLastDisplay);
-                var stats = EveUiRescale.AdaptAll(toW, toH);
-                Log.Write($"EVE UI auto-adapt: scanned {stats.FilesScanned}, adapted {stats.FilesAdapted}, " +
-                          $"{stats.WindowsMoved} window(s) to {toW}x{toH} ({device}), failed {stats.Failed}");
-                if (stats.FilesAdapted == 0) return;
-                Dispatcher.UIThread.Post(() => Toast?.Invoke(AppInfo.Name,
-                    $"EVE UI layouts adapted to {toW}x{toH} ({stats.WindowsMoved} windows)."));
-            }
-            catch (Exception ex) { Log.Write("EVE UI auto-adapt failed: " + ex.Message); }
-        });
     }
 
     // ---------- arranging inside a screen region ----------
@@ -2724,6 +2672,22 @@ public sealed class PreviewManager : IDisposable
     /// <summary>The key a client is remembered by: its account (works on the login screen too), otherwise its character.</summary>
     public static string ClientKey(EveClientWindow c) =>
         c.AccountSignature.Length > 0 ? "acct:" + c.AccountSignature : c.IsLoginScreen ? "" : "char:" + c.CharacterName;
+
+    /// <summary>The owner's account sort (EVE UI page): account id -> character ids. Saved straight away - EVE
+    /// stores no character-to-account link on disk, so this is the app's own record of it.</summary>
+    public void SaveEveAccountMap(Dictionary<long, List<long>> map)
+    {
+        _state.EveAccountMap = map;
+        ProfileStore.SaveState(_state);
+    }
+
+    /// <summary>Character id -> name the EVE UI page learned from ESI. Saved as soon as a name is learned, so the
+    /// next open (and any offline open) shows names with no lookup at all.</summary>
+    public void SaveEveCharacterNames(Dictionary<long, string> names)
+    {
+        _state.EveCharacterNames = names;
+        ProfileStore.SaveState(_state);
+    }
 
     private bool IsDisabled(EveClientWindow c)
     {
