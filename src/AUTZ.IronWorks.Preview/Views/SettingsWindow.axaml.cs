@@ -2841,8 +2841,9 @@ public partial class SettingsWindow : Window
 
     private Button RollbackButton => NewControl("RollbackBtn") as Button ?? throw new InvalidOperationException("Roll back button missing");
 
-    /// <summary>About page: go back to the previous release. Confirms the version first, then downloads it and
-    /// hands over to the installer the moment the app closes.</summary>
+    /// <summary>About page: go back to the version you were on before your last update (or, when that isn't known,
+    /// the newest older release). Confirms the version first, then downloads it and hands over to the installer
+    /// the moment the app closes.</summary>
     private async void Rollback_Click(object sender, RoutedEventArgs e)
     {
         var button = RollbackButton;
@@ -2850,10 +2851,11 @@ public partial class SettingsWindow : Window
         button.Content = "Checking...";
         try
         {
-            string? older = await UpdateService.CheckRollbackAsync();
-            if (older is null) { Dialogs.Info(this, "There's no older release to roll back to."); return; }
+            var target = await UpdateService.CheckRollbackAsync();
+            if (target is null) { Dialogs.Info(this, "There's no older release to roll back to."); return; }
+            string which = target.IsYourPrevious ? "the version you had before your last update" : "the previous release";
             if (await Dialogs.AskAsync(this, "Roll back",
-                    $"Install v{older} and restart?\n\nEVE-IW-Preview goes back to the previous release. You can update again at any time.",
+                    $"Install v{target.Version} and restart?\n\nEVE-IW-Preview goes back to {which}. You can update again at any time.",
                     "Roll back", "Cancel") != 0) return;
             button.Content = "Rolling back...";
             var (started, message) = await UpdateService.RollbackOnDemandAsync();
@@ -2863,6 +2865,7 @@ public partial class SettingsWindow : Window
         catch (Exception ex) { Log.Debug("UPDATE", "rollback failed: " + ex.GetType().Name); Dialogs.Info(this, "Couldn't roll back. Check the log."); }
         finally { button.Content = "Roll back"; button.IsEnabled = true; }
     }
+
     private void Discord_Click(object sender, RoutedEventArgs e) => OpenPath(this, AppInfo.Discord);
 
     private void WebsiteButton_Click(object sender, RoutedEventArgs e) => OpenPath(this, AppInfo.Website);
@@ -4434,6 +4437,7 @@ public partial class SettingsWindow : Window
         return true;
     }
 }
+
 
 
 

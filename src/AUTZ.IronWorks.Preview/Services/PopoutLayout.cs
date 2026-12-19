@@ -110,7 +110,7 @@ internal static class PopoutLayout
         {
             if (!window.IsVisible) return;
             var now = Snapshot(window);
-            if (now is null || now.Width < 100 || now.Height < 100 || double.IsNaN(now.Left) || double.IsNaN(now.Top)) return;
+            if (now is null || now.Width < 100 || now.Height < 40 || double.IsNaN(now.Left) || double.IsNaN(now.Top)) return;
             Saved[key] = now;
             Save();
         }
@@ -156,4 +156,5 @@ internal static class PopoutLayout
     }
     public static bool WasOpen(string key) => Saved.TryGetValue(key,out var item) && item.Open;
 }
+
 

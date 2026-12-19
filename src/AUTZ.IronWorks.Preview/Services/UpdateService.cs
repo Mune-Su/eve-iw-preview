@@ -282,14 +282,69 @@ internal static class UpdateService
         try { if (File.Exists(RollbackMarker)) File.Delete(RollbackMarker); } catch { }
     }
 
-    /// <summary>The newest release older than this one that ships a Setup with a checksum - what "Roll back"
-    /// would install - as its version string. Null when there is nothing to go back to (never throws).</summary>
-    public static async Task<string?> CheckRollbackAsync() =>
-        (await FindRollbackReleaseAsync())?.Version.ToString();
+    // ---------- the version you were on before your last update ----------
 
-    /// <summary>The release list, newest first: the first non-draft, non-prerelease older than this version
-    /// that ships the Setup and its checksum file.</summary>
-    private static async Task<Release?> FindRollbackReleaseAsync()
+    private static string LastRunMarker => Path.Combine(Folder, "last-run-version");
+    private static string PreviousVersionMarker => Path.Combine(Folder, "previous-version");
+
+    /// <summary>Called once at every start. Remembers which version you were running before the one that is running
+    /// now, so "Roll back" can return you to it even when you skipped several releases in between. Going back
+    /// leaves the remembered version alone (it is still older than the one you are on). Never throws.</summary>
+    public static void RememberVersionChange()
+    {
+        try
+        {
+            var current = Parse(AppInfo.Version);
+            if (current is null) return;
+            Directory.CreateDirectory(Folder);
+            var last = File.Exists(LastRunMarker) ? Parse(File.ReadAllText(LastRunMarker).Trim()) : null;
+            if (last is null || last == current)
+            {
+                if (last is null) File.WriteAllText(LastRunMarker, current.ToString());
+                return;
+            }
+            if (last < current)
+            {
+                File.WriteAllText(PreviousVersionMarker, last.ToString());   // an update: the version we just left
+                Log.Write($"Version changed v{last} -> v{current}: v{last} is the roll-back version.");
+            }
+            else
+            {
+                var kept = RememberedPreviousVersion();                       // a roll-back: keep it only if it is still older
+                if (kept is null || kept >= current) { try { File.Delete(PreviousVersionMarker); } catch { } }
+            }
+            File.WriteAllText(LastRunMarker, current.ToString());
+        }
+        catch (Exception ex) { Log.Debug("UPDATE", "couldn't remember the version change: " + ex.GetType().Name); }
+    }
+
+    /// <summary>The version you ran before your last update, when it is older than this one. Null when unknown.</summary>
+    private static Version? RememberedPreviousVersion()
+    {
+        try
+        {
+            var current = Parse(AppInfo.Version);
+            if (current is null || !File.Exists(PreviousVersionMarker)) return null;
+            var previous = Parse(File.ReadAllText(PreviousVersionMarker).Trim());
+            return previous is not null && previous < current ? previous : null;
+        }
+        catch { return null; }
+    }
+
+    /// <summary>What "Roll back" would install: the version, and whether it is the one you were on before your
+    /// last update (true) or just the newest older release (false: nothing was remembered, or it can't be fetched).</summary>
+    public sealed record RollbackTarget(string Version, bool IsYourPrevious);
+
+    /// <summary>The release "Roll back" would install, or null when there is nothing to go back to (never throws).</summary>
+    public static async Task<RollbackTarget?> CheckRollbackAsync()
+    {
+        var found = await FindRollbackReleaseAsync();
+        return found is null ? null : new RollbackTarget(found.Value.Release.Version.ToString(), found.Value.IsYourPrevious);
+    }
+
+    /// <summary>The release to go back to: the version you were on before your last update when it is still
+    /// published with a Setup and checksum; otherwise the newest older release that has them.</summary>
+    private static async Task<(Release Release, bool IsYourPrevious)?> FindRollbackReleaseAsync()
     {
         var current = Parse(AppInfo.Version);
         if (current is null) return null;
@@ -297,13 +352,29 @@ internal static class UpdateService
         {
             using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(12));
             using var http = NewClient(TimeSpan.FromSeconds(12));
+
+            var previous = RememberedPreviousVersion();
+            if (previous is not null)
+            {
+                try
+                {
+                    using var one = JsonDocument.Parse(await http.GetStringAsync(RepoApi + "/releases/tags/v" + previous, cts.Token));
+                    var release = await OlderReleaseAsync(one.RootElement, current, http, cts.Token);
+                    if (release is not null) return (release, true);
+                }
+                catch (Exception ex)
+                {
+                    Log.Debug("UPDATE", $"v{previous} isn't available to roll back to: {ex.GetType().Name}");
+                }
+            }
+
             using var doc = JsonDocument.Parse(await http.GetStringAsync(RepoApi + "/releases?per_page=30", cts.Token));
             foreach (var entry in doc.RootElement.EnumerateArray())
             {
                 if (entry.TryGetProperty("draft", out var draft) && draft.GetBoolean()) continue;
                 if (entry.TryGetProperty("prerelease", out var pre) && pre.GetBoolean()) continue;
                 var release = await OlderReleaseAsync(entry, current, http, cts.Token);
-                if (release is not null) return release;
+                if (release is not null) return (release, false);
             }
         }
         catch (Exception ex)
@@ -346,8 +417,9 @@ internal static class UpdateService
         if (string.IsNullOrWhiteSpace(exe) || !IsInstalledCopy(exe))
             return (false, "Rolling back requires the installed copy of EVE-IW-Preview.");
         if (OtherCopyRunning()) return (false, "Close the other EVE-IW-Preview copy first.");
-        var release = await FindRollbackReleaseAsync();
-        if (release is null) return (false, "There's no older release to roll back to.");
+        var target = await FindRollbackReleaseAsync();
+        if (target is null) return (false, "There's no older release to roll back to.");
+        var release = target.Value.Release;
 
         bool downloaded = false;
         string failure = "Couldn't download or verify the older release. Check the log.";
@@ -555,6 +627,7 @@ internal static class UpdateService
 
     private static string Quote(string path) => path.Replace("'", "''");
 }
+
 
 
 

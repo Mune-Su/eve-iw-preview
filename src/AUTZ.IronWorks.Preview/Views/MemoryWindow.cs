@@ -11,43 +11,35 @@ using AUTZ.IronWorks.Preview.Services;
 
 namespace AUTZ.IronWorks.Preview.Views;
 
-/// <summary>The memory popout: a small window that always shows how much memory the PC is using right now
-/// (the same reading the Performance page shows), refreshed every two seconds.</summary>
+/// <summary>The memory popout: just one bar. It fills to how much memory the PC is using right now (the same
+/// reading the Performance page shows), with the % written inside it, refreshed every two seconds.
+/// There is nothing else in the window.</summary>
 internal sealed class MemoryWindow : Window
 {
-    private readonly PreviewManager? _manager;
-    // the % sits inside the bar now, so it stays small: the bar carries the number rather than a headline above it
+    private const double BarHeight = 22;
     private readonly TextBlock _percent = new()
     {
-        FontSize = 11,
+        FontSize = 12,
         FontWeight = FontWeight.Bold,
         Foreground = new SolidColorBrush(Colors.White),
         HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
         VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
-        Margin = new Thickness(7, 0, 0, 0)
+        Margin = new Thickness(8, 0, 0, 0)
     };
-    private readonly TextBlock _detail = new() { FontSize = 11.5, Foreground = IronTheme.Muted };
-    private readonly TextBlock _note = new() { FontSize = 10.5, Foreground = IronTheme.Muted, TextWrapping = TextWrapping.Wrap };
-    private readonly Border _track = new() { Height = 14, CornerRadius = new CornerRadius(5), Background = new SolidColorBrush(Color.FromRgb(30, 41, 57)) };
-    private readonly Border _fill = new() { Height = 14, CornerRadius = new CornerRadius(5), Background = IronTheme.Accent, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, Width = 0 };
+    private readonly Border _track = new() { Height = BarHeight, CornerRadius = new CornerRadius(5), Background = new SolidColorBrush(Color.FromRgb(30, 41, 57)) };
+    private readonly Border _fill = new() { Height = BarHeight, CornerRadius = new CornerRadius(5), Background = IronTheme.Accent, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, Width = 0 };
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(2) };
     private int _lastPercent;
 
     public MemoryWindow(PreviewManager? manager = null)
     {
-        _manager = manager;
         Title = "Memory";
         Width = 300;
-        Height = 132;
-        MinWidth = 240;
-        MinHeight = 120;
+        MinWidth = 160;
+        Height = MinHeight = MaxHeight = 72;   // title bar + the bar, nothing else; only the width resizes
 
-        var bar = new Panel { Height = 14, Children = { _track, _fill, _percent } };   // the % is the top layer of the bar
-        var root = new StackPanel { Margin = new Thickness(14, 10, 14, 12), Spacing = 6 };
-        root.Children.Add(_detail);
-        root.Children.Add(bar);
-        root.Children.Add(_note);
-        Content = root;
+        var bar = new Panel { Height = BarHeight, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center, Children = { _track, _fill, _percent } };
+        Content = new Grid { Margin = new Thickness(14, 8), Children = { bar } };
 
         IronWindowChrome.Attach(this, "Memory");
         PopoutLayout.Track("Memory", this);
@@ -57,8 +49,6 @@ internal sealed class MemoryWindow : Window
         Closed += (_, _) => _timer.Stop();
     }
 
-    private static string Mb(ulong bytes) => (bytes / 1048576UL).ToString("N0") + " MB";
-
     /// <summary>One fresh reading. Deliberately not PreviewManager.SampleMemory(): that would count into the
     /// Performance page's average / high / low just because this window is open.</summary>
     private void Refresh()
@@ -66,12 +56,12 @@ internal sealed class MemoryWindow : Window
         var s = MemoryCleaner.Read();
         if (!s.IsValid)
         {
-            _detail.Text = "Couldn't read the memory use.";
+            _percent.Text = "Unavailable";
+            _lastPercent = 0;
+            DrawBar();
             return;
         }
         _percent.Text = s.LoadPercent + "%";
-        _detail.Text = $"{Mb(s.UsedPhys)} of {Mb(s.TotalPhys)} in use   ·   {Mb(s.UsedCommit)} committed";
-        _note.Text = _manager?.AutoCleanNote ?? "";
         _lastPercent = Math.Clamp(s.LoadPercent, 0, 100);
         DrawBar();
     }

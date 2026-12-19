@@ -115,6 +115,7 @@ public partial class App : Application
             if (PopoutLayout.WasOpen("Memory")) PreviewWindows.OpenMemory(_manager, activate: false);
         }, DispatcherPriority.ApplicationIdle);
 
+        UpdateService.RememberVersionChange();      // so Roll back can return to the version you had before this one
         bool updated = UpdateService.ConsumeUpdatedLaunch();
         if (updated)
         {
@@ -206,4 +207,5 @@ public partial class App : Application
         }
     }
 }
+
 
