@@ -1726,8 +1726,16 @@ public sealed partial class MapControl : Control
                string.Equals(left.UpgradeName, right.UpgradeName, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string FormatSovUpgradeLabel(MapSovUpgradeHit hit) =>
-        IsSingleLevelSovUpgrade(hit.UpgradeName) ? hit.UpgradeName : $"{hit.UpgradeName} {hit.Tier}";
+    private static string FormatSovUpgradeLabel(MapSovUpgradeHit hit)
+    {
+        string label = IsSingleLevelSovUpgrade(hit.UpgradeName) ? hit.UpgradeName : $"{hit.UpgradeName} {hit.Tier}";
+        return string.IsNullOrWhiteSpace(hit.Note) ? label : $"{label}  ·  {hit.Note}";
+    }
+
+    /// <summary>What the dimmed exploration-overlap marker means: either the source system's own detector, or
+    /// a detector somewhere else whose range reaches this system.</summary>
+    private static string ExplorationOverlapNote(int overlapCount, bool isSource) =>
+        isSource ? "overlap source" : $"covered by {overlapCount} detector{(overlapCount == 1 ? "" : "s")}";
 
     public IReadOnlyList<long> GetNodeIdsInScreenRect(Rect screenRect)
     {
@@ -2936,7 +2944,7 @@ public sealed partial class MapControl : Control
                 var ringRadius = radius + 3.5;
                 var ringPen = ActiveCharacterNodeId == node.Id ? ActiveCharacterRingPen : CharacterPresenceRingPen;
                 context.DrawEllipse(null, ringPen, p, ringRadius, ringRadius);
-                DrawCharacterPresenceTag(context, p, ringRadius, node.Id);
+                // The names no longer ride beside the ring: they appear in DrawCharacterPresenceBox on mouse-over.
             }
 
             var labelVisibilityMargin = ViewMode == MapViewMode.Universe ? 180 : 96;
@@ -4098,11 +4106,16 @@ public sealed partial class MapControl : Control
 
     private void UpdateHover(Point point)
     {
+        // Sov icons name themselves even while a hover card is open - the card often sits right over them.
+        var sovHover = HitTestSovUpgrade(point);
         // Keep a hover card alive while its links, tooltip or scroll area are being used.
         if (_nodeOverlayViews.Any(view => view.Bounds.Contains(point)))
         {
-            _hoveredSovUpgrade = null;
-            InvalidateInteractive();
+            if (!SovHitsEqual(_hoveredSovUpgrade, sovHover))
+            {
+                _hoveredSovUpgrade = sovHover;
+                InvalidateInteractive();
+            }
             return;
         }
         if (Graph is null || Graph.Nodes.Count == 0)
@@ -4146,7 +4159,6 @@ public sealed partial class MapControl : Control
         }
 
         var changed = false;
-        var sovHover = HitTestSovUpgrade(point);
         if (!SovHitsEqual(_hoveredSovUpgrade, sovHover))
         {
             _hoveredSovUpgrade = sovHover;
@@ -6585,6 +6597,15 @@ public sealed partial class MapControl : Control
 
             var counterText = CreateMapText($"x{overlapCount}", MapTypography.SecondarySize, Brushes.White, FontWeight.SemiBold);
             context.DrawText(counterText, new Point(iconX + SovIconSize + 1, iconY + ((SovIconSize - counterText.Height) / 2)));
+            // The dimmed overlap marker needs a hit target as well, or hovering it never names the icon.
+            _sovUpgradeIconHitTargets.Add((new Rect(iconX, iconY, SovIconSize + 1 + counterText.Width, SovIconSize),
+                new MapSovUpgradeHit
+                {
+                    SolarSystemId = node.Id,
+                    UpgradeName = sourceUpgrade.UpgradeName,
+                    Tier = sourceUpgrade.Tier,
+                    Note = ExplorationOverlapNote(overlapCount, isDirectSource)
+                }));
             sovIconSlot += 2;
         }
 
@@ -7576,38 +7597,62 @@ public sealed partial class MapControl : Control
         return string.Join("  ", new[] { corporation, alliance }.Where(x => x is not null));
     }
 
-    /// <summary>The portrait and name beside a character-presence ring, so the orange/green circle says whose it is.
-    /// Drawn only zoomed in far enough for the name to read (the same 60% the hover cards use); further out the
-    /// ring alone says "you are here".</summary>
-    private void DrawCharacterPresenceTag(DrawingContext context, Point point, double ringRadius, long nodeId)
+    /// <summary>"Your characters are here": a small box listing them (portrait + name), shown only while the
+    /// pointer is on a system holding them and drawn directly above that system's hover card - below it, then
+    /// clamped into the viewport, when there is no room up there. The border takes the same colour as the ring:
+    /// green for the active character's system, orange for any other system holding one of your characters.</summary>
+    private void DrawCharacterPresenceBox(DrawingContext context, MapNode node, Rect card)
     {
-        if (GetIntelZoomPercent() < 60) return;
+        if (!ShowInfoBoxCharacterPresence) return;
+        if (CharacterPresenceCharacterIdsByNodeId is null ||
+            !CharacterPresenceCharacterIdsByNodeId.TryGetValue(node.Id, out var ids) || ids.Count == 0) return;
         IReadOnlyList<string>? names = null;
-        CharacterPresenceNamesByNodeId?.TryGetValue(nodeId, out names);
-        IReadOnlyList<int>? ids = null;
-        CharacterPresenceCharacterIdsByNodeId?.TryGetValue(nodeId, out ids);
-        // The two lists are kept aligned by the map window; index 0 is the character the tag speaks for.
-        string? name = names is { Count: > 0 } ? names[0] : null;
-        int id = ids is { Count: > 0 } ? ids[0] : 0;
-        if (name is null && id <= 0) return;
-        int extra = Math.Max(names?.Count ?? 0, ids?.Count ?? 0) - 1;
-        string label = (name ?? $"Character {id}") + (extra > 0 ? $" +{extra}" : "");
-        var text = MapTypography.Create(label, MapTypography.LabelSize, OverlayTextBrush);
+        CharacterPresenceNamesByNodeId?.TryGetValue(node.Id, out names);
+
         const double portrait = 14;
-        double height = portrait + 6;
-        double width = 3 + portrait + 3 + text.Width + 5;
-        double extent = ringRadius + 6;
-        double left = point.X + extent;
-        double top = point.Y - height / 2;
+        const double rowHeight = 20;
+        const double padding = 6;
+        int shown = Math.Min(Math.Clamp(CharacterPresenceHoverMaxNames, 1, 12), ids.Count);
+        double widest = 0;
+        var labels = new List<string>(shown);
+        for (int i = 0; i < shown; i++)
+        {
+            string name = names is not null && i < names.Count && !string.IsNullOrWhiteSpace(names[i])
+                ? names[i] : $"Character {ids[i]}";
+            labels.Add(name);
+            widest = Math.Max(widest, MapTypography.Create(name, MapTypography.LabelSize, OverlayTextBrush).Width);
+        }
+        string? overflow = ids.Count > shown ? $"+{ids.Count - shown}" : null;
+        if (overflow is not null)
+            widest = Math.Max(widest, MapTypography.Create(overflow, MapTypography.LabelSize, OverlayMutedBrush).Width);
+
         var viewport = new Rect(Bounds.Size);
-        if (left + width > viewport.Width - 4) left = point.X - extent - width;      // flip rather than run off the edge
-        left = Math.Clamp(left, 4, Math.Max(4, viewport.Width - width - 4));
-        top = Math.Clamp(top, 2, Math.Max(2, viewport.Height - height - 2));
+        double width = Math.Min(padding + portrait + 5 + widest + padding, Math.Max(80, viewport.Width - 8));
+        double height = padding * 2 + rowHeight * shown + (overflow is null ? 0 : rowHeight);
+        double left = Math.Clamp(card.X, 4, Math.Max(4, viewport.Width - width - 4));
+        double top = card.Y - height - 6;
+        if (top < 4) top = card.Bottom + 6;                    // no room above: sit under the card instead
+        top = Math.Clamp(top, 4, Math.Max(4, viewport.Height - height - 4));
         var box = new Rect(left, top, width, height);
+
+        var accent = ActiveCharacterNodeId == node.Id ? ActiveCharacterRingPen : CharacterPresenceRingPen;
         context.FillRectangle(new ImmutableSolidColorBrush(Color.FromArgb(220, 12, 18, 28)), box);
-        context.DrawRectangle(new Pen(new ImmutableSolidColorBrush(Color.Parse("#36506A")), 1), box);
-        DrawCharacterPortraitChip(context, left + 3, top + 3, portrait, id, name);
-        context.DrawText(text, new Point(left + 3 + portrait + 3, top + (height - text.Height) / 2));
+        context.DrawRectangle(new Pen(accent.Brush, 1.5), box, 4);
+        double y = top + padding;
+        double textWidth = Math.Max(40, width - padding * 2 - portrait - 5);
+        for (int i = 0; i < shown; i++)
+        {
+            DrawCharacterPortraitChip(context, left + padding, y + (rowHeight - portrait) / 2, portrait, ids[i], labels[i]);
+            var text = MapTypography.Create(labels[i], MapTypography.LabelSize, OverlayTextBrush,
+                maxWidth: textWidth, maxLines: 1);
+            context.DrawText(text, new Point(left + padding + portrait + 5, y + (rowHeight - text.Height) / 2));
+            y += rowHeight;
+        }
+        if (overflow is not null)
+        {
+            var text = MapTypography.Create(overflow, MapTypography.LabelSize, OverlayMutedBrush);
+            context.DrawText(text, new Point(left + padding, y + (rowHeight - text.Height) / 2));
+        }
     }
 
     private bool TryOpenIntelOverlayLink(Point point)

@@ -179,6 +179,7 @@ public partial class App : Application
     {
         var latest = await UpdateService.CheckLatestAsync();
         if (!latest.Available) return;
+        if (UpdateService.RollbackSuppresses(latest.Version)) return;   // just rolled back from this one: stay quiet
         await Dispatcher.UIThread.InvokeAsync(() =>
         {
             var existing = _lifetime?.Windows.OfType<ChangelogWindow>().FirstOrDefault();

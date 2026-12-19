@@ -517,6 +517,19 @@ public sealed class PreviewManager : IDisposable
         return names;
     }
 
+    /// <summary>The saved order was edited by hand in Configuration (a character taken out): store it straight
+    /// away. Waiting for Apply or Save would not work - while the window is open the live list wins over the
+    /// window's copy on every Apply/Save, so a deferred edit would be thrown back to the old list.</summary>
+    public void ReplaceClientOrder(IReadOnlyList<string> order)
+    {
+        Persist(s =>
+        {
+            s.ClientOrder = new List<string>(order);
+            s.ClientOrderResetPending = false;
+        });
+        Log.Debug("ORDER", $"saved order edited in settings ({order.Count} names), stored straight away");
+    }
+
     // ---------- switch in progress ----------
     private bool IsPending()
     {

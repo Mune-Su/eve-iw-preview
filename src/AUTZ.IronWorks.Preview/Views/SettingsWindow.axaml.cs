@@ -35,8 +35,8 @@ public partial class SettingsWindow : Window
     private const int PageThumbs_ = 2;          // appearance and behaviour of the thumbnails, together
     private const int PageGroups_ = 3;          // the character groups and Find Running Clients
     private const int PageHotkeys_ = 4;
-    private const int PageAlerts_ = 5;          // notifications and log monitoring
-    private const int PageIntelSettings_ = 6;   // Intel: Jabber login and chat-log channels
+    private const int PageIntelSettings_ = 5;   // Intel: Jabber login and chat-log channels
+    private const int PageAlerts_ = 6;          // notifications and log monitoring
     private const int PageMemory_ = 7;          // the Performance page: features, memory, client speed, top programs, exclusions
     private const int PageEveUi_ = 8;           // EVE UI profiles: copy one character's core_char settings to others
 
@@ -147,6 +147,8 @@ public partial class SettingsWindow : Window
     private readonly List<EveSortZone> _eveSortZones = new();
     private Point _dragFrom;                       // where a chip drag started (distance threshold for a drag)
     private bool _eveDragging;                     // one drag at a time: no second DoDragDrop from the same press
+    private double _eveZoneWidthSeen;              // the width the board was last drawn at: a resize redraws it
+    private double _eveTargetWidthSeen;            // same for the Copy To list
 
     /// <summary>One drop zone of the sort board: the account it stands for (0 = the unsorted pool), its border
     /// (lit while a chip is dragged over it), the panel its chips sit in, and the hint shown when it's empty.</summary>
@@ -208,6 +210,9 @@ public partial class SettingsWindow : Window
         foreach (var box in FixedHotkeyBoxes()) box.TextChanged += () => OnHotkeyFieldChanged(box);
         PropertyChanged += (_, e) => { if (e.Property == WindowStateProperty) UpdateMemoryTimers(); };
         MemTrack.SizeChanged += (_, _) => UpdateMemoryBar();
+        // the sort board and the Copy To list re-flow into 3-4 columns whenever the card gets wider or narrower
+        EveSortList.SizeChanged += (_, _) => EveSortListResized();
+        EveTargetList.SizeChanged += (_, _) => EveTargetListResized();
         LoadMemoryControls();
 
         foreach (var pair in _state.ProfileHotkeys) _profileHotkeys[pair.Key] = pair.Value;
@@ -293,8 +298,8 @@ public partial class SettingsWindow : Window
         _pages.Add(new PageDef("Thumbnails", PageThumbs, new Control[] { CardSize, CardLabel, CardActiveBorder, CardCharacter, CardInteraction }));
         _pages.Add(new PageDef("Grouping", PageGroups, new Control[] { CardRoster, CardScan, CardClientOrder }));
         _pages.Add(new PageDef("Hotkeys", PageHotkeys, new Control[] { CardCycling, CardHotkeyOptions, CardSlotKeys, CardCharActions, CardSkipped, CardProfileKeys, CardOtherKeys }));
-        _pages.Add(new PageDef("Alerts", PageAlerts, new Control[] { CardNotifyMain, CardLogEvents, CardLogMain }));
         _pages.Add(new PageDef("Settings", NewPage("PageIntelSettings"), new Control[] { NewControl("CardIntelSettings") }.Concat(BuildIntelImportCards()).ToArray()));
+        _pages.Add(new PageDef("Alerts", PageAlerts, new Control[] { CardNotifyMain, CardLogEvents, CardLogMain }));
         _pages.Add(new PageDef("Performance", PageMemory, new Control[] { CardMemoryNow, CardMemoryTop }));
         if (AdminAccess.IsOwner) _pages.Add(new PageDef("EVE UI", NewPage("PageEveUi"), new Control[] { NewControl("CardEveSort"), NewControl("CardEveProfiles"), NewControl("CardEveDelete") }));   // owner only: sorts accounts by hand, then copies or deletes EVE's own files
         _pages.Add(new PageDef("Diagnostics", PageDiagnostics, new Control[] { CardFiles, CardDiagnostics }));
@@ -302,14 +307,14 @@ public partial class SettingsWindow : Window
         _pages.Add(new PageDef("About", PageAbout, new Control[] { CardAbout }));
         AddNavPage(0, NavPanel, false);
         AddNavGroup("Switcher", 1, 4);
-        AddNavPage(5, NavPanel, false);          // Alerts: its own menu item — it covers every page, not just the switcher
-        AddNavGroup("Intel", 6, 6);
+        AddNavGroup("Intel", 5, 5);
         var intel = _navGroups["Intel"];
         // Scanner and Map belong to intel: they are dimmed and do nothing while the tray's Disable Intel is on.
         _intelNavTexts.Add(AddNavAction(intel, "Scanner", () => { if (_manager.IntelEnabled) OpenIntel_Click(this, new RoutedEventArgs()); }));
         _intelNavTexts.Add(AddNavAction(intel, "Map", () => { if (_manager.IntelEnabled) OpenMap_Click(this, new RoutedEventArgs()); }));
         AddNavAction(intel, "Pings", () => JabberOpen_Click(this, new RoutedEventArgs()));
         AddNavAction(intel, "Jabber", () => JabberChat_Click(this, new RoutedEventArgs()));
+        AddNavPage(6, NavPanel, false);          // Alerts sits below Intel: it covers every page, not just the switcher
         for (int i = 7; i < _pages.Count; i++) AddNavPage(i, NavPanel, false);
     }
 
@@ -1078,7 +1083,8 @@ public partial class SettingsWindow : Window
     }
 
     /// <summary>The saved order as editable entries: tick to keep a character in it, untick or Remove to take them out.
-    /// The list no longer grows by itself, so an edit here is final until Save current order or Reset runs.</summary>
+    /// The list no longer grows by itself, and for the running profile an edit is stored straight away - there is
+    /// nothing to press afterwards.</summary>
     private void UpdateSavedOrderPanel()
     {
         if (SavedOrderList is null || SavedOrderText is null || _work is null) return;
@@ -1130,7 +1136,9 @@ public partial class SettingsWindow : Window
         OrderResetNote.Text = "Switch to this profile first: Reset order works on the profile that is running.";
     }
 
-    /// <summary>One entry was unticked or removed in the saved order list.</summary>
+    /// <summary>One entry was unticked or removed in the saved order list. For the running profile the change is
+    /// stored straight away: MergeLiveGeometry keeps the live list over the window's copy on every Apply/Save,
+    /// so anything that waited here would be silently reverted the next time anything else was applied.</summary>
     private void RemoveFromSavedOrder(int index)
     {
         var order = _work.ClientOrder;
@@ -1138,7 +1146,33 @@ public partial class SettingsWindow : Window
         string name = order[index];
         order.RemoveAt(index);
         RebuildOrderList();
-        SetStatus($"“{name}” was taken out of the saved order. Press Apply or Save to keep the change.", false);
+        bool running = _shownProfile.Equals(_activeProfile, StringComparison.OrdinalIgnoreCase);
+        if (running)
+        {
+            _manager.ReplaceClientOrder(order);
+            RebaselineOrder();
+            SetStatus($"“{name}” was taken out of the saved order. Saved straight away.", true);
+        }
+        else
+        {
+            SetStatus($"“{name}” was taken out of the saved order. Press Apply or Save to keep the change.", false);
+        }
+    }
+
+    /// <summary>The order was edited in place: the "nothing unsaved" snapshot follows, so closing the window
+    /// doesn't offer to save a change that is already stored.</summary>
+    private void RebaselineOrder()
+    {
+        if (!_baseline.TryGetValue(_shownProfile, out var json)) return;
+        try
+        {
+            var baseline = JsonSerializer.Deserialize<AppSettings>(json);
+            if (baseline is null) return;
+            baseline.ClientOrder = new List<string>(_work.ClientOrder);
+            baseline.SavedAccountSlots = new Dictionary<string, int>(_work.SavedAccountSlots, StringComparer.OrdinalIgnoreCase);
+            _baseline[_shownProfile] = ToJson(baseline);
+        }
+        catch { }
     }
 
     /// <summary>The order was changed in the running app (Save current order / Reset order): this window's copy and its "nothing unsaved" baseline follow.</summary>
@@ -2030,6 +2064,42 @@ public partial class SettingsWindow : Window
         ApplyEveSortPrefill();                             // only does anything once the character ids are known
     }
 
+    /// <summary>Zone width for the sort board: sized so four zones fit across the card when the window is
+    /// wide enough for them, three at the default width, and never so narrow that a chip loses its name.</summary>
+    private double EveZoneWidth()
+    {
+        double available = EveSortList.Bounds.Width;
+        if (available <= 0) return 250;                // not laid out yet: the resize handler redraws once it is
+        return Math.Max(230, Math.Floor((available - 24) / 4));
+    }
+
+    /// <summary>Same idea for the Copy To list: four targets across when there is room, three otherwise.</summary>
+    private double EveTargetWidth()
+    {
+        double available = EveTargetList.Bounds.Width;
+        if (available <= 0) return 210;
+        return Math.Max(190, Math.Floor((available - 24) / 4));
+    }
+
+    /// <summary>The board's width changed: redraw the zones at the column width that fits now. Only a width
+    /// change counts - redrawing changes the panel's height, and that must not feed back into a redraw.</summary>
+    private void EveSortListResized()
+    {
+        double width = EveZoneWidth();
+        if (Math.Abs(width - _eveZoneWidthSeen) < 1) return;
+        if (_eveFiles.Count > 0) BuildEveSortZones();
+        else _eveZoneWidthSeen = width;
+    }
+
+    /// <summary>Same for the Copy To list; its ticks survive a redraw because BuildEveTargets keeps them.</summary>
+    private void EveTargetListResized()
+    {
+        double width = EveTargetWidth();
+        if (Math.Abs(width - _eveTargetWidthSeen) < 1) return;
+        _eveTargetWidthSeen = width;
+        if (_eveFiles.Count > 0 && EveTargetList.Children.Count > 0) BuildEveTargets();
+    }
+
     /// <summary>Draws the board: the unsorted pool first, then one drop zone per core_user file in this folder
     /// (in number order), then any account a character here is already sorted under whose file lives in another
     /// profile folder. One chip per character settings file, alphabetised inside its zone. Rebuilt after every
@@ -2040,6 +2110,8 @@ public partial class SettingsWindow : Window
         _eveSortZones.Clear();
         _eveSortChips.Clear();
         if (_eveFiles.Count == 0) return;
+        _eveZoneWidthSeen = EveZoneWidth();
+        double zoneWidth = _eveZoneWidthSeen;
 
         var inFolder = _eveAccounts.Select(a => a.AccountId).ToHashSet();
         var zoneIds = new List<long> { 0 };                  // 0 = the unsorted pool, always on top
@@ -2050,14 +2122,14 @@ public partial class SettingsWindow : Window
             string header = id == 0 ? "NOT SORTED YET"
                 : inFolder.Contains(id) ? $"account {id}"
                 : $"account {id}  (not in this folder)";
-            EveMakeZone(id, header);
+            EveMakeZone(id, header, zoneWidth);
         }
 
         var byZone = _eveSortZones.ToDictionary(z => z.AccountId);
         foreach (var file in _eveFiles.OrderBy(f => EveSortLabel(f.CharacterId), StringComparer.OrdinalIgnoreCase))
         {
             _eveAssign.TryGetValue(file.CharacterId, out long account);
-            var (chip, label) = EveMakeChip(file.CharacterId);
+            var (chip, label) = EveMakeChip(file.CharacterId, zoneWidth);
             byZone[account].Chips.Children.Add(chip);
             _eveSortChips.Add((file.CharacterId, label));
         }
@@ -2066,18 +2138,19 @@ public partial class SettingsWindow : Window
 
     /// <summary>One drop zone: header, chip panel, empty-state hint, and the drag handlers that light it up while
     /// a chip hovers and take the drop. The zone is added to the board as it is made.</summary>
-    private EveSortZone EveMakeZone(long accountId, string header)
+    private EveSortZone EveMakeZone(long accountId, string header, double width)
     {
         var hint = new TextBlock
         {
             Text = accountId == 0 ? "drag a character here to take it off an account" : "drop characters here",
             Foreground = IronTheme.Muted,
             IsVisible = false,
+            TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 2, 0, 2)
         };
         var chips = new WrapPanel();
         var stack = new StackPanel();
-        stack.Children.Add(new TextBlock { Text = header, Foreground = IronTheme.Muted, FontWeight = FontWeight.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
+        stack.Children.Add(new TextBlock { Text = header, Foreground = IronTheme.Muted, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) });
         stack.Children.Add(chips);
         stack.Children.Add(hint);
         var body = new Border
@@ -2088,7 +2161,8 @@ public partial class SettingsWindow : Window
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(10, 8, 10, 8),
-            Margin = new Thickness(0, 0, 0, 8)
+            Width = width,                              // fixed so the zones wrap into 3-4 columns instead of stacking
+            Margin = new Thickness(0, 0, 8, 8)
         };
         DragDrop.SetAllowDrop(body, true);
         DragDrop.AddDragOverHandler(body, (_, e) => EveZoneDragOver(body, e));
@@ -2102,15 +2176,19 @@ public partial class SettingsWindow : Window
 
     /// <summary>One draggable character on the board: its name (the id only as the tooltip, or as the text when
     /// no name is known yet), starting a drag once the pointer has moved far enough to be one.</summary>
-    private (Border Chip, TextBlock Label) EveMakeChip(long charId)
+    private (Border Chip, TextBlock Label) EveMakeChip(long charId, double zoneWidth)
     {
+        string shown = EveSortLabel(charId);
         var label = new TextBlock
         {
-            Text = EveSortLabel(charId),
+            Text = shown,
             Foreground = IronTheme.Text,
-            VerticalAlignment = VerticalAlignment.Center
+            VerticalAlignment = VerticalAlignment.Center,
+            MaxWidth = Math.Max(80, zoneWidth - 40),      // a long name trims instead of bursting the zone
+            TextTrimming = TextTrimming.CharacterEllipsis
         };
-        ToolTip.SetTip(label, $"character id {charId}");       // the id lives here, out of the text
+        // the id lives here, out of the text; the full name rides along so a trimmed chip can still be read
+        ToolTip.SetTip(label, shown == charId.ToString() ? $"character id {charId}" : $"{shown}  ·  character id {charId}");
         var chip = new Border
         {
             Child = label,
@@ -2282,6 +2360,8 @@ public partial class SettingsWindow : Window
         var ticks = _eveTargets.Where(t => t.Box.IsChecked == true).Select(t => t.CharId).ToHashSet();
         EveTargetList.Children.Clear();
         _eveTargets.Clear();
+        _eveTargetWidthSeen = EveTargetWidth();
+        double width = _eveTargetWidthSeen;               // fixed so the ticks wrap into 3-4 columns
         var rows = _eveFiles
             .Where(f => f.CharacterId != sourceId)           // never a target of its own copy
             .Select(f => (File: f, Name: EveNameOf(f.CharacterId)))
@@ -2289,17 +2369,21 @@ public partial class SettingsWindow : Window
             .ToList();
         foreach (var (file, name) in rows)
         {
+            string text = name.Length > 0 ? name : file.CharacterId.ToString();
             var label = new SelectableTextBlock
             {
-                Text = name.Length > 0 ? name : file.CharacterId.ToString(),
+                Text = text,
                 Foreground = IronTheme.Text,
                 Margin = new Thickness(0, 0, 10, 0),
-                VerticalAlignment = VerticalAlignment.Center
+                VerticalAlignment = VerticalAlignment.Center,
+                MaxWidth = Math.Max(80, width - 32),      // a long name trims instead of widening the column
+                TextTrimming = TextTrimming.CharacterEllipsis
             };
-            ToolTip.SetTip(label, $"character id {file.CharacterId}");
+            ToolTip.SetTip(label, name.Length > 0 ? $"{text}  ·  character id {file.CharacterId}" : $"character id {file.CharacterId}");
             var box = new CheckBox
             {
-                Margin = new Thickness(0, 0, 0, 4),
+                Width = width,
+                Margin = new Thickness(0, 0, 8, 4),
                 Content = label,
                 IsChecked = ticks.Contains(file.CharacterId)
             };
@@ -2397,7 +2481,12 @@ public partial class SettingsWindow : Window
             KeepSelection(EveSourceBox, _eveFiles.Select(EveSourceItem).ToList(), fallback: 0);
             KeepSelection(EveDeleteBox, _eveFiles.Select(EveSourceItem).ToList(), fallback: 0);
         }
-        foreach (var (charId, label) in _eveSortChips) label.Text = EveSortLabel(charId);
+        foreach (var (charId, label) in _eveSortChips)
+        {
+            string shown = EveSortLabel(charId);
+            label.Text = shown;
+            ToolTip.SetTip(label, shown == charId.ToString() ? $"character id {charId}" : $"{shown}  ·  character id {charId}");
+        }
     }
 
     /// <summary>Puts the character names into the target rows once the ids are known. Text only - no tick box is
@@ -2407,7 +2496,9 @@ public partial class SettingsWindow : Window
         foreach (var (charId, _, label) in _eveTargets)
         {
             string name = EveNameOf(charId);
-            label.Text = name.Length > 0 ? name : charId.ToString();
+            string text = name.Length > 0 ? name : charId.ToString();
+            label.Text = text;
+            ToolTip.SetTip(label, name.Length > 0 ? $"{text}  ·  character id {charId}" : $"character id {charId}");
         }
     }
 
@@ -2736,6 +2827,7 @@ public partial class SettingsWindow : Window
           button.Content = "Checking...";
           try
           {
+              UpdateService.ClearRollbackSuppression();   // a deliberate check: every version may be offered again
               var status = await UpdateService.CheckLatestAsync();
               if (status.Error) { Dialogs.Info(this, "Unable to check for updates."); return; }
               if (!status.Available) { Dialogs.Info(this, "You're running the latest version."); return; }
@@ -2746,6 +2838,31 @@ public partial class SettingsWindow : Window
           catch (Exception ex) { Log.Debug("UPDATE", "check failed: " + ex.GetType().Name); Dialogs.Info(this, "Unable to check for updates."); }
           finally { button.Content = "Check for Updates"; button.IsEnabled = true; }
       }
+
+    private Button RollbackButton => NewControl("RollbackBtn") as Button ?? throw new InvalidOperationException("Roll back button missing");
+
+    /// <summary>About page: go back to the previous release. Confirms the version first, then downloads it and
+    /// hands over to the installer the moment the app closes.</summary>
+    private async void Rollback_Click(object sender, RoutedEventArgs e)
+    {
+        var button = RollbackButton;
+        button.IsEnabled = false;
+        button.Content = "Checking...";
+        try
+        {
+            string? older = await UpdateService.CheckRollbackAsync();
+            if (older is null) { Dialogs.Info(this, "There's no older release to roll back to."); return; }
+            if (await Dialogs.AskAsync(this, "Roll back",
+                    $"Install v{older} and restart?\n\nEVE-IW-Preview goes back to the previous release. You can update again at any time.",
+                    "Roll back", "Cancel") != 0) return;
+            button.Content = "Rolling back...";
+            var (started, message) = await UpdateService.RollbackOnDemandAsync();
+            if (!started) { Dialogs.Info(this, message); return; }
+            App.Shutdown();                     // the installer waits for this process to close, then takes over
+        }
+        catch (Exception ex) { Log.Debug("UPDATE", "rollback failed: " + ex.GetType().Name); Dialogs.Info(this, "Couldn't roll back. Check the log."); }
+        finally { button.Content = "Roll back"; button.IsEnabled = true; }
+    }
     private void Discord_Click(object sender, RoutedEventArgs e) => OpenPath(this, AppInfo.Discord);
 
     private void WebsiteButton_Click(object sender, RoutedEventArgs e) => OpenPath(this, AppInfo.Website);

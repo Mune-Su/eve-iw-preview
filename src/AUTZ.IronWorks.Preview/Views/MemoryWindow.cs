@@ -16,11 +16,20 @@ namespace AUTZ.IronWorks.Preview.Views;
 internal sealed class MemoryWindow : Window
 {
     private readonly PreviewManager? _manager;
-    private readonly TextBlock _percent = new() { FontSize = 32, FontWeight = FontWeight.Bold, Foreground = IronTheme.Text };
+    // the % sits inside the bar now, so it stays small: the bar carries the number rather than a headline above it
+    private readonly TextBlock _percent = new()
+    {
+        FontSize = 11,
+        FontWeight = FontWeight.Bold,
+        Foreground = new SolidColorBrush(Colors.White),
+        HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left,
+        VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+        Margin = new Thickness(7, 0, 0, 0)
+    };
     private readonly TextBlock _detail = new() { FontSize = 11.5, Foreground = IronTheme.Muted };
     private readonly TextBlock _note = new() { FontSize = 10.5, Foreground = IronTheme.Muted, TextWrapping = TextWrapping.Wrap };
-    private readonly Border _track = new() { Height = 8, CornerRadius = new CornerRadius(4), Background = new SolidColorBrush(Color.FromRgb(30, 41, 57)) };
-    private readonly Border _fill = new() { Height = 8, CornerRadius = new CornerRadius(4), Background = IronTheme.Accent, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, Width = 0 };
+    private readonly Border _track = new() { Height = 14, CornerRadius = new CornerRadius(5), Background = new SolidColorBrush(Color.FromRgb(30, 41, 57)) };
+    private readonly Border _fill = new() { Height = 14, CornerRadius = new CornerRadius(5), Background = IronTheme.Accent, HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left, Width = 0 };
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(2) };
     private int _lastPercent;
 
@@ -29,13 +38,12 @@ internal sealed class MemoryWindow : Window
         _manager = manager;
         Title = "Memory";
         Width = 300;
-        Height = 152;
+        Height = 132;
         MinWidth = 240;
         MinHeight = 120;
 
-        var bar = new Panel { Height = 8, Children = { _track, _fill } };
+        var bar = new Panel { Height = 14, Children = { _track, _fill, _percent } };   // the % is the top layer of the bar
         var root = new StackPanel { Margin = new Thickness(14, 10, 14, 12), Spacing = 6 };
-        root.Children.Add(_percent);
         root.Children.Add(_detail);
         root.Children.Add(bar);
         root.Children.Add(_note);

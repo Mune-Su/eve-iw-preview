@@ -233,6 +233,9 @@ public sealed partial class MapControl
                      .ThenBy(p => p.Sequence).ThenBy(p => p.Node.Id))
             DrawNodeOverlay(context, entry.Node, entry.Layout, entry.Bounds, true);
         foreach (var entry in manual) DrawNodeOverlay(context, entry.Node, entry.Layout, entry.Bounds, false);
+        // Your characters in the system under the pointer get their own box, directly above the hover card.
+        foreach (var entry in manual.Where(m => m.Node.Id == _hoveredNodeId))
+            DrawCharacterPresenceBox(context, entry.Node, entry.Bounds);
         var activeSystems = _reportPopups.Active.Select(p => p.SystemName).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var activeIds = _nodeOverlayViews.Select(v => v.NodeId)
             .Concat(Graph?.Nodes.Where(n => activeSystems.Contains(n.Name)).Select(n => n.Id) ?? []).ToHashSet();

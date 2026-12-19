@@ -225,27 +225,17 @@ public sealed partial class MapControl
                 _overlayExplorationOverlapByNodeId.TryGetValue(node.Id, out var overlap) && overlap > 0)
             {
                 var source = GetNodeExplorationDetector(node, OverlaySovUpgradeFilterKeys) ?? new SovUpgradeEntry { UpgradeName = "Exploration Detector", Tier = 1 };
+                bool overlapSource = _overlayExplorationSourceNodeIds.Contains(node.Id);
+                string sourceName = IsSingleLevelSovUpgrade(source.UpgradeName) ? source.UpgradeName : $"{source.UpgradeName} {source.Tier}";
                 AddIconText($"Exploration overlap x{overlap}", new((context, rect) => DrawSovUpgradeIcon(context, source,
-                    rect.TopLeft, iconSize, _overlayExplorationSourceNodeIds.Contains(node.Id) ? 1 : 0.5)));
+                    rect.TopLeft, iconSize, overlapSource ? 1 : 0.5),
+                    Tooltip: $"{sourceName}  ·  {ExplorationOverlapNote(overlap, overlapSource)}"));
             }
             foreach (var wh in node.HubWormholeConnections.OrderBy(c => c.HubType))
                 Add(width => MeasureWormholeOverlayRow(wh, width));
 
-            if (ShowInfoBoxCharacterPresence && CharacterPresenceCharacterIdsByNodeId?.TryGetValue(node.Id, out var ids) == true && ids.Count > 0)
-            {
-                var portraits = new List<OverlayIcon>();
-                IReadOnlyList<string>? names = null;
-                if (CharacterPresenceNamesByNodeId is not null) CharacterPresenceNamesByNodeId.TryGetValue(node.Id, out names);
-                var count = Math.Min(Math.Clamp(CharacterPresenceHoverMaxNames, 1, 12), ids.Count);
-                for (var i = 0; i < count; i++)
-                {
-                    var id = ids[i];
-                    var name = names is not null && i < names.Count ? names[i] : null;
-                    portraits.Add(new((context, rect) => DrawCharacterPortraitChip(context, rect.X, rect.Y, iconSize, id, name), Tooltip: name));
-                }
-                Add(width => MeasureOverlayIconFlow(portraits, width));
-                if (ids.Count > count) AddText($"+{ids.Count - count}", muted: true);
-            }
+            // Your characters are no longer listed in the card: they get their own box above it on mouse-over
+            // (DrawCharacterPresenceBox), so the card stays about the system itself.
 
         }
         if (!reduced)

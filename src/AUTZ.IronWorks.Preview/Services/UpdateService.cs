@@ -257,6 +257,137 @@ internal static class UpdateService
       if (!InstallPendingUpdate(true)) return (false, "The installer couldn't start. Check the update log.");
       return (true, "Update installer started.");
   }
+
+  // ---------- roll back ----------
+
+    /// <summary>The version we deliberately went back from: while this marker exists the start-up check won't
+    /// offer that exact version again (a genuinely newer release still shows). The next deliberate
+    /// "Check for Updates" clears it.</summary>
+    private static string RollbackMarker => Path.Combine(Folder, "rolled-back-from");
+
+    /// <summary>True when this version was just rolled back from and must not be offered again on its own.</summary>
+    public static bool RollbackSuppresses(string version)
+    {
+        try
+        {
+            return File.Exists(RollbackMarker) &&
+                   File.ReadAllText(RollbackMarker).Trim().Equals(version, StringComparison.OrdinalIgnoreCase);
+        }
+        catch { return false; }
+    }
+
+    /// <summary>Called by a deliberate "Check for Updates": the user wants to hear about every version again.</summary>
+    public static void ClearRollbackSuppression()
+    {
+        try { if (File.Exists(RollbackMarker)) File.Delete(RollbackMarker); } catch { }
+    }
+
+    /// <summary>The newest release older than this one that ships a Setup with a checksum - what "Roll back"
+    /// would install - as its version string. Null when there is nothing to go back to (never throws).</summary>
+    public static async Task<string?> CheckRollbackAsync() =>
+        (await FindRollbackReleaseAsync())?.Version.ToString();
+
+    /// <summary>The release list, newest first: the first non-draft, non-prerelease older than this version
+    /// that ships the Setup and its checksum file.</summary>
+    private static async Task<Release?> FindRollbackReleaseAsync()
+    {
+        var current = Parse(AppInfo.Version);
+        if (current is null) return null;
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            using var http = NewClient(TimeSpan.FromSeconds(12));
+            using var doc = JsonDocument.Parse(await http.GetStringAsync(RepoApi + "/releases?per_page=30", cts.Token));
+            foreach (var entry in doc.RootElement.EnumerateArray())
+            {
+                if (entry.TryGetProperty("draft", out var draft) && draft.GetBoolean()) continue;
+                if (entry.TryGetProperty("prerelease", out var pre) && pre.GetBoolean()) continue;
+                var release = await OlderReleaseAsync(entry, current, http, cts.Token);
+                if (release is not null) return release;
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Debug("UPDATE", "rollback check failed: " + ex.Message);
+        }
+        return null;
+    }
+
+    /// <summary>One release-list entry as a Release, when it is older than <paramref name="current"/> and
+    /// ships the Setup together with the checksum file that lists it.</summary>
+    private static async Task<Release?> OlderReleaseAsync(JsonElement entry, Version current, HttpClient http, CancellationToken token)
+    {
+        var version = Parse((entry.GetProperty("tag_name").GetString() ?? "").Trim().TrimStart('v', 'V'));
+        if (version is null || version >= current) return null;
+
+        string? setupUrl = null, sumsUrl = null;
+        foreach (var asset in entry.GetProperty("assets").EnumerateArray())
+        {
+            string name = asset.GetProperty("name").GetString() ?? "";
+            string url = asset.GetProperty("browser_download_url").GetString() ?? "";
+            if (name.Equals(SetupName, StringComparison.OrdinalIgnoreCase)) setupUrl = url;
+            else if (name.Equals("SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase)) sumsUrl = url;
+        }
+        if (setupUrl is null || sumsUrl is null) return null;
+
+        string sums = await http.GetStringAsync(sumsUrl, token);
+        string? expected = sums.Split('\n')
+            .Select(l => l.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            .Where(p => p.Length >= 2 && p[^1].TrimStart('*').Equals(SetupName, StringComparison.OrdinalIgnoreCase))
+            .Select(p => p[0]).FirstOrDefault();
+        return expected is null ? null : new Release(version, setupUrl, expected);
+    }
+
+    /// <summary>Only called by the Roll back button: downloads the previous release's Setup, checks it against
+    /// its checksum, and starts it the moment this app closes. Returns a user-visible outcome.</summary>
+    public static async Task<(bool Started, string Message)> RollbackOnDemandAsync()
+    {
+        string? exe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exe) || !IsInstalledCopy(exe))
+            return (false, "Rolling back requires the installed copy of EVE-IW-Preview.");
+        if (OtherCopyRunning()) return (false, "Close the other EVE-IW-Preview copy first.");
+        var release = await FindRollbackReleaseAsync();
+        if (release is null) return (false, "There's no older release to roll back to.");
+
+        bool downloaded = false;
+        string failure = "Couldn't download or verify the older release. Check the log.";
+        var window = new UpdateWindow(release.Version.ToString());
+        window.Opened += async (_, _) =>
+        {
+            try
+            {
+                using var cts = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+                downloaded = await DownloadAsync(release, new Progress<double>(window.SetProgress), cts.Token);
+                if (downloaded) { window.SetInstalling(); await Task.Delay(500); }
+            }
+            catch (Exception ex) { failure = ex.Message; Log.Write("Rollback download failed: " + ex.Message); }
+            finally { window.Finish(); }
+        };
+        await AUTZ.IronWorks.Preview.Views.Dialogs.ShowModalAsync(window, null);
+        if (!downloaded) return (false, failure);
+
+        string setup = Path.Combine(Folder, Prefix + release.Version + ".exe");
+        File.WriteAllText(SkipChangelogMarker, release.Version.ToString());   // no What's-new for the version we go back to
+        File.WriteAllText(RollbackMarker, AppInfo.Version);                  // and don't offer the version we just left
+        PopoutLayout.Flush();           // popout windows only save on events: write their layout to disk before closing
+
+        // Same hand-off as an update, but the Setup is the older one: wait for this app to close, install
+        // silently (Inno Setup replaces the newer files in place), then reopen the app.
+        string script =
+            $"Wait-Process -Id {Environment.ProcessId} -Timeout 30 -ErrorAction SilentlyContinue; " +
+            $"Start-Process -FilePath '{Quote(setup)}' -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait; " +
+            $"Start-Process -FilePath '{Quote(exe)}'";
+        var start = new ProcessStartInfo("powershell.exe",
+            "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -Command \"" + script + "\"")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden
+        };
+        Process.Start(start)?.Dispose();
+        Log.Write($"Rolling back to v{release.Version} (from v{AppInfo.Version}).");
+        return (true, $"Rolling back to v{release.Version}.");
+    }
   // ---------- GitHub ----------
 
     /// <summary>The Latest release if it is newer than this version and has a Setup with a checksum. Null otherwise (never throws).</summary>

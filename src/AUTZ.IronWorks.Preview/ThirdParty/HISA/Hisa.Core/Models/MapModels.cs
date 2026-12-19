@@ -114,6 +114,9 @@ public sealed class MapSovUpgradeHit
     public required long SolarSystemId { get; init; }
     public required string UpgradeName { get; init; }
     public required int Tier { get; init; }
+    // Extra wording for the hover tooltip: the exploration-overlap marker borrows a normal upgrade's
+    // name, so it needs to say what the dimmed icon actually is.
+    public string? Note { get; init; }
 }
 
 public enum MiningSiteStatus
