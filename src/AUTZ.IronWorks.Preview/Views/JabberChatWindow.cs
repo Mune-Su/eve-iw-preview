@@ -363,7 +363,7 @@ internal sealed class JabberChatWindow : Window
                 Margin = new Thickness(0, 0, 0, 2),
                 TextWrapping = TextWrapping.Wrap,
                 FontFamily = new FontFamily("Segoe UI"),
-                FontSize = 12,
+                FontSize = 11.5,
                 Foreground = IronTheme.Text,
                 // The equivalent of the old TextBox line tooltip: the full date and time of this message.
                 [ToolTip.TipProperty] = message.Time.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture)

@@ -1683,9 +1683,6 @@ public sealed class PreviewManager : IDisposable
 
     private void ConfigureLogs()
     {
-        var keywords = (_settings.LogKeywords ?? "")
-            .Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-
         _logs.Configure(new LogConfig(
             _settings.NotificationsEnabled || _settings.ShowSystemName,       // alerts on = log monitoring on
             (_settings.GameLogFolder ?? "").Trim(),
@@ -1703,7 +1700,6 @@ public sealed class PreviewManager : IDisposable
             _settings.LogWatchWarpBubble,
             _settings.LogWatchCloakFailed,
             _settings.LogWatchFleetInvite,
-            keywords,
             _settings.ShowSystemName,
             true                                                                // always read Local chat logs for map character tracking
         ));
@@ -2482,7 +2478,7 @@ public sealed class PreviewManager : IDisposable
         "cloak-failed" => "cloak failed",
         "fleet-invite" => "fleet invite",
         "intel" => "intel report nearby",
-        _ => "keyword"
+        _ => "alert"
     };
 
     private readonly Dictionary<string, long> _blockedNoted = new();
@@ -2540,8 +2536,7 @@ public sealed class PreviewManager : IDisposable
         }
         _lastNotified[key] = now;
 
-        string detail = e.Message.Length > 90 ? e.Message[..90] + "…" : e.Message;
-        string message = e.Kind == "keyword" ? $"{client.CharacterName}: {detail}" : $"{client.CharacterName}: {AlertName(e.Kind)}";
+        string message = $"{client.CharacterName}: {AlertName(e.Kind)}";
 
         _alertHex = _settings.NotifyBorderHex;
         Deliver(_settings, message, client.Handle, e.Kind);

@@ -62,25 +62,32 @@ internal sealed class PingsWindow : Window
         for (int i = 0; i < 3; i++)
         {
             string label = i == 0 ? "STRAT" : i == 1 ? "PCT" : "LAST PAP";
-            var cell = new StackPanel { Margin = new Thickness(8,3,5,3) };
+            // value beside its label on one line: the stacked pair cost a whole row of vertical space
+            var cell = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(8,3,5,3),
+                VerticalAlignment = VerticalAlignment.Center };
             var value = new TextBlock { Text = "--", FontSize = 19, FontWeight = FontWeight.SemiBold, Foreground = Brushes.White };
             _papValues[i] = value;
             cell.Children.Add(value);
-            cell.Children.Add(new TextBlock { Text = label, FontSize = 10, Foreground = IronTheme.Get("BrushMuted", Brushes.Gray) });
+            cell.Children.Add(new TextBlock { Text = label, FontSize = 10, Margin = new Thickness(4,0,0,3),
+                VerticalAlignment = VerticalAlignment.Bottom, Foreground = IronTheme.Get("BrushMuted", Brushes.Gray) });
             var border = new Border { BorderBrush = IronTheme.Get("BrushAccentLine", Brushes.Gray), BorderThickness = new Thickness(2,0,0,0), Child = cell };
             Grid.SetColumn(border, i); participation.Children.Add(border);
         }
-        var papRow = new DockPanel { Margin = new Thickness(0,0,0,5) };
+        // Title bar carries the report month, the PAP refresh and the jabber glyph, like the Jabber window's header;
+        // the content keeps only the three stat cells. The header is 27 px tall, so the button shrinks to fit.
         _refreshAccent = IronTheme.Get("BrushAccentLine", Brushes.Gray);
         _refreshReadyBrush = Brushes.White;
         _refreshCoolingBrush = IronTheme.Get("BrushMuted", Brushes.Gray);
         _refreshArc.Stroke = _refreshAccent;
         _refreshIcon.Foreground = _refreshReadyBrush;
-        var face = new Grid { Width = 30, Height = 30 };
+        _refreshArc.Width = _refreshArc.Height = 24;
+        _refreshIcon.FontSize = 13;
+        var face = new Grid { Width = 24, Height = 24 };
         face.Children.Add(_refreshArc);
         face.Children.Add(_refreshIcon);
-        var refresh = new Button { Content = face, Width = 32, Height = 32, FontSize = 16,
-            Padding = new Thickness(0), [ToolTip.TipProperty] = "Refresh PAPs via !me", HorizontalAlignment = HorizontalAlignment.Right };
+        var refresh = new Button { Content = face, Width = 26, Height = 26, FontSize = 13,
+            Padding = new Thickness(0), VerticalAlignment = VerticalAlignment.Center,
+            [ToolTip.TipProperty] = "Refresh PAPs via !me" };
         ToolTip.SetShowOnDisabled(refresh, true);
         refresh.Click += async (_,_) =>
         {
@@ -109,19 +116,19 @@ internal sealed class PingsWindow : Window
         };
         _refreshButton = refresh;
         _refreshCooldown.Tick += (_,_) => UpdateRefreshVisual();
-        DockPanel.SetDock(refresh, Dock.Right); papRow.Children.Add(refresh);
-        DockPanel.SetDock(_link, Dock.Right); papRow.Children.Add(_link);
-        var papBlock = new StackPanel();
-        papBlock.Children.Add(_papMonth);
-        papBlock.Children.Add(participation);
-        papRow.Children.Add(papBlock);
-        DockPanel.SetDock(papRow, Dock.Top); root.Children.Add(papRow);
+        // Header slot: month on the left, refresh + jabber glyph on the right (mirrors the Jabber window's header).
+        var headerSlot = new DockPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0,0,4,0) };
+        DockPanel.SetDock(refresh, Dock.Right); headerSlot.Children.Add(refresh);
+        DockPanel.SetDock(_link, Dock.Right); headerSlot.Children.Add(_link);
+        _papMonth.Margin = new Thickness(0,0,0,0);
+        headerSlot.Children.Add(_papMonth);
+        DockPanel.SetDock(participation, Dock.Top); root.Children.Add(participation);
         _scroll.Content = _feed;
         root.Children.Add(_scroll);
         Content = root;
         _service.Changed += RefreshSafe;
                   _clock.Tick += (_,_) => Refresh();
-          IronWindowChrome.Attach(this, "Pings");
+          IronWindowChrome.Attach(this, "Pings", headerSlot);
           PopoutLayout.Track("Pings", this);
 Loaded += (_,_) => _clock.Start();
         Closed += (_,_) => { _clock.Stop(); _refreshCooldown.Stop(); _copyFeedback.Stop(); _service.Changed -= RefreshSafe; };
@@ -347,7 +354,7 @@ Loaded += (_,_) => _clock.Start();
             int shown = 0;
             foreach (string entry in prose.Where(item => !JumpsLine.IsMatch(item)))
             {
-                var row = new TextBlock { FontSize = 14, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap,
+                var row = new TextBlock { FontSize = 11.5, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap,
                     Foreground = Brushes.White, Margin = new Thickness(0, shown++ == 0 ? 7 : 4, 0, 0) };
                 LinkUi.AddLinkedText(row, entry); content.Children.Add(row);
             }
@@ -360,7 +367,7 @@ Loaded += (_,_) => _clock.Start();
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var titles = new StackPanel();
-            titles.Children.Add(new TextBlock { Text = headline, FontSize = 14, FontWeight = FontWeight.SemiBold,
+            titles.Children.Add(new TextBlock { Text = headline, FontSize = 12, FontWeight = FontWeight.SemiBold,
                 Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap });
             Grid.SetColumn(titles, 0); head.Children.Add(titles);
             var avatar = Avatar();

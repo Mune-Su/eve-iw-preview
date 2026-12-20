@@ -14,8 +14,9 @@ using AUTZ.IronWorks.Preview.Services;
 
 namespace AUTZ.IronWorks.Preview.Views;
 
-/// <summary>The what's-new pop-up: the newest version up top, then every earlier version underneath. When an update is
-/// available, the new version's own changelog entry is added above them all (see ShowUpdate).</summary>
+/// <summary>The what's-new pop-up: the newest version up top, then the last few earlier versions underneath (capped at
+/// 5 — release notes are for current users, not an archive). When an update is available, the new version's own
+/// changelog entry is added above them all (see ShowUpdate).</summary>
 public sealed class ChangelogWindow : Window
 {
     private readonly StackPanel _cards = new();
@@ -97,15 +98,16 @@ public sealed class ChangelogWindow : Window
         Grid.SetRow(header, 0);
         grid.Children.Add(header);
 
-        // body: one card per version, the installed version's entry first
+        // body: one card per version, the installed version's entry first — only the last few versions, not the whole history
         _cards.Margin = new Thickness(20, 16, 20, 8);
         var entries = Changelog.Entries;
+        const int shownVersions = 5;
         if (entries.Length > 0)
         {
             var (firstCard, badge) = BuildCard(entries[0].Version, entries[0].Title, entries[0].Items, "LATEST", true);
             _installedBadge = badge;
             _cards.Children.Add(firstCard);
-            for (int i = 1; i < entries.Length; i++)
+            for (int i = 1; i < entries.Length && i < shownVersions; i++)
             {
                 var (card, _) = BuildCard(entries[i].Version, entries[i].Title, entries[i].Items, "", false);
                 _cards.Children.Add(card);

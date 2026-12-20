@@ -6,14 +6,17 @@ namespace AUTZ.IronWorks.Preview.Services;
 
 internal sealed record ChangelogEntry(string Version, string Title, string[] Items);
 
-/// <summary>What changed in each version. The newest entry comes first and is what the start-up pop-up shows.</summary>
+/// <summary>What changed in each version. The newest entry comes first and is what the start-up pop-up shows.
+/// NEVER mention owner/admin-key-gated features here: normal users cannot reach them, so naming them in the
+/// what's-new pop-up just advertises something they do not have. (Windows "administrator"/UAC wording is fine.)</summary>
 internal static class Changelog
 {
     public static readonly ChangelogEntry[] Entries =  
       {
+        new("0.20.30", "Popout stacking, tidier Pings, map names from 40%", new[] { "Popouts remember their stacking order as well as their positions: reopen and the windows come back in the order you left them instead of all jumbled.", "Pings header is compact: the month, refresh button and Jabber status moved into the title bar, STRAT/PCT/LAST PAP sit beside their values, and the fonts now match Jabber chat.", "New Eden map: system names show from 40% zoom - centred on each system with a faint chip between 40% and 60%, sliding over to their usual spot as you zoom in.", "Configuration > EVE UI is open to everyone now.", "The Keywords alert is gone; the dedicated alerts already cover those log lines.", "What's New lists only the last 5 versions." }),
         new("0.20.29", "Hotkeys act at once", new[] { "A hotkey press now acts immediately instead of waiting for every other program on the PC to finish with the keyboard first. With many clients open that wait was the lag between pressing a key and the switch.", "The log now records how long that wait was." }),
         new("0.20.28", "Roll back to your previous version, shorter notes", new[] { "Roll back (About) now returns you to the version you had before your last update, even if you skipped several releases.", "The Memory popout is now just the bar.", "Update notes are much shorter." }),
-        new("0.20.27", "Copy one character's EVE UI to others", new[] { "Configuration > EVE UI (owner only) copies one character's EVE UI settings to other characters. Backed up and checked first; EVE must be logged out.", "Fixed: characters you removed from the saved client order no longer come back.", "Map: your characters now show in their own box above the hover card instead of beside their rings. Dimmed sov icons now have a tooltip.", "Alerts moved below Intel in the settings menu. About has a new Roll back button. The Memory popout shows the % inside the bar." }),
+        new("0.20.27", "Copy one character's EVE UI to others", new[] { "Configuration > EVE UI copies one character's EVE UI settings to other characters. Backed up and checked first; EVE must be logged out.", "Fixed: characters you removed from the saved client order no longer come back.", "Map: your characters now show in their own box above the hover card instead of beside their rings. Dimmed sov icons now have a tooltip.", "Alerts moved below Intel in the settings menu. About has a new Roll back button. The Memory popout shows the % inside the bar." }),
         new("0.20.26", "Character and client switching modes", new[] { "New Switching mode in Hotkey Options: Character (default) or Client. Only the chosen mode's keys are active; the other mode's settings are kept.", "Several characters can share one jump-to key; it jumps to whichever is logged in, and warns if two are.", "\"Login N\" is now \"Client N\" in the per-client hotkey rows." }),
         new("0.20.25", "EVE UI tools, alert sound fix", new[] { "Fixed: your chosen alert sound never played - the built-in chime played instead.", "New Export button next to Import in the profile bar.", "Uninstall asks whether to keep your settings and profiles.", "Popout layouts survive updates, and settings cards remember whether they were open or closed." }),
         new("0.20.24", "Intel timing, disable intel, memory popout", new[] { "Intel rings last 10 minutes: red (or blue) for 5, white for 5. \"clr\" clears a system at once. Only the latest report per pilot stays on the map.", "New tray items: Disable / Enable Intel, and a Performance menu with a Memory popout.", "Thumbnails can fill a chosen screen area (Grouping > Client order and positions).", "The update pop-up now lists what's in the version you're about to install." }),
@@ -82,10 +85,9 @@ internal static class Changelog
           new("0.19.44", "Manual updates only", new[] { "No automatic startup download or install.", "Update Now appears only for a newer release and reports errors." }),
           new("0.19.43", "Remove unused update fields", new[] { "Remove two obsolete automatic-update fields and their compiler warnings." }),
           new("0.19.42", "Clean WPF build", new[] { "Refresh Settings XAML and clean generated WPF files before compilation." }),
-          new("0.19.41", "Complete Settings cleanup", new[] { "Removed obsolete Admin download handlers that broke GitHub validation.", "Removed unused automatic-update fields." }),
+          new("0.19.41", "Complete Settings cleanup", new[] { "Removed obsolete download handlers that broke GitHub validation.", "Removed unused automatic-update fields." }),
           new("0.19.40", "Fix update button build", new[] { "Resolve the Update button at runtime to avoid missing generated XAML field." }),
-          new("0.19.39", "Manual updates and settings cleanup", new[] { "Updates require a click and show release notes.", "About, General and Admin menus simplified.", "Disable Switcher submenu stays open for multiple selections." }),
-          new("0.19.38", "Owner-only Windows memory tracing", new[] { "Admin-only 60-second ETW capture with Windows Performance Recorder.", "Local EVE memory samples and ETL for Windows Performance Analyzer." }),
+          new("0.19.39", "Manual updates and settings cleanup", new[] { "Updates require a click and show release notes.", "About and General menus simplified.", "Disable Switcher submenu stays open for multiple selections." }),
           new("0.19.37", "Settings build fix", new[] { "Fixed missing settings control references." }),
         new("0.19.36", "Settings navigation", new[] { "Clients moved into Switcher.", "Expandable Switcher and Intel menus; map, intel and pings are not active yet." }),
         new("0.19.35", "Per-client switching", new[]
@@ -512,7 +514,7 @@ internal static class Changelog
             "Cause (found with the debug log): Windows accepts the switch but for a few milliseconds nothing is in front. The app read that gap as a refusal and tried the next client, then the next, so every client got activated in turn.",
             "Now an accepted switch counts as done (the app waits up to 40 ms for Windows to finish), so one press makes exactly one switch and no Alt keypress is sent to EVE."
         }),
-        new("0.9.4", "Detailed (admin) logging", new[]
+        new("0.9.4", "Detailed logging", new[]
         {
             "New: Detailed Logging. Turn it on from the tray menu or Settings > Diagnostics > Logs, reproduce a problem, then use Open Debug Log.",
             "debug.log records every step with millisecond timestamps: each hotkey press and how long it took to run, each focus attempt and which method Windows accepted (including when an Alt tap or the last-resort switch was needed), every minimise, restore and maximise sent to a client and why, thumbnails shown, hidden, created and closed and why, every focus change Windows reports, the client list when it changes, and the settings that affect switching.",
@@ -575,7 +577,7 @@ internal static class Changelog
             "Thumbnails can be turned off 'always on top'.",
             "Run on Startup.",
             "Notifications: flash the thumbnail border, a Windows notification, a sound, or a spoken alert.",
-            "Log Monitoring (reads the EVE logs): alerts for incoming damage, mining that has gone quiet, and your own keywords, plus the solar system shown on each thumbnail.",
+            "Log Monitoring (reads the EVE logs): alerts for incoming damage and mining that has gone quiet, plus the solar system shown on each thumbnail.",
             "This what's-new window, and a way to open the full changelog from Settings > About."
         }),
         new("0.7.0", "New Settings window", new[]

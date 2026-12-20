@@ -1,5 +1,12 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.30 - Popout stacking, tidier Pings, map names from 40%
+- Popouts remember their stacking order as well as their positions: reopen and the windows come back in the order you left them instead of all jumbled.
+- Pings header is compact: the month, refresh button and Jabber status moved into the title bar, STRAT/PCT/LAST PAP sit beside their values, and the fonts now match Jabber chat.
+- New Eden map: system names show from 40% zoom - centred on each system with a faint chip between 40% and 60%, sliding over to their usual spot as you zoom in.
+- Configuration > EVE UI is open to everyone now.
+- The Keywords alert is gone; the dedicated alerts already cover those log lines.
+- What's New lists only the last 5 versions.
 ## v0.20.29 - Hotkeys act at once
 - A hotkey press now acts immediately instead of waiting for every other program on the PC to finish with the keyboard first. With many clients open that wait was the lag between pressing a key and the switch.
 - The log now records how long that wait was, so a slow machine can show where the time goes.
@@ -8,7 +15,7 @@ Every version of EVE-IW-Preview, newest first.
 - The Memory popout is now just the bar.
 - Update notes are much shorter.
 ## v0.20.27 - Copy one character's EVE UI to others
-- Configuration > EVE UI (owner only) copies one character's EVE UI settings to other characters. Backed up and checked first; EVE must be logged out.
+- Configuration > EVE UI copies one character's EVE UI settings to other characters. Backed up and checked first; EVE must be logged out.
 - Fixed: characters you removed from the saved client order no longer come back.
 - Map: your characters now show in their own box above the hover card instead of beside their rings. Dimmed sov icons now have a tooltip.
 - Alerts moved below Intel in the settings menu. About has a new Roll back button. The Memory popout shows the % inside the bar.
@@ -220,19 +227,15 @@ Every version of EVE-IW-Preview, newest first.
 - Refresh SettingsWindow XAML and its C# code together.
 - Clean generated WPF build files before compiling in update-preview.ps1.
 ## v0.19.41 - Complete Settings cleanup
-- Remove obsolete Admin Release Downloads code and its missing XAML references.
+- Remove obsolete download-handler code and its missing XAML references.
 - Remove unused automatic-update fields.
 - Keep the manual-update and settings changes from v0.19.39 and v0.19.40.
 ## v0.19.40 - Update button build fix
 - Fix CS0103 for UpdateNowBtn in SettingsWindow.xaml.cs.
 ## v0.19.39 - Manual updates and settings cleanup
 - Manual update buttons, release notes, and existing lava progress.
-- Consolidated About, General and Admin sections.
+- Consolidated About and General sections.
 - Disable Switcher submenu remains open for multiple selections.
-## v0.19.38 - Owner-only Windows memory tracing
-- Admin-only 60-second Windows Performance Recorder ETW capture; automatically stops.
-- Saves ETL and one-second EVE memory samples locally for analysis.
-- No changes to memory-cleaning behaviour or public controls.
 Every version of EVE-IW-Preview, newest first. The app shows the same list under About > What's New.
 
 ## v0.19.37 - Settings build fix
@@ -655,7 +658,7 @@ Every version of EVE-IW-Preview, newest first. The app shows the same list under
 - Cause (found with the debug log): Windows accepts the switch but for a few milliseconds nothing is in front. The app read that gap as a refusal and tried the next client, then the next, so every client got activated in turn.
 - Now an accepted switch counts as done (the app waits up to 40 ms for Windows to finish), so one press makes exactly one switch and no Alt keypress is sent to EVE.
 
-## v0.9.4 — Detailed (admin) logging
+## v0.9.4 — Detailed logging
 
 - New: Detailed Logging. Turn it on from the tray menu or Settings > Diagnostics > Logs, reproduce a problem, then use Open Debug Log.
 - debug.log records every step with millisecond timestamps: each hotkey press and how long it took to run, each focus attempt and which method Windows accepted (including when an Alt tap or the last-resort switch was needed), every minimise, restore and maximise sent to a client and why, thumbnails shown, hidden, created and closed and why, every focus change Windows reports, the client list when it changes, and the settings that affect switching.
@@ -718,7 +721,7 @@ Every version of EVE-IW-Preview, newest first. The app shows the same list under
 - Thumbnails can be turned off 'always on top'.
 - Run on Startup.
 - Notifications: flash the thumbnail border, a Windows notification, a sound, or a spoken alert.
-- Log Monitoring (reads the EVE logs): alerts for incoming damage, mining that has gone quiet, and your own keywords, plus the solar system shown on each thumbnail.
+- Log Monitoring (reads the EVE logs): alerts for incoming damage and mining that has gone quiet, plus the solar system shown on each thumbnail.
 - This what's-new window, and a way to open the full changelog from Settings > About.
 
 ## v0.7.0 — New Settings window

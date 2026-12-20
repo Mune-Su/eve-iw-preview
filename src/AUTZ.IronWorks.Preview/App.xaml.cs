@@ -113,6 +113,7 @@ public partial class App : Application
             if (state.IntelEnabled && PopoutLayout.WasOpen("Intel")) PreviewWindows.OpenIntel(activate: false);
             if (state.IntelEnabled && PopoutLayout.WasOpen("Map")) PreviewWindows.OpenMap(_manager, activate: false);
             if (PopoutLayout.WasOpen("Memory")) PreviewWindows.OpenMemory(_manager, activate: false);
+            PopoutLayout.RestoreStacking();        // reopen order is fixed; put the popouts back in the order the user left them
         }, DispatcherPriority.ApplicationIdle);
 
         UpdateService.RememberVersionChange();      // so Roll back can return to the version you had before this one

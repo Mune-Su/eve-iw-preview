@@ -160,6 +160,9 @@ public sealed partial class MapControl : Control
     private static readonly IBrush EditorCrossRegionConnectorBrush = new ImmutableSolidColorBrush(Color.Parse("#8E74D8"));
     private static readonly IBrush NodeHoleBrush = new ImmutableSolidColorBrush(Color.Parse(MapBackgroundHex));
     private static readonly IBrush NodeLabelBackgroundBrush = new ImmutableSolidColorBrush(Color.Parse("#B5000000"));
+    // Faint chip behind a system name that sits centred on its system (reduced intel map,
+    // 40–60% zoom): light enough to see the map through it, dark enough to keep the white text readable.
+    private static readonly IBrush CenteredLabelBackgroundBrush = new ImmutableSolidColorBrush(Color.Parse("#66000000"));
     private static readonly IBrush TooltipBackgroundBrush = new ImmutableSolidColorBrush(Color.Parse("#1A2536"));
     private static readonly IBrush HoverOverlayBackgroundBrush = new ImmutableSolidColorBrush(Color.Parse("#E6101722"));
     private static readonly Pen NodeOutlinePen = new(new ImmutableSolidColorBrush(Color.Parse("#88000000")), 1.1);
@@ -1914,6 +1917,64 @@ public sealed partial class MapControl : Control
             }
         }
 
+        if (showGates) // the 40% zoom gate: system names light up together with the gates
+        {
+            DrawCenteredIntelLabels(context, bounds);
+        }
+    }
+
+    /// <summary>
+    /// System names for the reduced intel map (40–60% zoom): every label is centred on its own
+    /// system over a faint see-through chip. Labels that would collide with an already-placed
+    /// name are skipped so dense regions stay readable; selected/hovered/searched systems and
+    /// systems carrying intel or character marks win the space.
+    /// </summary>
+    private void DrawCenteredIntelLabels(DrawingContext context, Rect bounds)
+    {
+        if (Graph is not { } graph) return;
+
+        var candidates = new List<UniverseLabelCandidate>();
+        for (var i = 0; i < graph.Nodes.Count; i++)
+        {
+            var node = graph.Nodes[i];
+            var point = _screenPositions[i];
+            if (!IsPointVisible(point, bounds, 24)) continue;
+
+            var isSelected = SelectedNodeId == node.Id || _additionalSelectedSet.Contains(node.Id);
+            var isHovered = _hoveredNodeId == node.Id;
+            var isSearchHighlighted = _searchHighlightedNodeId == node.Id ||
+                                      (_searchHighlightedConstellationId is not null && node.ConstellationId == _searchHighlightedConstellationId) ||
+                                      (_searchHighlightedRegionId is not null && node.RegionId == _searchHighlightedRegionId);
+            var hasImportantIndicator =
+                (ShowUserSystemMarks && UserSystemMarksByNodeId?.ContainsKey(node.Id) == true) ||
+                (IntelHostileScoresByNodeId?.TryGetValue(node.Id, out var hostileScore) == true && hostileScore > 0) ||
+                _jumpRouteOrderByNodeId.ContainsKey(node.Id) || HasVisibleSovUpgrade(node);
+            var priority = isSelected || isSearchHighlighted ? 0 : hasImportantIndicator ? 1 : 2;
+            candidates.Add(new UniverseLabelCandidate(node.Id, point,
+                MeasureIndicatorLabelSize(node), GetMapNodeRadius(isSelected, isHovered, isSearchHighlighted), priority));
+        }
+
+        foreach (var placement in UniverseLabelPlacement.PlaceCentered(candidates, bounds, GetLabelBudget()))
+        {
+            if (!_nodeById.TryGetValue(placement.NodeId, out var node)) continue;
+
+            var litUp = SelectedNodeId == node.Id ||
+                        _additionalSelectedSet.Contains(node.Id) ||
+                        _hoveredNodeId == node.Id ||
+                        _searchHighlightedNodeId == node.Id ||
+                        (_searchHighlightedConstellationId is not null && node.ConstellationId == _searchHighlightedConstellationId) ||
+                        (_searchHighlightedRegionId is not null && node.RegionId == _searchHighlightedRegionId);
+            var alpha = litUp ? 1.0 : IsDimmedRegionNode(node) ? DimmedRegionOpacity : 1.0;
+            if (alpha >= 0.999)
+            {
+                DrawIndicatorLabel(context, node, placement.Origin, CenteredLabelBackgroundBrush);
+            }
+            else if (alpha > 0.0)
+            {
+                using var _ = context.PushOpacity(alpha);
+                DrawIndicatorLabel(context, node, placement.Origin, CenteredLabelBackgroundBrush);
+            }
+        }
     }
 
     public override void Render(DrawingContext context)
@@ -3632,10 +3693,36 @@ public sealed partial class MapControl : Control
         reservedRects.AddRange(BuildUniverseRegionLabelLayouts().Select(layout => layout.Rect));
 
         var fadeAlpha = GetUniverseLabelFadeAlpha();
+        // Intel bands, 60–70% zoom: names slide from their centred chip (see
+        // DrawCenteredIntelLabels) out to the normal off-to-the-side position.
+        Dictionary<long, Size>? centeredSizes = null;
+        var blendPercent = UseIntelZoomDetailBands ? GetIntelZoomPercent() : IntelLabelSideBlendEndPercent;
+        if (blendPercent < IntelLabelSideBlendEndPercent)
+        {
+            centeredSizes = new Dictionary<long, Size>(candidates.Count);
+            foreach (var candidate in candidates)
+            {
+                centeredSizes[candidate.NodeId] = candidate.Size;
+            }
+        }
+
         foreach (var placement in UniverseLabelPlacement.Place(candidates, obstacles, bounds, budget, reservedRects))
         {
             if (_nodeById.TryGetValue(placement.NodeId, out var node))
             {
+                var origin = placement.Origin;
+                if (centeredSizes is not null &&
+                    centeredSizes.TryGetValue(node.Id, out var labelSize) &&
+                    _nodeIndexById.TryGetValue(node.Id, out var nodeIndex))
+                {
+                    var t = Math.Clamp((blendPercent - IntelLabelCenteredUntilPercent) /
+                                      (double)(IntelLabelSideBlendEndPercent - IntelLabelCenteredUntilPercent), 0, 1);
+                    var p = _screenPositions[nodeIndex];
+                    var centered = new Point(p.X - labelSize.Width / 2 + 3, p.Y - labelSize.Height / 2 + 2);
+                    origin = new Point(centered.X + (placement.Origin.X - centered.X) * t,
+                                       centered.Y + (placement.Origin.Y - centered.Y) * t);
+                }
+
                 var litUp = SelectedNodeId == node.Id ||
                             _additionalSelectedSet.Contains(node.Id) ||
                             _hoveredNodeId == node.Id ||
@@ -3647,12 +3734,12 @@ public sealed partial class MapControl : Control
                             (dimmed ? DimmedRegionOpacity : 1.0);
                 if (alpha >= 0.999)
                 {
-                    DrawIndicatorLabel(context, node, placement.Origin);
+                    DrawIndicatorLabel(context, node, origin);
                 }
                 else if (alpha > 0.0)
                 {
                     using var _ = context.PushOpacity(alpha);
-                    DrawIndicatorLabel(context, node, placement.Origin);
+                    DrawIndicatorLabel(context, node, origin);
                 }
             }
         }
@@ -4778,11 +4865,23 @@ public sealed partial class MapControl : Control
     private const double LabelFadeStartZoom = 1.0;
     private const double LabelFadeEndZoom = 1.5;
 
+    // Intel bands (the New Eden map only): system names light up at 40% zoom. From 40% to 60%
+    // each name sits centred on its system over a faint chip (drawn by the reduced map), and
+    // from 60% to 70% it slides out to the normal off-to-the-side position.
+    private const int IntelLabelLitPercent = 40;
+    private const int IntelLabelCenteredUntilPercent = 60;
+    private const int IntelLabelSideBlendEndPercent = 70;
+
     private double GetUniverseLabelFadeAlpha()
     {
         if (ViewMode != MapViewMode.Universe)
         {
             return 1.0;
+        }
+
+        if (UseIntelZoomDetailBands)
+        {
+            return GetIntelZoomPercent() >= IntelLabelLitPercent ? 1.0 : 0.0;
         }
 
         if (_zoom >= LabelFadeEndZoom)
@@ -6356,7 +6455,7 @@ public sealed partial class MapControl : Control
         return text;
     }
 
-    private void DrawIndicatorLabel(DrawingContext context, MapNode node, Point origin)
+    private void DrawIndicatorLabel(DrawingContext context, MapNode node, Point origin, IBrush? background = null)
     {
         const double gap = 7.0;
         const double lineGap = 1.0;
@@ -6435,7 +6534,7 @@ public sealed partial class MapControl : Control
         }
 
         var rect = new Rect(origin.X - MapTypography.LabelPadX, origin.Y - MapTypography.LabelPadY, width + MapTypography.LabelPadX * 2, height + MapTypography.LabelPadY * 2);
-        context.FillRectangle(NodeLabelBackgroundBrush, rect, 3);
+        context.FillRectangle(background ?? NodeLabelBackgroundBrush, rect, 3);
 
         context.DrawText(name, origin);
         var firstLineCursor = origin.X + name.Width;

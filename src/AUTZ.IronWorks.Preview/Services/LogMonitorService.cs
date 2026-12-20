@@ -28,11 +28,10 @@ public sealed record LogConfig(
     bool WarpBubble,
     bool CloakFailed,
     bool FleetInvite,
-    string[] Keywords,
     bool SystemName,
     bool TrackCharacters);
 
-/// <summary>Kind is one of LogMonitorService.Kinds, or "keyword".</summary>
+/// <summary>Kind is one of LogMonitorService.Kinds.</summary>
 public sealed record LogEvent(string Character, string Kind, string Message);
 
 /// <summary>
@@ -67,13 +66,13 @@ public sealed class LogMonitorService : IDisposable
     private const int FolderScanSeconds = 5;                                               // new log files are picked up within this; watched files are still read every poll
     private const double MiningAlertCollapseSeconds = 1;                                   // stop lines closer together than this are one event (a stop per laser is its own event)
     private Timer? _timer;
-    private LogConfig _config = new(false, "", "", 1000, true, false, false, false, false, false, false, false, false, false, false, false, Array.Empty<string>(), false, false);
+    private LogConfig _config = new(false, "", "", 1000, true, false, false, false, false, false, false, false, false, false, false, false, false, false);
 
     /// <summary>Every alert kind, in the order they are listed in Configuration.</summary>
     public static readonly string[] Kinds =
     {
         "attack", "warp-scram", "warp-bubble", "decloak", "cloak-failed", "crystal", "mining", "compression",
-        "fleet-follow", "regroup", "fleet-invite", "conversation", "keyword"
+        "fleet-follow", "regroup", "fleet-invite", "conversation"
     };
     private bool _initialScanDone;
     private DateTime _lastScan = DateTime.MinValue;
@@ -405,15 +404,6 @@ public sealed class LogMonitorService : IDisposable
         if (config.FleetInvite && (text.Contains("wants you to join their fleet", StringComparison.OrdinalIgnoreCase) ||
             (text.Contains("fleet", StringComparison.OrdinalIgnoreCase) && text.Contains("invit", StringComparison.OrdinalIgnoreCase))))
             Post(tail, "fleet-invite", text);
-
-        foreach (string keyword in config.Keywords)
-        {
-            if (keyword.Length > 0 && text.Contains(keyword, StringComparison.OrdinalIgnoreCase))
-            {
-                Post(tail, "keyword", text);
-                break;
-            }
-        }
     }
 
     private static bool ContainsAny(string text, params string[] fragments) =>

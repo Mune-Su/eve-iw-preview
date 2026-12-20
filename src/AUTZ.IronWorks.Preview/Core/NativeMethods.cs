@@ -34,6 +34,7 @@ internal static class NativeMethods
     [DllImport("user32.dll")] internal static extern short GetAsyncKeyState(int vKey);
     [DllImport("user32.dll")] internal static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extraInfo);
     [DllImport("user32.dll")] internal static extern bool SetWindowPos(nint hWnd, nint hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] internal static extern nint GetWindow(nint hWnd, uint uCmd);
 
     [DllImport("user32.dll")] internal static extern uint GetWindowThreadProcessId(nint hWnd, out uint processId);
     [DllImport("kernel32.dll")] internal static extern uint GetCurrentThreadId();
@@ -80,6 +81,9 @@ internal static class NativeMethods
     internal const uint SWP_NOMOVE = 0x0002;
     internal const uint SWP_NOZORDER = 0x0004;
     internal const uint SWP_NOACTIVATE = 0x0010;
+    internal const uint GW_HWNDFIRST = 0;      // top of the Z order
+    internal const uint GW_HWNDPREV = 3;       // the window above this one in the Z order
+    internal const nint HWND_TOP = 0;
 
     internal const int GWL_EXSTYLE = -20;
     internal const int WS_EX_TRANSPARENT = 0x00000020;

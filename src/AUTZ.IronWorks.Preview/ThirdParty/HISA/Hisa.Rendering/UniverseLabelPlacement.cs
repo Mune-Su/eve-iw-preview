@@ -105,4 +105,92 @@ internal static class UniverseLabelPlacement
             return false;
         }
     }
+
+    /// <summary>
+    /// Like <see cref="Place"/>, but every label is centred on its own system instead of pushed
+    /// to one side — used by the reduced intel map between 40% and 60% zoom. The nodes are not
+    /// obstacles here (a centred label is meant to sit on top of its system), so only other
+    /// labels, the reserved rects and the viewport decide whether a label fits.
+    /// </summary>
+    internal static IReadOnlyList<UniversePlacedLabel> PlaceCentered(
+        IReadOnlyList<UniverseLabelCandidate> candidates,
+        Rect viewport,
+        int budget,
+        IReadOnlyList<Rect>? reservedRects = null)
+    {
+        var cells = new Dictionary<(int X, int Y), List<int>>();
+        var rects = new List<Rect>();
+        if (reservedRects is not null)
+        {
+            foreach (var reserved in reservedRects) Add(reserved.Inflate(2));
+        }
+
+        var placed = new List<UniversePlacedLabel>(Math.Min(candidates.Count, budget));
+        foreach (var candidate in candidates.OrderBy(c => c.Priority).ThenBy(c => c.NodeId))
+        {
+            if (placed.Count >= budget)
+            {
+                break;
+            }
+
+            var rect = new Rect(
+                candidate.Center.X - candidate.Size.Width / 2,
+                candidate.Center.Y - candidate.Size.Height / 2,
+                candidate.Size.Width,
+                candidate.Size.Height);
+            if (rect.Left < viewport.Left + ScreenMargin ||
+                rect.Top < viewport.Top + ScreenMargin ||
+                rect.Right > viewport.Right - ScreenMargin ||
+                rect.Bottom > viewport.Bottom - ScreenMargin ||
+                IntersectsExisting(rect))
+            {
+                continue;
+            }
+
+            Add(rect.Inflate(2));
+            placed.Add(new UniversePlacedLabel(candidate.NodeId,
+                new Point(rect.X + 3, rect.Y + 2), rect));
+        }
+
+        return placed;
+
+        void Add(Rect rect)
+        {
+            var index = rects.Count;
+            rects.Add(rect);
+            var minX = (int)Math.Floor(rect.Left / CellSize);
+            var maxX = (int)Math.Floor(rect.Right / CellSize);
+            var minY = (int)Math.Floor(rect.Top / CellSize);
+            var maxY = (int)Math.Floor(rect.Bottom / CellSize);
+            for (var x = minX; x <= maxX; x++)
+            for (var y = minY; y <= maxY; y++)
+            {
+                var key = (x, y);
+                if (!cells.TryGetValue(key, out var entries))
+                {
+                    entries = [];
+                    cells[key] = entries;
+                }
+                entries.Add(index);
+            }
+        }
+
+        bool IntersectsExisting(Rect rect)
+        {
+            var minX = (int)Math.Floor(rect.Left / CellSize);
+            var maxX = (int)Math.Floor(rect.Right / CellSize);
+            var minY = (int)Math.Floor(rect.Top / CellSize);
+            var maxY = (int)Math.Floor(rect.Bottom / CellSize);
+            for (var x = minX; x <= maxX; x++)
+            for (var y = minY; y <= maxY; y++)
+            {
+                if (!cells.TryGetValue((x, y), out var entries)) continue;
+                foreach (var index in entries)
+                {
+                    if (rects[index].Intersects(rect)) return true;
+                }
+            }
+            return false;
+        }
+    }
 }

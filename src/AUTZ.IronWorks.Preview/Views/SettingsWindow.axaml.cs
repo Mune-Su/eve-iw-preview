@@ -67,7 +67,7 @@ public partial class SettingsWindow : Window
         ["Down the left edge"] = "New thumbnails stack downwards on the left.", ["Along the top"] = "New thumbnails line up across the top."
     };
 
-    /// <summary>One row under Events To Watch: the alert, its tick box (none for keywords), its sound and volume.</summary>
+    /// <summary>One row under Events To Watch: the alert, its tick box, its sound and volume.</summary>
     private sealed class AlertRow
     {
         public string Kind = "";
@@ -131,7 +131,7 @@ public partial class SettingsWindow : Window
     private bool _quiet;                       // validate without showing messages or jumping pages
     private bool _closing;
 
-    // ---------- EVE UI page (owner only): account sort, copy, remove a departed character's file ----------
+    // ---------- EVE UI page: account sort, copy, remove a departed character's file ----------
     private IReadOnlyList<EveSettingsService.ProfileFolder> _eveFolders = Array.Empty<EveSettingsService.ProfileFolder>();
     private IReadOnlyList<EveSettingsService.CharFile> _eveFiles = Array.Empty<EveSettingsService.CharFile>();
     private IReadOnlyList<EveSettingsService.UserFile> _eveAccounts = Array.Empty<EveSettingsService.UserFile>();
@@ -301,7 +301,7 @@ public partial class SettingsWindow : Window
         _pages.Add(new PageDef("Settings", NewPage("PageIntelSettings"), new Control[] { NewControl("CardIntelSettings") }.Concat(BuildIntelImportCards()).ToArray()));
         _pages.Add(new PageDef("Alerts", PageAlerts, new Control[] { CardNotifyMain, CardLogEvents, CardLogMain }));
         _pages.Add(new PageDef("Performance", PageMemory, new Control[] { CardMemoryNow, CardMemoryTop }));
-        if (AdminAccess.IsOwner) _pages.Add(new PageDef("EVE UI", NewPage("PageEveUi"), new Control[] { NewControl("CardEveSort"), NewControl("CardEveProfiles"), NewControl("CardEveDelete") }));   // owner only: sorts accounts by hand, then copies or deletes EVE's own files
+        _pages.Add(new PageDef("EVE UI", NewPage("PageEveUi"), new Control[] { NewControl("CardEveSort"), NewControl("CardEveProfiles"), NewControl("CardEveDelete") }));   // sorts accounts by hand, then copies or deletes EVE's own files
         _pages.Add(new PageDef("Diagnostics", PageDiagnostics, new Control[] { CardFiles, CardDiagnostics }));
         if (AdminAccess.IsOwner) _pages.Add(new PageDef("Admin", PageAdmin, new Control[] { NewControl("CardOwnerTrace") }));
         _pages.Add(new PageDef("About", PageAbout, new Control[] { CardAbout }));
@@ -417,7 +417,7 @@ public partial class SettingsWindow : Window
 
         // the memory and program readings are only taken while the Performance page is showing
         if (index == PageMemory_) RefreshMemory();
-        if (AdminAccess.IsOwner && index == PageEveUi_) RefreshEveUi();   // EVE's settings files change outside the app (page only exists for the owner)
+        if (index == PageEveUi_) RefreshEveUi();   // EVE's settings files change outside the app
         UpdateMemoryTimers();
     }
 
@@ -630,7 +630,6 @@ public partial class SettingsWindow : Window
         GameFolderBox.Text = s.GameLogFolder;
         ChatFolderBox.Text = s.ChatLogFolder;
         BuildAlertRows(s);
-        LogKeywordsBox.Text = (s.LogKeywords ?? "").Replace("\r", "").Replace("\n", Environment.NewLine);
         LoadChannels(s);
         LoadIntelImport(s);
         LogSystemBox.IsChecked = s.ShowSystemName;
@@ -1951,7 +1950,7 @@ public partial class SettingsWindow : Window
         ClearRegionBtn.IsEnabled = region is not null;
     }
 
-    // ---------- EVE UI page (owner only): account sort, copy, remove a departed character's file ----------
+    // ---------- EVE UI page: account sort, copy, remove a departed character's file ----------
 
     private void RefreshEveUi()
     {
@@ -3726,7 +3725,6 @@ public partial class SettingsWindow : Window
         ("regroup", "Fleet regroup", "Your fleet is regrouping."),
         ("fleet-invite", "Fleet invite", "You were invited to a fleet."),
         ("conversation", "Conversation request", "Someone wants to start a chat."),
-        ("keyword", "Keywords (list below)", "A game-log line matched one of your keywords."),
         ("intel", "Intel report nearby", "A chat intel report within the jump range below, close to one of your characters.")
     };
 
@@ -3805,15 +3803,8 @@ public partial class SettingsWindow : Window
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             Control label;
-            if (kind == "keyword")
-            {
-                label = new TextBlock { Text = text, [ToolTip.TipProperty] = tip, Foreground = IronTheme.Text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(27, 0, 0, 0) };
-            }
-            else
-            {
-                row.Enabled = new CheckBox { Content = text, [ToolTip.TipProperty] = tip, IsChecked = GetWatch(s, kind), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0) };
-                label = row.Enabled;
-            }
+            row.Enabled = new CheckBox { Content = text, [ToolTip.TipProperty] = tip, IsChecked = GetWatch(s, kind), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0) };
+            label = row.Enabled;
 
             row.Sound = new ComboBox { Margin = new Thickness(8, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             FillSoundCombo(row.Sound, true, s.AlertSounds.TryGetValue(kind, out var id) ? id : "");
@@ -4414,8 +4405,6 @@ public partial class SettingsWindow : Window
         _work.GameLogFolder = (GameFolderBox.Text ?? "").Trim();
         _work.ChatLogFolder = (ChatFolderBox.Text ?? "").Trim();
         ReadAlertRows(_work);
-        _work.LogKeywords = string.Join("\n", (LogKeywordsBox.Text ?? "")
-            .Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
         var channels = ReadChannels();
         if (channels.Any(c => c.Length > 100 || c.Contains('/') || c.Contains('\\')))
             return Fail(PageIntelSettings_, "Each Intel channel must be 1 to 100 characters and can't contain a path separator.");

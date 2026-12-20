@@ -64,6 +64,17 @@ public sealed class LayoutBox
     public int Height { get; set; }
 }
 
+/// <summary>Where every thumbnail sat and how big it was before the saved region's grid took over:
+/// turning the region off puts them all back.</summary>
+public sealed class RegionSnapshot
+{
+    /// <summary>Layout key -> the box that thumbnail had before the region.</summary>
+    public Dictionary<string, LayoutBox> Boxes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The shared thumbnail size before the region ("keep all thumbnails the same size" profiles).</summary>
+    public int PreviewWidth { get; set; }
+    public int PreviewHeight { get; set; }
+}
+
 /// <summary>A saved arrangement: the client order and where every thumbnail sits. Load one to swap arrangements.</summary>
 public sealed class SavedLayout
 {
@@ -131,6 +142,12 @@ public sealed class AppSettings
     public List<SavedLayout> Layouts { get; set; } = new();
     /// <summary>The screen area thumbnails are arranged inside (physical pixels). Null = none set.</summary>
     public ScreenRegion? ThumbRegion { get; set; }
+    /// <summary>How many thumbnails go across the region's grid (0 = not chosen yet). The rows follow from the count.</summary>
+    public int ThumbRegionColumns { get; set; }
+    /// <summary>False = the saved region is suspended: the thumbnails sit where they did before it was applied.</summary>
+    public bool ThumbRegionEnabled { get; set; } = true;
+    /// <summary>Where each thumbnail was before the region's grid moved it. Null until a region has been applied.</summary>
+    public RegionSnapshot? ThumbRegionSnapshot { get; set; }
 
     // ----- appearance -----
     /// <summary>How solid the thumbnails are (10-100). 60 = a bit see-through.</summary>
@@ -236,7 +253,7 @@ public sealed class AppSettings
     public static int DefaultCooldown(string kind) => kind switch
     {
         "attack" or "warp-scram" => 10,
-        "warp-bubble" or "keyword" or "intel" => 30,
+        "warp-bubble" or "intel" => 30,
         "decloak" or "cloak-failed" or "fleet-follow" or "regroup" => 5,
         _ => 0
     };
@@ -289,7 +306,8 @@ public sealed class AppSettings
     /// <summary>Ansiblex bridges from AnsiblexBridges count as one jump when the distance is worked out.</summary>
     public bool IntelAlertAnsiblexJumps { get; set; } = true;
     /// <summary>One phrase per line. A game-log line containing one of them raises an alert.</summary>
-    public string LogKeywords { get; set; } = "warp scramble\nwarp disrupt";
+    /// <summary>Older versions had a free-text Keywords list here; the Keywords alert was removed as redundant and
+    /// old profiles' "LogKeywords" key is simply ignored on load.</summary>
     /// <summary>Chat-log channel names for the Intel scanner, edited as free text in Settings. One per profile.</summary>
     public List<string> IntelChannels { get; set; } = new();
     /// <summary>True once the old global intel-channels.json has been copied into a profile.</summary>
