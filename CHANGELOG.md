@@ -1,5 +1,8 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.29 - Hotkeys act at once
+- A hotkey press now acts immediately instead of waiting for every other program on the PC to finish with the keyboard first. With many clients open that wait was the lag between pressing a key and the switch.
+- The log now records how long that wait was, so a slow machine can show where the time goes.
 ## v0.20.28 - Roll back to your previous version, shorter notes
 - Roll back (About) now returns you to the version you had before your last update, even if you skipped several releases.
 - The Memory popout is now just the bar.

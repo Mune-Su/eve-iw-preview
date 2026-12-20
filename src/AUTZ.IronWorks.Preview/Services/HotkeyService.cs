@@ -9,8 +9,10 @@ using AUTZ.IronWorks.Preview.Core;
 namespace AUTZ.IronWorks.Preview.Services;
 
 /// <summary>
-/// Global hotkeys. Plain keys are registered with Windows. Everything else (mouse buttons, combos, modifier-only) uses keyboard and mouse hooks.
-/// The hooks run on their own thread (HookThread) and only pass a match on to the UI thread.
+/// Global hotkeys. Every press is matched on the hook thread (HookThread) and handed to the UI thread from there, before the
+/// rest of the hook chain runs: waiting for that chain (other programs, and a fleet of busy clients makes it measurable)
+/// is what made a hotkey press slow to act on. Plain keys are still registered with Windows as a fallback for the day the
+/// hook can't be installed; while the hook is there the key is swallowed, so Windows never delivers WM_HOTKEY for it.
 /// </summary>
 public sealed class HotkeyService : IDisposable
 {
@@ -46,6 +48,10 @@ public sealed class HotkeyService : IDisposable
     private volatile bool _suspended;
     private volatile bool _passThrough;
     private volatile Func<bool>? _gate;
+    private long _lastInputAt;                  // hook thread writes, UI thread reads: last key/button down, for the "after the key" log lines
+    private long _lastChainNote = -10_000;       // hook thread: throttles the "the rest of the chain is slow" line
+    private const int ChainNoteMs = 20;          // the rest of the chain is only worth a line when it is slow
+    private const int ChainNoteGapMs = 5000;
 
     /// <summary>While true nothing fires (used while the settings window is open and when the user suspends hotkeys).</summary>
     public bool Suspended { get => _suspended; set { _suspended = value; ApplySystemHotkeys(); } }
@@ -89,7 +95,9 @@ public sealed class HotkeyService : IDisposable
     /// <summary>The hooks see every key press on the PC, so they're only installed when a hotkey needs them. Nothing is hooked while hotkeys are paused.</summary>
     private void UpdateHooks()
     {
-        bool needKeys = !_suspended && _bindings.Any(b => b.SystemId == 0);
+        // v0.20.29: the hook is now the fast path for every hotkey, so any binding that involves keys needs it, even one
+        // that is also registered with Windows (that registration is only the fallback).
+        bool needKeys = !_suspended && _bindings.Any(b => b.SystemId == 0 || b.Spec.UsesKeys);
         bool needMouse = !_suspended && _bindings.Any(b => b.Spec.UsesMouse);
         if (needKeys == (_keyHook != 0) && needMouse == (_mouseHook != 0)) return;
         HookThread.Run(() =>
@@ -155,6 +163,9 @@ public sealed class HotkeyService : IDisposable
     // ---------- Windows hotkeys ----------
     // A hotkey registered with Windows arrives as this app's own input, so the switch is allowed straight away.
     // Hook-matched hotkeys get the same right through FocusGrant.
+    // The hook matches these bindings first now: firing from there means the press doesn't wait for the rest of the
+    // keyboard hook chain before Windows would dispatch WM_HOTKEY. The key is swallowed, so that dispatch never happens
+    // and there is no second run; the registration below stays as the fallback for when the hook isn't installed.
 
     private const int WM_HOTKEY = 0x0312;
     private const uint MOD_ALT = 0x1, MOD_CONTROL = 0x2, MOD_SHIFT = 0x4, MOD_WIN = 0x8;
@@ -188,7 +199,7 @@ public sealed class HotkeyService : IDisposable
             {
                 b.SystemId = id;
                 b.SystemError = int.MinValue;
-                Log.Debug("HOTKEY", $"'{b.Text}' registered with Windows (switches allowed directly)");
+                Log.Debug("HOTKEY", $"'{b.Text}' registered with Windows (fallback; the hook fires it first)");
             }
             else
             {
@@ -232,7 +243,10 @@ public sealed class HotkeyService : IDisposable
         if (binding is null || !Allowed()) return 0;
         handled = true;
         long pressed = Log.Ms;
-        Log.Debug("HOTKEY", $"'{binding.Text}' matched (Windows hotkey)");
+        // only meaningful when the hook saw the key; without it (fallback) _lastInputAt is 0 or stale, so leave it out
+        long since = Interlocked.Read(ref _lastInputAt);
+        string after = since > 0 && pressed - since < 60_000 ? $", {pressed - since} ms after the key" : "";
+        Log.Debug("HOTKEY", $"'{binding.Text}' matched (Windows hotkey{after})");
         // run right here, while this app still owns the last input, so Windows allows the switch
         try { binding.Action(); }
         catch (Exception ex) { Log.Write("Hotkey action failed: " + ex.Message); }
@@ -240,14 +254,14 @@ public sealed class HotkeyService : IDisposable
         return 0;
     }
 
-    /// <summary>Hook thread: hands a match to the UI thread at the highest priority.</summary>
+    /// <summary>Hook thread: hands a match to the UI thread at the highest priority. Runs before CallNextHookEx, so the
+    /// press never waits for the rest of the hook chain.</summary>
     private void Fire(Binding binding)
     {
-        long pressed = Log.Ms;
         Log.Debug("HOTKEY", $"'{binding.Text}' matched (swallowed: {!_passThrough})");
         Dispatcher.UIThread.Post(() =>
         {
-            Log.Debug("HOTKEY", $"'{binding.Text}' running ({Log.Ms - pressed} ms after the key)");
+            Log.Debug("HOTKEY", $"'{binding.Text}' running ({Log.Ms - Interlocked.Read(ref _lastInputAt)} ms after the key)");
             try { binding.Action(); }
             catch (Exception ex) { Log.Write("Hotkey action failed: " + ex.Message); }
         }, DispatcherPriority.Send);
@@ -268,7 +282,7 @@ public sealed class HotkeyService : IDisposable
                 Log.Write("Keyboard hook: " + ex.Message);
             }
         }
-        return NativeMethods.CallNextHookEx(_keyHook, nCode, wParam, lParam);
+        return NextHook(_keyHook, nCode, wParam, lParam, "keyboard");
     }
 
     private bool HandleKey(int msg, nint lParam)
@@ -284,11 +298,20 @@ public sealed class HotkeyService : IDisposable
         if ((flags & 0x10) != 0) return false;                                  // injected by another program (including our own)
         if (!down && !up) return false;
         int code = HotkeyParser.KeyCode(vk, (flags & 0x01) != 0);              // v0.19.31: numpad arrows etc. get their own code
+        if (down) Interlocked.Exchange(ref _lastInputAt, Log.Ms);
         Log.Trace("KEYINPUT", $"keyboard {(down ? "down" : "up")} vk=0x{vk:X2}; suspended={_suspended}; passThrough={_passThrough}");
         if (down)
         {
             bool repeat = !_downKeys.Add(code);
-            if (repeat) return _swallowedKeys.Contains(code);
+            if (repeat)
+            {
+                if (!_swallowedKeys.Contains(code)) return false;
+                // A key held down used to repeat at the Windows keyboard rate while it was registered with Windows (v0.9.9);
+                // the hook delivers those presses now, so it repeats them here. Only for those: other hotkeys never repeated.
+                var again = Match(new HotkeyToken(HotkeyInputKind.Key, code));
+                if (again is not null && again.SystemId != 0 && Allowed()) Fire(again);
+                return true;
+            }
             if (IsModifierVk(vk))
             {
                 SyncModifiers();
@@ -336,7 +359,22 @@ public sealed class HotkeyService : IDisposable
                 Log.Write("Mouse hook: " + ex.Message);
             }
         }
-        return NativeMethods.CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+        return NextHook(_mouseHook, nCode, wParam, lParam, "mouse");
+    }
+
+    /// <summary>Hands the event to the rest of the hook chain. A swallowed hotkey press never gets here; pass-through
+    /// presses and every non-hotkey key and button do, so a slow chain is noted rather than acted on.</summary>
+    private nint NextHook(nint hook, int nCode, nint wParam, nint lParam, string which)
+    {
+        long t0 = Log.Ms;
+        nint result = NativeMethods.CallNextHookEx(hook, nCode, wParam, lParam);
+        long took = Log.Ms - t0;
+        if (took >= ChainNoteMs && Log.Ms - _lastChainNote >= ChainNoteGapMs)
+        {
+            _lastChainNote = Log.Ms;
+            Log.Debug("HOTKEY", $"{which} hook: CallNextHookEx took {took} ms (the rest of the chain)");
+        }
+        return result;
     }
 
     private bool HandleMouse(int msg, nint lParam)
@@ -361,6 +399,7 @@ public sealed class HotkeyService : IDisposable
             case 0x20A: wheel = true; delta = (short)high; break;
             default: return false;
         }
+        if (down || wheel) Interlocked.Exchange(ref _lastInputAt, Log.Ms);
         Log.Trace("MOUSEINPUT", $"mouse msg=0x{msg:X}; data=0x{mouseData:X8}; suspended={_suspended}; passThrough={_passThrough}");
         if (wheel)
         {
@@ -437,14 +476,15 @@ public sealed class HotkeyService : IDisposable
         return true;
     }
 
-    /// <summary>The binding whose trigger is this input, whose other inputs are all held, and whose modifiers match exactly.</summary>
+    /// <summary>The binding whose trigger is this input, whose other inputs are all held, and whose modifiers match exactly.
+    /// Bindings registered with Windows are matched here as well: the hook fires them first and swallows the key, so the
+    /// press never waits for the rest of the hook chain and Windows never gets to deliver WM_HOTKEY for it.</summary>
     private Binding? Match(HotkeyToken trigger)
     {
         Binding? best = null;
         foreach (var binding in _snapshot)
         {
             var inputs = binding.Spec.Inputs;
-            if (binding.SystemId != 0) continue;                  // Windows delivers this one (WM_HOTKEY)
             if (inputs.Count == 0 || !inputs.Contains(trigger)) continue;
             bool others = true;
             foreach (var token in inputs)

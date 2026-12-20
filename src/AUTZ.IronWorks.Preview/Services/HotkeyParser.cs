@@ -23,6 +23,9 @@ public sealed class HotkeySpec
     public bool ModifierOnly => Inputs.Count == 0;
 
     public bool UsesMouse => Inputs.Any(i => i.Kind != HotkeyInputKind.Key);
+
+    /// <summary>True when matching it needs the keyboard hook: a key input, or modifiers only.</summary>
+    public bool UsesKeys => ModifierOnly || Inputs.Any(i => i.Kind == HotkeyInputKind.Key);
 }
 
 /// <summary>Turns hotkey text ("Ctrl+Alt+Right", "Mouse4", "RCtrl") into something the hotkey service can match, and back again.</summary>
