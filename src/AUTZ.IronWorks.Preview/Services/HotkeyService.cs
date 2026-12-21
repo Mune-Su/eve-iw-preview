@@ -13,6 +13,8 @@ namespace AUTZ.IronWorks.Preview.Services;
 /// rest of the hook chain runs: waiting for that chain (other programs, and a fleet of busy clients makes it measurable)
 /// is what made a hotkey press slow to act on. Plain keys are still registered with Windows as a fallback for the day the
 /// hook can't be installed; while the hook is there the key is swallowed, so Windows never delivers WM_HOTKEY for it.
+/// The hook is the matcher: it matches on the exact combination (a modifier that isn't part of a hotkey blocks it, whether
+/// or not the hook saw it go down), and the WM_HOTKEY fallback honours that decision instead of Windows' looser one.
 /// </summary>
 public sealed class HotkeyService : IDisposable
 {
@@ -42,6 +44,11 @@ public sealed class HotkeyService : IDisposable
     private Binding? _armed;
     private nint _keyHook;
     private nint _mouseHook;
+    private int _lastSeenKey;                  // hook thread: the last non-injected key-down (WM_HOTKEY fallback checks it)
+    private long _lastSeenAt = -10_000;        // hook thread writes, UI thread reads: when that press was seen
+    private long _lastMismatchLog = -10_000;   // hook thread: throttles the "not fired: an extra modifier is held" line
+
+    private volatile bool _keysHooked;         // hook thread: the keyboard hook is installed (the hook is the matcher)
 
     private MessageWindow? _msgWindow;
     private int _nextId = 1;
@@ -52,6 +59,7 @@ public sealed class HotkeyService : IDisposable
     private long _lastChainNote = -10_000;       // hook thread: throttles the "the rest of the chain is slow" line
     private const int ChainNoteMs = 20;          // the rest of the chain is only worth a line when it is slow
     private const int ChainNoteGapMs = 5000;
+    private const int SeenKeyWindowMs = 1000;    // how long a WM_HOTKEY is still counted as the press the hook just saw
 
     /// <summary>While true nothing fires (used while the settings window is open and when the user suspends hotkeys).</summary>
     public bool Suspended { get => _suspended; set { _suspended = value; ApplySystemHotkeys(); } }
@@ -106,12 +114,13 @@ public sealed class HotkeyService : IDisposable
             {
                 _keyHook = NativeMethods.SetWindowsHookEx(NativeMethods.WH_KEYBOARD_LL, _keyProc, NativeMethods.GetModuleHandle(null), 0);
                 if (_keyHook == 0) Log.Write("Couldn't install the keyboard hook (error " + Marshal.GetLastWin32Error() + ")");
-                else Log.Debug("HOTKEY", "keyboard hook installed (hotkey thread)");
+                else { _keysHooked = true; Log.Debug("HOTKEY", "keyboard hook installed (hotkey thread)"); }
             }
             else if (!needKeys && _keyHook != 0)
             {
                 NativeMethods.UnhookWindowsHookEx(_keyHook);
                 _keyHook = 0;
+                _keysHooked = false;
                 _downKeys.Clear();                 // nothing is watching the keys any more, so what was remembered is stale
                 _swallowedKeys.Clear();
                 _armed = null;
@@ -166,6 +175,9 @@ public sealed class HotkeyService : IDisposable
     // The hook matches these bindings first now: firing from there means the press doesn't wait for the rest of the
     // keyboard hook chain before Windows would dispatch WM_HOTKEY. The key is swallowed, so that dispatch never happens
     // and there is no second run; the registration below stays as the fallback for when the hook isn't installed.
+    // When the hook is there and declines the press (a modifier that isn't part of the hotkey is held, no match, ...)
+    // Windows can still dispatch WM_HOTKEY for it — its own check ignores modifiers you didn't register — so WndProc
+    // checks the hook's decision and the real modifier state before running anything.
 
     private const int WM_HOTKEY = 0x0312;
     private const uint MOD_ALT = 0x1, MOD_CONTROL = 0x2, MOD_SHIFT = 0x4, MOD_WIN = 0x8;
@@ -241,6 +253,23 @@ public sealed class HotkeyService : IDisposable
         int id = (int)wParam;
         var binding = _bindings.FirstOrDefault(b => b.SystemId == id);
         if (binding is null || !Allowed()) return 0;
+        // The keyboard hook is the matcher and this is only its fallback, so while it is installed it has already seen
+        // this press and decided against it (a modifier that isn't part of the hotkey is held, no match, ...). Windows'
+        // own check is looser — it ignores modifiers you didn't register — so honour the hook's decision here instead
+        // of firing anyway. The press is recorded before the hook chain continues, so it is always in by the time this runs.
+        long seenAt = Interlocked.Read(ref _lastSeenAt);
+        if (_keysHooked && binding.Spec.Inputs.Count == 1 &&
+            Log.Ms - seenAt < SeenKeyWindowMs && _lastSeenKey == binding.Spec.Inputs[0].Code)
+        {
+            Log.Debug("HOTKEY", $"'{binding.Text}' ignored (the keyboard hook saw this press and didn't fire it)");
+            return 0;
+        }
+        // and the same modifier rule as the hook, from the real key state, for the day the hook isn't installed
+        if (!ModifiersPhysicallyMatch(binding.Spec))
+        {
+            Log.Debug("HOTKEY", $"'{binding.Text}' ignored (a modifier that isn't part of it is held)");
+            return 0;
+        }
         handled = true;
         long pressed = Log.Ms;
         // only meaningful when the hook saw the key; without it (fallback) _lastInputAt is 0 or stale, so leave it out
@@ -298,7 +327,12 @@ public sealed class HotkeyService : IDisposable
         if ((flags & 0x10) != 0) return false;                                  // injected by another program (including our own)
         if (!down && !up) return false;
         int code = HotkeyParser.KeyCode(vk, (flags & 0x01) != 0);              // v0.19.31: numpad arrows etc. get their own code
-        if (down) Interlocked.Exchange(ref _lastInputAt, Log.Ms);
+        if (down)
+        {
+            Interlocked.Exchange(ref _lastInputAt, Log.Ms);
+            _lastSeenKey = code;                   // before the hook chain continues: the WM_HOTKEY fallback checks both
+            Interlocked.Exchange(ref _lastSeenAt, Log.Ms);
+        }
         Log.Trace("KEYINPUT", $"keyboard {(down ? "down" : "up")} vk=0x{vk:X2}; suspended={_suspended}; passThrough={_passThrough}");
         if (down)
         {
@@ -314,7 +348,7 @@ public sealed class HotkeyService : IDisposable
             }
             if (IsModifierVk(vk))
             {
-                SyncModifiers();
+                SyncModifiers(vk);                  // not vk itself: the OS may not have updated its state during its own key-down
                 _armed = Allowed() ? FindModifierOnly() : null;
                 return false;
             }
@@ -325,8 +359,9 @@ public sealed class HotkeyService : IDisposable
                 return false;
             }
             SyncModifiers();
-            var binding = Match(new HotkeyToken(HotkeyInputKind.Key, code));
-            if (binding is null) return false;
+            var trigger = new HotkeyToken(HotkeyInputKind.Key, code);
+            var binding = Match(trigger);
+            if (binding is null) { NoteModifierMismatch(trigger); return false; }
             Fire(binding);
             if (_passThrough) return false;
             _swallowedKeys.Add(code);
@@ -405,8 +440,9 @@ public sealed class HotkeyService : IDisposable
         {
             if (!Allowed() || delta == 0) return false;
             SyncModifiers();
-            var hit = Match(new HotkeyToken(HotkeyInputKind.Wheel, delta > 0 ? 1 : -1));
-            if (hit is null) return false;
+            var wheelTrigger = new HotkeyToken(HotkeyInputKind.Wheel, delta > 0 ? 1 : -1);
+            var hit = Match(wheelTrigger);
+            if (hit is null) { NoteModifierMismatch(wheelTrigger); return false; }
             Fire(hit);
             return !_passThrough;
         }
@@ -416,8 +452,9 @@ public sealed class HotkeyService : IDisposable
             _armed = null;
             if (!Allowed()) return false;
             SyncModifiers();
-            var binding = Match(new HotkeyToken(HotkeyInputKind.Mouse, code));
-            if (binding is null) return false;
+            var mouseTrigger = new HotkeyToken(HotkeyInputKind.Mouse, code);
+            var binding = Match(mouseTrigger);
+            if (binding is null) { NoteModifierMismatch(mouseTrigger); return false; }
             Fire(binding);
             if (_passThrough) return false;
             _swallowedMouse.Add(code);
@@ -435,15 +472,21 @@ public sealed class HotkeyService : IDisposable
 
     private static bool PhysicallyDown(int vk) => (NativeMethods.GetAsyncKeyState(vk) & 0x8000) != 0;
 
-    /// <summary>Forget modifiers whose key-up we never saw (for example after Win+L).</summary>
-    private void SyncModifiers()
+    /// <summary>Brings the hook's modifier tracking back in line with the real key state: forget key-ups we never saw
+    /// (for example after Win+L) and pick up key-downs we never saw (the hook was installed after the press went down —
+    /// hotkeys were paused in between — or another program injected it). currentVk is the key of the event being
+    /// processed: the OS may not have updated its state while its own key-down is still in the hook chain, so it is
+    /// left alone (it was just added).</summary>
+    private void SyncModifiers(int currentVk = 0)
     {
         for (int group = 0; group < 4; group++)
         {
             for (int side = 0; side < 2; side++)
             {
                 int vk = HotkeyParser.ModifierVk[group, side];
-                if (_downKeys.Contains(vk) && !PhysicallyDown(vk)) _downKeys.Remove(vk);
+                if (vk == currentVk) continue;
+                if (PhysicallyDown(vk)) _downKeys.Add(vk);
+                else _downKeys.Remove(vk);
             }
         }
     }
@@ -455,25 +498,98 @@ public sealed class HotkeyService : IDisposable
         _ => false
     };
 
-    private bool ModifiersMatch(HotkeySpec spec)
+    /// <summary>True when a modifier group is held: the hook's own tracking or the real key state. Both directions
+    /// count as "held" when in doubt — a group that is held blocks a hotkey that doesn't ask for it, and a group a
+    /// hotkey asks for counts as held even when the hook never saw its key-down.</summary>
+    private bool GroupHeld(int group) =>
+        GroupHeldPhysically(group) ||
+        _downKeys.Contains(HotkeyParser.ModifierVk[group, 0]) || _downKeys.Contains(HotkeyParser.ModifierVk[group, 1]);
+
+    /// <summary>The same from the UI thread (WM_HOTKEY): the real key state only — the hook's set belongs to the hook thread.</summary>
+    private static bool GroupHeldPhysically(int group)
+    {
+        int generic = HotkeyParser.ModifierGenericVk[group];
+        if (generic != 0 && PhysicallyDown(generic)) return true;
+        return PhysicallyDown(HotkeyParser.ModifierVk[group, 0]) || PhysicallyDown(HotkeyParser.ModifierVk[group, 1]);
+    }
+
+    private bool SideHeld(int group, int side) =>
+        SideHeldPhysically(group, side) || _downKeys.Contains(HotkeyParser.ModifierVk[group, side]);
+
+    private static bool SideHeldPhysically(int group, int side)
+    {
+        if (PhysicallyDown(HotkeyParser.ModifierVk[group, side])) return true;
+        int generic = HotkeyParser.ModifierGenericVk[group];
+        return generic != 0 && PhysicallyDown(generic);
+    }
+
+    /// <summary>The modifier rule: every group a hotkey asks for is held, and no other group is. physicalOnly reads
+    /// only the real key state (the UI thread can't touch the hook thread's set).</summary>
+    private bool ModifiersMatch(HotkeySpec spec, bool physicalOnly)
     {
         for (int group = 0; group < 4; group++)
         {
-            bool left = _downKeys.Contains(HotkeyParser.ModifierVk[group, 0]);
-            bool right = _downKeys.Contains(HotkeyParser.ModifierVk[group, 1]);
+            bool held = physicalOnly ? GroupHeldPhysically(group) : GroupHeld(group);
             var required = spec.Modifiers.Where(m => m.Group == group).ToList();
             if (required.Count == 0)
             {
-                if (left || right) return false;               // an extra modifier is held: not this hotkey
+                if (held) return false;               // an extra modifier is held: not this hotkey
                 continue;
             }
             foreach (var m in required)
             {
-                bool ok = m.Side switch { 0 => left || right, 1 => left, _ => right };
+                bool ok = m.Side == 0 ? held
+                    : physicalOnly ? SideHeldPhysically(group, m.Side) : SideHeld(group, m.Side);
                 if (!ok) return false;
             }
         }
         return true;
+    }
+
+    private bool ModifiersMatch(HotkeySpec spec) => ModifiersMatch(spec, false);
+
+    /// <summary>The same rule for the WM_HOTKEY fallback, from the real key state.</summary>
+    private bool ModifiersPhysicallyMatch(HotkeySpec spec) => ModifiersMatch(spec, true);
+
+    private static readonly string[] ModifierGroupNames = { "Ctrl", "Alt", "Shift", "Win" };
+
+    /// <summary>Notes (at most every 5 s) a press that would have been this hotkey if a modifier that isn't part of it
+    /// hadn't been held, so preview.log can say why nothing happened instead of leaving it a guess. A press that is
+    /// merely missing a required modifier (the plain press of a modified hotkey) is normal typing and not logged.</summary>
+    private void NoteModifierMismatch(HotkeyToken trigger)
+    {
+        try
+        {
+            if (Log.Ms - _lastMismatchLog < 5000) return;
+            foreach (var binding in _snapshot)
+            {
+                var inputs = binding.Spec.Inputs;
+                if (inputs.Count == 0 || !inputs.Contains(trigger)) continue;
+                bool others = true;
+                foreach (var token in inputs)
+                {
+                    if (token == trigger) continue;
+                    if (!IsHeld(token)) { others = false; break; }
+                }
+                if (!others) continue;
+                string? extra = null;
+                for (int group = 0; group < 4; group++)
+                {
+                    bool held = GroupHeld(group);
+                    bool required = binding.Spec.Modifiers.Any(m => m.Group == group);
+                    if (required) { if (!held) break; }          // a needed modifier isn't held: normal, don't log
+                    else if (held) { extra = ModifierGroupNames[group]; break; }
+                }
+                if (extra is null) continue;
+                _lastMismatchLog = Log.Ms;
+                Log.Debug("HOTKEY", $"'{binding.Text}' not fired: {extra} is held and isn't part of it");
+                return;
+            }
+        }
+        catch
+        {
+            // diagnostics only: never let this get in the way of a key press
+        }
     }
 
     /// <summary>The binding whose trigger is this input, whose other inputs are all held, and whose modifiers match exactly.
@@ -520,6 +636,7 @@ public sealed class HotkeyService : IDisposable
             if (_mouseHook != 0) NativeMethods.UnhookWindowsHookEx(_mouseHook);
             _keyHook = 0;
             _mouseHook = 0;
+            _keysHooked = false;
         });
     }
 }

@@ -1913,41 +1913,120 @@ public partial class SettingsWindow : Window
         SetStatus("Thumbnail positions were reset.", true);
     }
 
-    // ---------- thumbnail screen region ----------
+    // ---------- thumbnail region ----------
+
+    /// <summary>Set while the enable box is being filled from the profile, so its handlers don't run a region operation.</summary>
+    private bool _loadingRegion;
 
     private async void SetRegion_Click(object sender, RoutedEventArgs e)
     {
         var rect = await new RegionSelectWindow().ShowDialog<PixelRect?>(this);
         if (rect is null) { SetStatus("Region selection cancelled.", false); return; }
         var region = new ScreenRegion { Left = rect.Value.X, Top = rect.Value.Y, Width = rect.Value.Width, Height = rect.Value.Height };
-        _manager.SetRegion(region);
-        _work.ThumbRegion = region;                 // keep the editor's copy in step so Save can't lose it
+
+        int count = _manager.ThumbnailCount;
+        if (count == 0)
+        {
+            // no thumbnails to lay out yet: just remember the region (and the editor's copy of it)
+            _manager.SetRegion(region);
+            MirrorRegion(PreviewManager.RegionOutcome.NoKeys);
+            RefreshRegionNote();
+            SetStatus($"Region set to {region.Width}x{region.Height} px.", true);
+            return;
+        }
+
+        // ask how many across, previewing the grid as ghost cells over the region while you decide
+        int initial = _work.ThumbRegionColumns > 0 ? _work.ThumbRegionColumns : ThumbGrid.SuggestColumns(region, count);
+        int? columns = await RegionPromptWindow.AskAsync(this, region, count, initial);
+        if (columns is null) { SetStatus("Region selection cancelled.", false); return; }
+
+        var outcome = _manager.ApplyRegion(region, columns.Value, captureSnapshot: true);
+        MirrorRegion(outcome.ChangedKeys);
         RefreshRegionNote();
-        SetStatus($"Region set to {region.Width}x{region.Height} px.", true);
+        SetStatus(outcome.Message, outcome.Ok);
     }
 
     private void ArrangeRegion_Click(object sender, RoutedEventArgs e)
     {
-        string message = _manager.ArrangeInRegion();
-        SetStatus(message, message.StartsWith("Arranged"));
+        var outcome = _manager.ArrangeInRegion();
+        MirrorRegion(outcome.ChangedKeys);
+        RefreshRegionNote();
+        SetStatus(outcome.Message, outcome.Ok);
     }
 
     private void ClearRegion_Click(object sender, RoutedEventArgs e)
     {
         _manager.SetRegion(null);
-        _work.ThumbRegion = null;
+        SavedStraightAway(() =>
+        {
+            _work.ThumbRegion = null;
+            _work.ThumbRegionColumns = 0;
+            _work.ThumbRegionSnapshot = null;
+        });
         RefreshRegionNote();
         SetStatus("Region cleared.", true);
+    }
+
+    /// <summary>The region switch at the top of the section: off puts every thumbnail back where it sat
+    /// before the grid, on lays them out in the remembered region again.</summary>
+    private void RegionEnabled_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loadingRegion) return;
+        var outcome = _manager.SetRegionEnabled(RegionEnabledBox.IsChecked == true);
+        MirrorRegion(outcome.ChangedKeys);
+        RefreshRegionNote();
+        SetStatus(outcome.Message, outcome.Ok);
+    }
+
+    /// <summary>The region work is saved straight away by the manager; copy what it touched (the region
+    /// fields and the thumbnails' new boxes) into the editor's copy so a later Apply/Save can't put the
+    /// old positions back. Kept invisible to the window's clean/dirty state.</summary>
+    private void MirrorRegion(IReadOnlyList<string> changedKeys)
+    {
+        SavedStraightAway(() =>
+        {
+            _work.ThumbRegion = _manager.Settings.ThumbRegion;
+            _work.ThumbRegionColumns = _manager.Settings.ThumbRegionColumns;
+            _work.ThumbRegionEnabled = _manager.Settings.ThumbRegionEnabled;
+            _work.ThumbRegionSnapshot = _manager.Settings.ThumbRegionSnapshot;
+            if (_manager.Settings.SameSizeForAll)                  // the arrange writes the shared size too
+            {
+                _work.PreviewWidth = _manager.Settings.PreviewWidth;
+                _work.PreviewHeight = _manager.Settings.PreviewHeight;
+            }
+            foreach (string key in changedKeys)
+            {
+                var src = _manager.Settings.TryGetCharacter(key);
+                if (src is null) continue;
+                var c = _work.GetOrAddCharacter(key);
+                c.Left = src.Left;
+                c.Top = src.Top;
+                c.Width = src.Width;
+                c.Height = src.Height;
+            }
+        });
     }
 
     private void RefreshRegionNote()
     {
         var region = _work.ThumbRegion;
-        RegionNote.Text = region is null
-            ? "No region set. Press Set screen region and drag out the area thumbnails should fill."
-            : $"Region: {region.Left},{region.Top} - {region.Width}x{region.Height} px. Arrange in region packs the thumbnails into a grid inside it, in client order.";
-        ArrangeRegionBtn.IsEnabled = region is not null;
+        if (region is null)
+        {
+            RegionNote.Text = "No region set. Press Set thumbnail region and drag out the area thumbnails should fill.";
+        }
+        else
+        {
+            string grid = _work.ThumbRegionColumns > 0 ? $"{_work.ThumbRegionColumns} across" : "no grid yet";
+            RegionNote.Text = $"Region: {region.Left},{region.Top} - {region.Width}x{region.Height} px ({grid}). " +
+                (_work.ThumbRegionEnabled
+                    ? "Arrange in region packs the thumbnails into a grid inside it, in client order."
+                    : "Turned off: the thumbnails are back where they were before the region.");
+        }
+        ArrangeRegionBtn.IsEnabled = region is not null && _work.ThumbRegionEnabled;
         ClearRegionBtn.IsEnabled = region is not null;
+        _loadingRegion = true;
+        try { RegionEnabledBox.IsChecked = _work.ThumbRegionEnabled; }
+        finally { _loadingRegion = false; }
     }
 
     // ---------- EVE UI page: account sort, copy, remove a departed character's file ----------
@@ -2351,7 +2430,8 @@ public partial class SettingsWindow : Window
 
     /// <summary>Copy To: every character that has a settings file in this folder except the one being copied from
     /// - the same set the sort card works from, so a character is a target the moment its file exists, whether or
-    /// not this app has ever seen its client. Ticks survive a rebuild and a change of source.</summary>
+    /// not this app has ever seen its client. Ticks survive a rebuild and a change of source. The list is grouped
+    /// by account (same headers as the sort board above it), so you can see at a glance who shares an account.</summary>
     private void BuildEveTargets()
     {
         long sourceId = EveSourceBox.SelectedIndex >= 0 && EveSourceBox.SelectedIndex < _eveFiles.Count
@@ -2364,9 +2444,49 @@ public partial class SettingsWindow : Window
         var rows = _eveFiles
             .Where(f => f.CharacterId != sourceId)           // never a target of its own copy
             .Select(f => (File: f, Name: EveNameOf(f.CharacterId)))
+            .ToList();
+
+        var charToAccount = new Dictionary<long, long>();
+        foreach (var (accountId, chars) in _state.EveAccountMap)
+            foreach (long id in chars) charToAccount[id] = accountId;
+
+        var accountIds = rows
+            .Where(r => charToAccount.ContainsKey(r.File.CharacterId))
+            .Select(r => charToAccount[r.File.CharacterId])
+            .Distinct()
+            .OrderBy(id => id)
+            .ToList();
+        foreach (long accountId in accountIds)
+        {
+            AddEveTargetGroup($"account {accountId}",
+                rows.Where(r => charToAccount.GetValueOrDefault(r.File.CharacterId) == accountId), width, ticks);
+        }
+        AddEveTargetGroup("NOT SORTED YET", rows.Where(r => !charToAccount.ContainsKey(r.File.CharacterId)), width, ticks);
+
+        EveNoTargetsText.IsVisible = _eveTargets.Count == 0;
+        UpdateEveTargetLabels();
+    }
+
+    /// <summary>One group in the Copy To list: a header, then its characters alphabetised - the same fixed
+    /// tick width as before, so the ticks still wrap into columns inside the group.</summary>
+    private void AddEveTargetGroup(string header, IEnumerable<(EveSettingsService.CharFile File, string Name)> rows,
+        double width, HashSet<long> ticks)
+    {
+        var ordered = rows
             .OrderBy(r => r.Name.Length > 0 ? r.Name : r.File.CharacterId.ToString(), StringComparer.OrdinalIgnoreCase)
             .ToList();
-        foreach (var (file, name) in rows)
+        if (ordered.Count == 0) return;
+
+        EveTargetList.Children.Add(new SelectableTextBlock
+        {
+            Text = header,
+            Foreground = IronTheme.Muted,
+            FontWeight = FontWeight.SemiBold,
+            Margin = new Thickness(0, 8, 0, 4)
+        });
+
+        var panel = new WrapPanel { Orientation = Orientation.Horizontal };
+        foreach (var (file, name) in ordered)
         {
             string text = name.Length > 0 ? name : file.CharacterId.ToString();
             var label = new SelectableTextBlock
@@ -2386,11 +2506,10 @@ public partial class SettingsWindow : Window
                 Content = label,
                 IsChecked = ticks.Contains(file.CharacterId)
             };
-            EveTargetList.Children.Add(box);
+            panel.Children.Add(box);
             _eveTargets.Add((file.CharacterId, box, label));
         }
-        EveNoTargetsText.IsVisible = _eveTargets.Count == 0;
-        UpdateEveTargetLabels();
+        EveTargetList.Children.Add(panel);
     }
 
     /// <summary>The source drop-down changed: the old source becomes a target again, the new one drops out.</summary>

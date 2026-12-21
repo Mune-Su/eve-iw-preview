@@ -935,74 +935,230 @@ public sealed class PreviewManager : IDisposable
         }));
     }
 
-    // ---------- arranging inside a screen region ----------
+    // ---------- arranging inside a saved region ----------
 
-    /// <summary>The screen area thumbnails are arranged inside, in physical pixels. Null clears it. Saved straight away.</summary>
+    /// <summary>What a region operation did: the message to show, whether it worked, and the layout keys
+    /// whose saved boxes changed (the settings editor mirrors those so a later Save can't undo them).</summary>
+    public sealed record RegionOutcome(string Message, bool Ok, IReadOnlyList<string> ChangedKeys)
+    {
+        public static readonly IReadOnlyList<string> NoKeys = Array.Empty<string>();
+    }
+
+    /// <summary>The screen area thumbnails are arranged inside, in physical pixels. Null clears it -
+    /// and the grid's column count and the pre-region snapshot with it. Saved straight away.</summary>
     public void SetRegion(ScreenRegion? region)
     {
-        Persist(s => s.ThumbRegion = region);
+        Persist(s =>
+        {
+            s.ThumbRegion = region;
+            if (region is null)
+            {
+                s.ThumbRegionColumns = 0;
+                s.ThumbRegionSnapshot = null;
+            }
+        });
         Log.Debug("THUMB", region is null
             ? "region cleared"
             : $"region set to {region.Left},{region.Top} {region.Width}x{region.Height}");
     }
 
-    /// <summary>Packs every thumbnail into a uniform grid inside the saved region, in client order.
-    /// Returns what to show the user.</summary>
-    public string ArrangeInRegion()
+    /// <summary>The thumbnails a region arrange works on, in client order.</summary>
+    private List<ThumbnailWindow> RegionWindows()
     {
-        var region = _settings.ThumbRegion;
-        if (region is null) return "No screen region is set yet. Press Set screen region and drag one out.";
-
         var windows = new List<ThumbnailWindow>();
         foreach (var client in _clients)
             if (_windows.TryGetValue(client.Handle, out var w)) windows.Add(w);
-        if (windows.Count == 0) return "There are no thumbnails to arrange.";
+        return windows;
+    }
+
+    /// <summary>How many thumbnails an arrange would move - what the region prompt builds its grid from.</summary>
+    public int ThumbnailCount => RegionWindows().Count;
+
+    /// <summary>Sizes and moves every thumbnail into a uniform grid that fills the region, in client order.
+    /// The first time (or when asked to) it remembers where they were, so turning the region off can put
+    /// them back. Saved straight away.</summary>
+    public RegionOutcome ApplyRegion(ScreenRegion region, int columns, bool captureSnapshot)
+    {
+        var windows = RegionWindows();
+        if (windows.Count == 0)
+            return new RegionOutcome("There are no thumbnails to arrange.", false, RegionOutcome.NoKeys);
 
         // the region has to sit on a monitor now (after a resolution change it may not)
         var area = new PixelRect(region.Left, region.Top, region.Width, region.Height);
         bool onScreen = Win32Host.Monitors().Any(m =>
             Math.Min(m.Bounds.Right, area.Right) - Math.Max(m.Bounds.X, area.X) > 0 &&
             Math.Min(m.Bounds.Bottom, area.Bottom) - Math.Max(m.Bounds.Y, area.Y) > 0);
-        if (!onScreen) return "That region isn't on any monitor any more. Press Set screen region and drag it out again.";
+        if (!onScreen)
+            return new RegionOutcome("That region isn't on any monitor any more. Press Set thumbnail region and drag it out again.", false, RegionOutcome.NoKeys);
 
-        // one cell big enough for the largest thumbnail, so mixed sizes still line up
-        int cellW = 1, cellH = 1;
-        foreach (var w in windows)
-        {
-            var b = w.GetBounds();
-            cellW = Math.Max(cellW, b.Right - b.Left);
-            cellH = Math.Max(cellH, b.Bottom - b.Top);
-        }
+        var grid = ThumbGrid.Compute(region, windows.Count, columns);
 
-        const int pad = 8, gap = 8;
-        int cols = Math.Max(1, (region.Width - 2 * pad + gap) / (cellW + gap));
-        int rows = (windows.Count + cols - 1) / cols;
+        // remember the pre-region layout: a plain re-run of an arrange must not overwrite it with grid
+        // positions (the snapshot only goes when the region itself is cleared)
+        if (captureSnapshot || _settings.ThumbRegionSnapshot is null) CaptureRegionSnapshot(windows);
 
         for (int i = 0; i < windows.Count; i++)
         {
-            int x = region.Left + pad + (i % cols) * (cellW + gap);
-            int y = region.Top + pad + (i / cols) * (cellH + gap);
-            windows[i].Position = new PixelPoint(x, y);     // physical pixels, like dragging does
+            var w = windows[i];
+            var cell = ThumbGrid.Cell(region, grid, i);
+            double scale = w.DesktopScaling > 0 ? w.DesktopScaling : 1;
+            w.Position = new PixelPoint(cell.X, cell.Y);   // physical pixels, like dragging does
+            w.Width = cell.Width / scale;                  // DIPs: the window converts to its own monitor's scale
+            w.Height = cell.Height / scale;
         }
 
-        // save every spot in one write (the windows' Left / Top getters do the px -> DIP conversion)
+        var keys = new List<string>(windows.Count);
+        foreach (var w in windows)
+            if (_meta.TryGetValue(w, out var meta)) keys.Add(meta.LayoutKey);
+        PersistRegionBoxes(windows, region, grid.Cols, enabled: true);
+
+        double firstScale = windows[0].DesktopScaling > 0 ? windows[0].DesktopScaling : 1;
+        bool tooSmall = ThumbGrid.IsTooSmall(grid, firstScale);
+        string gridText = $"{windows.Count} thumbnails in a {grid.Cols}x{grid.Rows} grid";
+        Log.Debug("THUMB", $"arranged {gridText} inside the region, each {grid.CellWidth}x{grid.CellHeight} px");
+        string message = tooSmall
+            ? $"Arranged {gridText}, but each thumbnail is only {grid.CellWidth}x{grid.CellHeight} px - too small to be useful. Use more columns or a bigger region."
+            : $"Arranged {gridText}, each {grid.CellWidth}x{grid.CellHeight} px.";
+        return new RegionOutcome(message, !tooSmall, keys);
+    }
+
+    /// <summary>Packs every thumbnail into the saved region's grid again (a manual re-run of the last
+    /// arrange). Returns what to show the user.</summary>
+    public RegionOutcome ArrangeInRegion()
+    {
+        var region = _settings.ThumbRegion;
+        if (region is null)
+            return new RegionOutcome("No region is set yet. Press Set thumbnail region and drag one out.", false, RegionOutcome.NoKeys);
+        int columns = _settings.ThumbRegionColumns > 0
+            ? _settings.ThumbRegionColumns
+            : ThumbGrid.SuggestColumns(region, Math.Max(1, ThumbnailCount));
+        return ApplyRegion(region, columns, captureSnapshot: false);
+    }
+
+    /// <summary>Turns the saved-region arrangement on or off. Off puts every thumbnail back where it sat
+    /// before the grid took over; on remembers the region (it was never forgotten) and lays them out in it
+    /// again. Saved straight away.</summary>
+    public RegionOutcome SetRegionEnabled(bool enabled)
+    {
+        if (!enabled)
+        {
+            Persist(s => s.ThumbRegionEnabled = false);
+            Log.Debug("THUMB", "region arrangement turned off");
+            return RestoreRegionSnapshot();
+        }
+
+        var region = _settings.ThumbRegion;
+        if (region is null)
+        {
+            Persist(s => s.ThumbRegionEnabled = true);
+            return new RegionOutcome("The region is on, but no region is set yet - press Set thumbnail region.", true, RegionOutcome.NoKeys);
+        }
+
+        Log.Debug("THUMB", "region arrangement turned on");
+        int columns = _settings.ThumbRegionColumns > 0
+            ? _settings.ThumbRegionColumns
+            : ThumbGrid.SuggestColumns(region, Math.Max(1, ThumbnailCount));
+        // snapshot the positions they are in right now: turning it off again must come back to these
+        return ApplyRegion(region, columns, captureSnapshot: true);
+    }
+
+    /// <summary>Remembers where every thumbnail was (and how big) before the region's grid moved it.</summary>
+    private void CaptureRegionSnapshot(IReadOnlyList<ThumbnailWindow> windows)
+    {
+        var snap = new RegionSnapshot
+        {
+            PreviewWidth = _settings.PreviewWidth,
+            PreviewHeight = _settings.PreviewHeight
+        };
+        foreach (var w in windows)
+        {
+            if (!_meta.TryGetValue(w, out var meta)) continue;
+            snap.Boxes[meta.LayoutKey] = new LayoutBox
+            {
+                Left = w.Left,
+                Top = w.Top,
+                Width = (int)Math.Round(w.ActualWidth),
+                Height = (int)Math.Round(w.ActualHeight)
+            };
+        }
+        Persist(s => s.ThumbRegionSnapshot = snap);
+        Log.Debug("THUMB", $"remembered {snap.Boxes.Count} thumbnail spots to come back to");
+    }
+
+    /// <summary>Puts every thumbnail back where it sat before the region's grid moved it. Saved straight away.</summary>
+    private RegionOutcome RestoreRegionSnapshot()
+    {
+        var snap = _settings.ThumbRegionSnapshot;
+        var windows = RegionWindows();
+        if (snap is null || snap.Boxes.Count == 0 || windows.Count == 0)
+            return new RegionOutcome("The region is off. There is no earlier thumbnail position to go back to.", true, RegionOutcome.NoKeys);
+
+        var touched = new List<ThumbnailWindow>();
+        foreach (var w in windows)
+        {
+            if (!_meta.TryGetValue(w, out var meta)) continue;
+            if (!snap.Boxes.TryGetValue(meta.LayoutKey, out var box)) continue;
+            double scale = w.DesktopScaling > 0 ? w.DesktopScaling : 1;
+            if (box.Left.HasValue && box.Top.HasValue)
+                w.Position = new PixelPoint((int)Math.Round(box.Left.Value * scale), (int)Math.Round(box.Top.Value * scale));
+            if (box.Width > 0 && box.Height > 0)
+            {
+                w.Width = box.Width;
+                w.Height = box.Height;
+            }
+            touched.Add(w);
+        }
+
         Persist(s =>
         {
+            if (s.SameSizeForAll)
+            {
+                s.PreviewWidth = snap.PreviewWidth;
+                s.PreviewHeight = snap.PreviewHeight;
+            }
+            foreach (var w in touched)
+            {
+                if (!_meta.TryGetValue(w, out var meta)) continue;
+                if (!snap.Boxes.TryGetValue(meta.LayoutKey, out var box)) continue;
+                var c = s.GetOrAddCharacter(meta.LayoutKey);
+                c.Left = box.Left;
+                c.Top = box.Top;
+                c.Width = box.Width;
+                c.Height = box.Height;
+            }
+        });
+
+        var keys = touched.Select(w => _meta[w].LayoutKey).ToList();
+        Log.Debug("THUMB", $"put {touched.Count} thumbnails back to their pre-region spots");
+        return new RegionOutcome($"Thumbnails put back where they were before the region ({touched.Count} moved).", true, keys);
+    }
+
+    /// <summary>Saves the region, its column count, the on/off flag and every thumbnail's new box in one write.</summary>
+    private void PersistRegionBoxes(List<ThumbnailWindow> windows, ScreenRegion region, int columns, bool enabled)
+    {
+        Persist(s =>
+        {
+            s.ThumbRegion = region;
+            s.ThumbRegionColumns = columns;
+            s.ThumbRegionEnabled = enabled;
+            if (s.SameSizeForAll && windows.Count > 0)
+            {
+                s.PreviewWidth = (int)Math.Round(windows[0].Width);
+                s.PreviewHeight = (int)Math.Round(windows[0].Height);
+            }
             foreach (var w in windows)
             {
                 if (!_meta.TryGetValue(w, out var meta)) continue;
                 var c = s.GetOrAddCharacter(meta.LayoutKey);
                 c.Left = w.Left;
                 c.Top = w.Top;
+                if (!s.SameSizeForAll)
+                {
+                    c.Width = (int)Math.Round(w.Width);
+                    c.Height = (int)Math.Round(w.Height);
+                }
             }
         });
-
-        bool spill = 2 * pad + rows * cellH + (rows - 1) * gap > region.Height;
-        string grid = $"{windows.Count} thumbnails in a {cols}x{rows} grid";
-        Log.Debug("THUMB", $"arranged {grid} inside the region");
-        return spill
-            ? $"Arranged {grid}, but they run past the bottom of the region - make the region taller or the thumbnails smaller."
-            : $"Arranged {grid} inside the region.";
     }
 
     // ---------- focus tracking: highlight, hide-active, hide-when-EVE-not-focused, auto-minimise ----------

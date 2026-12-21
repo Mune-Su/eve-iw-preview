@@ -34,6 +34,11 @@ public static class HotkeyParser
     // virtual keys of the left / right modifiers, indexed by group
     public static readonly int[,] ModifierVk = { { 0xA2, 0xA3 }, { 0xA4, 0xA5 }, { 0xA0, 0xA1 }, { 0x5B, 0x5C } };
 
+    /// <summary>The generic virtual key of a modifier group (0 = Win has none), indexed by group. GetAsyncKeyState
+    /// accepts it, and it also catches presses injected with the generic code (VK_SHIFT rather than VK_LSHIFT),
+    /// which the hook doesn't track as a modifier key-down.</summary>
+    public static readonly int[] ModifierGenericVk = { 0x11, 0x12, 0x10, 0 };
+
     private static readonly Dictionary<string, HotkeyModifier> ModifierNames = new(StringComparer.OrdinalIgnoreCase)
     {
         ["ctrl"] = new(0, 0), ["control"] = new(0, 0), ["lctrl"] = new(0, 1), ["lcontrol"] = new(0, 1), ["rctrl"] = new(0, 2), ["rcontrol"] = new(0, 2),
