@@ -1,11 +1,15 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.31 - Hotkeys keep to their own combination
+- Fixed: a hotkey no longer fires while a modifier that isn't part of it is held. With the cycle key set to x, Shift+x now types an x instead of switching. The hotkeys check the real key state now, so this also holds after pausing and resuming them or when another program presses the modifier.
+- With Debug Logs on, the log says why a press did nothing ("Shift is held and isn't part of it").
+- Set screen region is now "Set thumbnail region": drag out the area, choose how many thumbnails go across (the rows follow), preview the grid as ghost cells, then Apply resizes and positions every thumbnail to fill it. A switch turns the arrangement off - the thumbnails go back to where they were - and on again, remembering the region.
+- Configuration > EVE UI: the Copy To list is grouped by account.
 ## v0.20.30 - Popout stacking, tidier Pings, map names from 40%
 - Popouts remember their stacking order as well as their positions: reopen and the windows come back in the order you left them instead of all jumbled.
 - Pings header is compact: the month, refresh button and Jabber status moved into the title bar, STRAT/PCT/LAST PAP sit beside their values, and the fonts now match Jabber chat.
 - New Eden map: system names show from 40% zoom - centred on each system with a faint chip between 40% and 60%, sliding over to their usual spot as you zoom in.
-- Set screen region is now "Set thumbnail region": drag out the area, choose how many thumbnails go across (the rows follow), preview the grid as ghost cells, then Apply resizes and positions every thumbnail to fill it. A switch turns the arrangement off - the thumbnails go back to where they were - and on again, remembering the region.
-- Configuration > EVE UI is open to everyone now, and its Copy To list is grouped by account.
+- Configuration > EVE UI is open to everyone now.
 - The Keywords alert is gone; the dedicated alerts already cover those log lines.
 - What's New lists only the last 5 versions.
 ## v0.20.29 - Hotkeys act at once
