@@ -43,7 +43,11 @@ public sealed class RegionSelectWindow : Window
             IsVisible = false,
             Background = new SolidColorBrush(Color.FromArgb(40, 249, 115, 22)),
             BorderBrush = new SolidColorBrush(Color.FromArgb(230, 249, 115, 22)),
-            BorderThickness = new Thickness(2)
+            BorderThickness = new Thickness(2),
+            // Explicit Width/Height under the default Stretch alignment gets a centre offset from
+            // ArrangeCore, which made the live band drift away from the cursor while dragging.
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top
         };
         _hint = new TextBlock
         {

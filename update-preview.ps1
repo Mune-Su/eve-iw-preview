@@ -1,3 +1,8 @@
+preview
+
+
+
+
 param([switch]$AllowDeletes)
 $ErrorActionPreference = 'Stop'
 
@@ -117,7 +122,12 @@ if ($Built) {
     Write-Host ''; Write-Host 'Changes (A = added, M = modified, D = deleted, R = renamed):' -ForegroundColor Cyan
     git status --short
     Write-Host ''; Write-Host "If anything in src/ shows as D (deleted) that you didn't expect, stop and check. Otherwise:" -ForegroundColor Cyan
-    Write-Host '  git add --all'; Write-Host "  git commit -m `"v$Version`""; Write-Host '  ppush'
+    Write-Host '  git add --all';
+    Write-Host '  git status';
+    Write-Host '  pcommit'; 
+    Write-Host '  ppush               (pushes and waits for TEST PASSED)'; 
+    Write-Host '  ppush -Production   (then publishes the release)'
+
 }
 
 

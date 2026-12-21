@@ -145,7 +145,9 @@ public sealed class AppSettings
     /// <summary>How many thumbnails go across the region's grid (0 = not chosen yet). The rows follow from the count.</summary>
     public int ThumbRegionColumns { get; set; }
     /// <summary>False = the saved region is suspended: the thumbnails sit where they did before it was applied.</summary>
-    public bool ThumbRegionEnabled { get; set; } = true;
+    public bool ThumbRegionEnabled { get; set; } = false;
+    /// <summary>Profiles that shipped with the region toggle on get it forced off once (see ProfileStore.Migrate).</summary>
+    public bool ThumbRegionOffMigrated { get; set; } = false;
     /// <summary>Where each thumbnail was before the region's grid moved it. Null until a region has been applied.</summary>
     public RegionSnapshot? ThumbRegionSnapshot { get; set; }
 

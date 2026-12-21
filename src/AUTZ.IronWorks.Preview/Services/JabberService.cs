@@ -532,6 +532,7 @@ internal sealed class JabberService : IDisposable
           XmppDotNet.XmppClient? client = null;
           IDisposable? messageSubscription = null;
           IDisposable? stateSubscription = null;
+          IDisposable? pingSubscription = null;
           try
           {
               // Disconnect or a replacement Connect may have happened before this task got to run.
@@ -612,6 +613,17 @@ internal sealed class JabberService : IDisposable
                       catch (Exception ex) { Log.Debug("JABBER", "message processing error=" + ex.GetType().Name); }
                   });
               Log.Debug("JABBER", "message handler registered before connect");
+              // XEP-0199: the server pings about once a minute and kills the connection when no reply
+              // comes - that was the leave/enter churn in every room. XmppDotNet has no built-in
+              // responder, so answer here; any other IQ-get is logged by name so it can be found.
+              pingSubscription = session.XmppXElementReceived
+                  .Where(element => element is XmppDotNet.Xmpp.Base.Iq)
+                  .Subscribe(element =>
+                  {
+                      if (token.IsCancellationRequested) return;
+                      lock (_connectionGate) if (generation != _generation) return;
+                      _ = AnswerServerIqAsync(session, (XmppDotNet.Xmpp.Base.Iq)element);
+                  });
               await session.ConnectAsync();
               // Keep the service alive while the library manages the connection and reconnects.
               await Task.Delay(Timeout.Infinite, token);
@@ -628,6 +640,7 @@ internal sealed class JabberService : IDisposable
           {
               messageSubscription?.Dispose();
               stateSubscription?.Dispose();
+              pingSubscription?.Dispose();
               lock (_connectionGate) { if (ReferenceEquals(_client, client)) _client = null; }
               if (client is not null)
               {
@@ -638,6 +651,28 @@ internal sealed class JabberService : IDisposable
               lock (_connectionGate) current = generation == _generation;
               if (current && token.IsCancellationRequested) SetStatus("Disconnected");
           }
+      }
+
+      /// <summary>Answers an incoming server IQ-get: XEP-0199 pings must be replied to (no reply means
+      /// the server drops the connection about once a minute and AutoReconnect rejoins every room -
+      /// the leave/enter churn). Anything else is logged by name so it can be identified.</summary>
+      private async Task AnswerServerIqAsync(XmppDotNet.XmppClient session, XmppDotNet.Xmpp.Base.Iq iq)
+      {
+          try
+          {
+              if (iq.Query is XmppDotNet.Xmpp.Ping.Ping)
+              {
+                  await session.SendAsync(new XmppDotNet.Xmpp.Client.Iq
+                  {
+                      Id = iq.Id,
+                      To = iq.From,
+                      Type = IqType.Result
+                  });
+                  Log.Debug("JABBER", "answered server ping id=" + iq.Id);
+              }
+              else Log.Debug("JABBER", "unanswered server IQ-get: " + (iq.Query?.GetType().Name ?? "empty"));
+          }
+          catch (Exception ex) { Log.Debug("JABBER", "ping reply error=" + ex.GetType().Name); }
       }
       private static string DelayStamp(System.Xml.Linq.XElement message) =>
           message.Elements().FirstOrDefault(x => x.Name.LocalName == "delay")?.Attribute("stamp")?.Value ?? "";

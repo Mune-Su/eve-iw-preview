@@ -169,6 +169,14 @@ public static class ProfileStore
             s.ClickOptionsSplit = true;
         }
 
+        if (!s.ThumbRegionOffMigrated)
+        {
+            // The region feature shipped with the toggle on: turn it off once everywhere, so using
+            // the region stays an explicit choice. New profiles already default to off.
+            s.ThumbRegionEnabled = false;
+            s.ThumbRegionOffMigrated = true;
+        }
+
         if (Is(s.ActiveBorderHex, "#F59E0B", "#E4600C")) s.ActiveBorderHex = "#F97316";
         if (Is(s.LabelBackgroundHex, "#0A0F16", "#141414")) s.LabelBackgroundHex = "#0C0C0E";
         if (Is(s.InactiveBorderHex, "#606060")) s.InactiveBorderHex = "#6F6F7D";

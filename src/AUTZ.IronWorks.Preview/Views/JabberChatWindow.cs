@@ -60,6 +60,7 @@ internal sealed class JabberChatWindow : Window
     private bool _noticeActive;
     private readonly ComboBox _channelBox = new() { Width = 170, Height = 22, FontSize = 11, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0), Classes = { "compact" } };
     private readonly TextBox _newAddress = new() { Width = 112, Height = 22, FontSize = 11, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0), [ToolTip.TipProperty] = "Full Jabber address or room", Classes = { "compact" } };
+    private readonly Button _removeButton;
     /// <summary>Addresses you picked or added, remembered between runs. They show in the dropdown (there is no tab strip).</summary>
     private readonly List<string> _tabJids = new();
     private readonly HashSet<string> _roomJids = new(StringComparer.OrdinalIgnoreCase);
@@ -88,8 +89,20 @@ internal sealed class JabberChatWindow : Window
         var headerSlot = new Grid { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) };
         headerSlot.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         headerSlot.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        var addButton = new Button { Content = "+", Width = 22, Height = 22, Padding = new Thickness(0), FontSize = 12, [ToolTip.TipProperty] = "Add full Jabber address" };
+        var addButton = new Button { Content = "+", Width = 22, Height = 22, Padding = new Thickness(0), FontSize = 12,
+            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
+            [ToolTip.TipProperty] = "Add full Jabber address" };
         addButton.Click += async (_, _) => await AddAddressAsync();
+        var removeButton = new Button { Content = "-", Width = 22, Height = 22, Padding = new Thickness(0), FontSize = 12,
+            HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center,
+            IsEnabled = false, [ToolTip.TipProperty] = "Leave or remove the selected channel" };
+        removeButton.Click += async (_, _) =>
+        {
+            var choice = _channelBox.Items.OfType<ChannelChoice>().FirstOrDefault(c => c.Jid.Equals(_selected, StringComparison.OrdinalIgnoreCase));
+            if (choice is null) { ShowNotice("Select a channel first."); return; }
+            await RemoveChannelAsync(choice);
+        };
+        _removeButton = removeButton;
         _newAddress.AddHandler(KeyDownEvent, async (_, e) =>
         {
             if (e.Key == Key.Enter) { e.Handled = true; await AddAddressAsync(); }
@@ -98,6 +111,7 @@ internal sealed class JabberChatWindow : Window
         var addRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         addRow.Children.Add(_newAddress);
         addRow.Children.Add(addButton);
+        addRow.Children.Add(removeButton);
         addRow.Children.Add(_connection);
         Grid.SetColumn(_channelBox, 0);
         Grid.SetColumn(addRow, 1);
@@ -110,7 +124,7 @@ internal sealed class JabberChatWindow : Window
             double width = headerSlot.Bounds.Width;
             if (width <= 0) return;
             _newAddress.Width = width < 300 ? 78 : width < 360 ? 92 : 112;
-            double addWidth = _newAddress.Width + 4 + 22 + 22;          // box, gap, + button, status mark
+            double addWidth = _newAddress.Width + 4 + 22 + 22 + 22;     // box, gap, + button, - button, status mark
             _channelBox.Width = Math.Clamp(width - addWidth - 12, 90, 170);
         }
         headerSlot.SizeChanged += (_, _) => FitHeader();
@@ -224,7 +238,19 @@ internal sealed class JabberChatWindow : Window
             choices.Add(new ChannelChoice { Jid = jid, Label = TabLabel(jid), Kind = ChannelKind.Tab });
 
         string signature = string.Join("\n", choices.Select(c => c.Kind + "|" + c.Jid + "|" + c.Label));
-        string selectedJid = choices.FirstOrDefault(c => c.Jid.Equals(_selected, StringComparison.OrdinalIgnoreCase))?.Jid ?? "";
+        var selectedChoice = choices.FirstOrDefault(c => c.Jid.Equals(_selected, StringComparison.OrdinalIgnoreCase));
+        string selectedJid = selectedChoice?.Jid ?? "";
+        // The - button acts on the selected row: enabled only when there is one, worded like the right-click menu.
+        string removeTip = "Leave or remove the selected channel";
+        if (selectedChoice is not null)
+            removeTip = selectedChoice.Kind switch
+            {
+                ChannelKind.Room => "Leave #" + DisplayName(selectedChoice.Jid),
+                ChannelKind.Contact => "Remove " + DisplayName(selectedChoice.Jid),
+                _ => "Remove " + TabLabel(selectedChoice.Jid)
+            };
+        _removeButton.IsEnabled = selectedChoice is not null;
+        ToolTip.SetTip(_removeButton, removeTip);
         string shownJid = (_channelBox.SelectedItem as ChannelChoice)?.Jid ?? "";
         if (signature == _channelSignature && _channelBox.Items.Count == choices.Count &&
             shownJid.Equals(selectedJid, StringComparison.OrdinalIgnoreCase)) return;
