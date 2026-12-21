@@ -1,5 +1,11 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.32 - Jabber stops dropping, a - button to leave channels
+- Fixed: the Jabber connection no longer drops every minute. The app now answers the server's ping the way every Jabber client must - the drops had been leaving and re-entering every channel over and over.
+- Jabber chat has a - button beside +: it leaves the selected room or removes the selected contact or tab, the same as right-clicking the row, and is greyed out when nothing is selected. Both buttons sit centred now.
+- Fixed: the thumbnail-region selection box follows the cursor exactly while you drag.
+- The thumbnail region now starts off: new profiles don't have it on, and existing profiles get switched off once - turn it back on if you use it.
+- With Debug Logs on, the log shows each answered server ping and names anything else the server asks that goes unanswered.
 ## v0.20.31 - Hotkeys keep to their own combination
 - Fixed: a hotkey no longer fires while a modifier that isn't part of it is held. With the cycle key set to x, Shift+x now types an x instead of switching. The hotkeys check the real key state now, so this also holds after pausing and resuming them or when another program presses the modifier.
 - With Debug Logs on, the log says why a press did nothing ("Shift is held and isn't part of it").
