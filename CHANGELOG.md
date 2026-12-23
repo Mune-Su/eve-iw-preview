@@ -1,5 +1,15 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.33
+- Settings cards open expanded now, so a page shows its options straight away. Cards you closed before stay as you left them.
+- Clients, Diagnostics and Admin are single boxes that can't be collapsed any more, so a page can never end up empty. Diagnostics combines Files and Logs into one card.
+- Configuration > EVE UI sits above Performance in the left menu; the bottom four entries stay Performance, Diagnostics, Admin, About.
+- New: a "Kill nearby" alert for when a ship is destroyed in a system within the intel jump range of one of your characters. Every kill in range counts - blue and NPC losses too. Off by default; it has its own row in the alerts list with its own sound, volume and cooldown, uses the jump range set on the intel alert, and comes from zKillboard rather than EVE's own logs.
+- The memory bar on the Performance page shows the percentage inside the bar now, the same as the popout.
+- The memory cleaner trims EVE clients and whichever window is in front like any other program - automatic cleaning, Trim Now, Trim Programs and each program's own Trim button all do it. Windows' own core processes, this app and anything under 30 MB are still never trimmed.
+- Fixed: the client order card can no longer fill up with remembered window titles that aren't characters ("EVE - Excel", "Test Client 1"). Stale remembered slots are cleaned out of the profile automatically, and the card lists only characters the app knows plus the clients running now.
+- Roll back now tells you when the version you were on before isn't available any more, and which version it will install instead.
+- A client that isn't logged in yet is labelled "Client 3" instead of "Login screen 3" - on its thumbnail and in the switcher list.
 ## v0.20.32 - Jabber stops dropping, a - button to leave channels
 - Fixed: the Jabber connection no longer drops every minute. The app now answers the server's ping the way every Jabber client must - the drops had been leaving and re-entering every channel over and over.
 - Jabber chat has a - button beside +: it leaves the selected room or removes the selected contact or tab, the same as right-clicking the row, and is greyed out when nothing is selected. Both buttons sit centred now.

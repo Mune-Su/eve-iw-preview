@@ -255,7 +255,7 @@ public sealed class AppSettings
     public static int DefaultCooldown(string kind) => kind switch
     {
         "attack" or "warp-scram" => 10,
-        "warp-bubble" or "intel" => 30,
+        "warp-bubble" or "intel" or "killmail" => 30,
         "decloak" or "cloak-failed" or "fleet-follow" or "regroup" => 5,
         _ => 0
     };
@@ -303,6 +303,9 @@ public sealed class AppSettings
     public bool LogWatchFleetInvite { get; set; } = false;
     /// <summary>An intel chat report within IntelAlertMaxJumps of one of your logged-in characters raises an alert.</summary>
     public bool LogWatchIntel { get; set; } = true;
+    /// <summary>A kill in a system within the intel jump range of one of your logged-in characters raises an alert.
+    /// It comes from zKillboard, not the game logs, and every kill in range counts - blue and NPC losses too.</summary>
+    public bool LogWatchKillmail { get; set; } = false;
     /// <summary>How many gates away an intel report can be and still alert (0 = only my own system).</summary>
     public int IntelAlertMaxJumps { get; set; } = 5;
     /// <summary>Ansiblex bridges from AnsiblexBridges count as one jump when the distance is worked out.</summary>
@@ -340,6 +343,37 @@ public sealed class AppSettings
     public Dictionary<string, CharacterSettings> Characters { get; set; } = new();
 
     public static bool IsCharacterKey(string key) => !key.StartsWith('[');
+
+    /// <summary>Keeps the remembered slot → character map honest: one entry per character, and only for a character
+    /// that is still worth remembering - running right now, in the roster, in a group or in the saved order.
+    /// Older versions remembered whatever title a window had, so junk ("EVE - Excel", "Test Client 1") piled up
+    /// and surfaced as characters in the client order card. Returns true when something was removed.</summary>
+    public bool PruneSlotCharacters(IReadOnlyCollection<string> running)
+    {
+        var cmp = StringComparer.OrdinalIgnoreCase;
+        var known = new HashSet<string>(AllGroupCharacters(), cmp);
+        foreach (var key in Characters.Keys)
+            if (IsCharacterKey(key)) known.Add(key);
+        foreach (var name in ClientOrder) known.Add(name);
+        foreach (var name in running)
+            if (!string.IsNullOrWhiteSpace(name)) known.Add(name);
+
+        bool changed = false;
+        var seen = new HashSet<string>(cmp);                 // one entry per character: the lowest slot wins
+        var keys = SlotCharacters.Keys
+            .OrderBy(k => int.TryParse(k, out var slot) ? slot : int.MaxValue)
+            .ToList();
+        foreach (var key in keys)
+        {
+            var value = SlotCharacters[key];
+            if (string.IsNullOrWhiteSpace(value) || !known.Contains(value) || !seen.Add(value))
+            {
+                SlotCharacters.Remove(key);
+                changed = true;
+            }
+        }
+        return changed;
+    }
 
     public CharacterSettings? TryGetCharacter(string name) =>
         Characters.TryGetValue(name, out var c) ? c : null;
@@ -453,11 +487,6 @@ public sealed class MemoryCleanerSettings
     public int CacheMinStandbyMb { get; set; } = 1024;
     /// <summary>Clear the whole standby cache, not only its low-priority part. Can cause a short hitch.</summary>
     public bool CacheAggressive { get; set; } = false;
-    /// <summary>True = EVE clients are never trimmed (a trimmed background client stutters for a moment when you switch to it).</summary>
-    public bool SkipEveClients { get; set; } = true;
-    /// <summary>True = EVE clients in the background are trimmed once they have been idle for EveIdleMinutes (never the one in front). Overrides SkipEveClients.</summary>
-    public bool EveIdleTrim { get; set; } = false;
-    public int EveIdleMinutes { get; set; } = 10;
     /// <summary>Programs using less than this many megabytes are not trimmed (0 = trim everything).</summary>
     public int MinTrimMb { get; set; } = 30;
     /// <summary>True = a program that goes over its own limit (ProgramLimits) is trimmed.</summary>

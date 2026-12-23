@@ -39,15 +39,9 @@ public sealed record ProgramUsage(string Name, long Bytes, int Count, string Tre
 /// <summary>What a trim run is allowed to touch.</summary>
 public sealed class TrimScope
 {
-    /// <summary>The program in front is never trimmed.</summary>
-    public uint ForegroundPid;
-    /// <summary>The EVE client processes.</summary>
-    public IReadOnlySet<uint> EvePids = new HashSet<uint>();
-    /// <summary>EVE clients that are in the background and have been idle long enough (only used in the "idle" EVE mode).</summary>
-    public IReadOnlySet<uint> EveIdlePids = new HashSet<uint>();
     /// <summary>Only programs with these names (null = every program).</summary>
     public IReadOnlySet<string>? OnlyNames;
-    /// <summary>The user named these programs: the smallest-size rule and the EVE rule don't apply.</summary>
+    /// <summary>The user named these programs: the smallest-size rule doesn't apply.</summary>
     public bool Explicit;
     /// <summary>False = the never-trim list is ignored too (the Trim button next to a program).</summary>
     public bool HonourNeverList = true;
@@ -256,7 +250,8 @@ internal static class MemoryCleaner
 
     // ---------- trimming ----------
 
-    /// <summary>Trims the programs the scope allows. Never the program in front, Windows itself, this app, or the never-trim list. Runs in the background.</summary>
+    /// <summary>Trims the programs the scope allows. Never Windows itself, this app, or the never-trim list.
+    /// Everything else is trimmed the same way - EVE clients and whichever window is in front included. Runs in the background.</summary>
     public static CleanResult TrimWorkingSets(MemoryCleanerSettings settings, TrimScope scope, bool dryRun = false)
     {
         var before = Read();
@@ -281,16 +276,10 @@ internal static class MemoryCleaner
             try
             {
                 int pid = process.Id;
-                if (pid <= 4 || pid == Environment.ProcessId || (uint)pid == scope.ForegroundPid) continue;
+                if (pid <= 4 || pid == Environment.ProcessId) continue;
                 string name = process.ProcessName;
                 if (AlwaysSkip.Contains(name) || excluded.Contains(name)) continue;
                 if (scope.OnlyNames is not null && !scope.OnlyNames.Contains(name)) continue;
-                if (!scope.Explicit && (scope.EvePids.Contains((uint)pid) || name.Equals("exefile", StringComparison.OrdinalIgnoreCase)))
-                {
-                    // never: skipped. idle: only a background client that has been idle long enough. all: like any other program.
-                    if (settings.EveIdleTrim) { if (!scope.EveIdlePids.Contains((uint)pid)) continue; }
-                    else if (settings.SkipEveClients) continue;
-                }
                 if (scope.CoolingPids is not null && scope.CoolingPids.Contains(pid)) continue;
                 long bytes = process.WorkingSet64;
                 if (minBytes > 0 && bytes < minBytes) continue;

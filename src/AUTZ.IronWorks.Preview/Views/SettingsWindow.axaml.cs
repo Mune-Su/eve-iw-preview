@@ -37,8 +37,8 @@ public partial class SettingsWindow : Window
     private const int PageHotkeys_ = 4;
     private const int PageIntelSettings_ = 5;   // Intel: Jabber login and chat-log channels
     private const int PageAlerts_ = 6;          // notifications and log monitoring
-    private const int PageMemory_ = 7;          // the Performance page: features, memory, client speed, top programs, exclusions
-    private const int PageEveUi_ = 8;           // EVE UI profiles: copy one character's core_char settings to others
+    private const int PageEveUi_ = 7;           // EVE UI profiles: copy one character's core_char settings to others
+    private const int PageMemory_ = 8;          // the Performance page: features, memory, client speed, top programs, exclusions
 
     private const int MaxThumbRows = 60;
 
@@ -300,9 +300,9 @@ public partial class SettingsWindow : Window
         _pages.Add(new PageDef("Hotkeys", PageHotkeys, new Control[] { CardCycling, CardHotkeyOptions, CardSlotKeys, CardCharActions, CardSkipped, CardProfileKeys, CardOtherKeys }));
         _pages.Add(new PageDef("Settings", NewPage("PageIntelSettings"), new Control[] { NewControl("CardIntelSettings") }.Concat(BuildIntelImportCards()).ToArray()));
         _pages.Add(new PageDef("Alerts", PageAlerts, new Control[] { CardNotifyMain, CardLogEvents, CardLogMain }));
-        _pages.Add(new PageDef("Performance", PageMemory, new Control[] { CardMemoryNow, CardMemoryTop }));
         _pages.Add(new PageDef("EVE UI", NewPage("PageEveUi"), new Control[] { NewControl("CardEveSort"), NewControl("CardEveProfiles"), NewControl("CardEveDelete") }));   // sorts accounts by hand, then copies or deletes EVE's own files
-        _pages.Add(new PageDef("Diagnostics", PageDiagnostics, new Control[] { CardFiles, CardDiagnostics }));
+        _pages.Add(new PageDef("Performance", PageMemory, new Control[] { CardMemoryNow, CardMemoryTop }));
+        _pages.Add(new PageDef("Diagnostics", PageDiagnostics, new Control[] { CardDiagnostics }));
         if (AdminAccess.IsOwner) _pages.Add(new PageDef("Admin", PageAdmin, new Control[] { NewControl("CardOwnerTrace") }));
         _pages.Add(new PageDef("About", PageAbout, new Control[] { CardAbout }));
         AddNavPage(0, NavPanel, false);
@@ -315,6 +315,7 @@ public partial class SettingsWindow : Window
         AddNavAction(intel, "Pings", () => JabberOpen_Click(this, new RoutedEventArgs()));
         AddNavAction(intel, "Jabber", () => JabberChat_Click(this, new RoutedEventArgs()));
         AddNavPage(6, NavPanel, false);          // Alerts sits below Intel: it covers every page, not just the switcher
+        // The bottom four menu entries are fixed: Performance, Diagnostics, Admin, About. New pages go above Performance.
         for (int i = 7; i < _pages.Count; i++) AddNavPage(i, NavPanel, false);
     }
 
@@ -511,6 +512,9 @@ public partial class SettingsWindow : Window
         var s = _work;
 
         s.EnsureGroups();
+
+        // remembered slots that no longer mean anything are dropped before they can seed the roster below
+        s.PruneSlotCharacters(_running);
 
         // fill the group in use from the characters already known the first time a profile is opened
         if (!s.RosterInitialised)
@@ -995,14 +999,15 @@ public partial class SettingsWindow : Window
         OrderPositionNote.IsVisible = ModeClientRadio.IsChecked == true && OrderAutoRadio.IsChecked == true;
     }
 
-    /// <summary>Known characters that aren't in the order yet: the logged-in ones first (in client order), then the rest A-Z.</summary>
+    /// <summary>Known characters that aren't in the order yet: the logged-in ones first (in client order), then the rest A-Z.
+    /// The remembered slot map is deliberately not a source here: it holds slot → character guesses that go stale
+    /// (and used to fill this list with junk titles).</summary>
     private List<string> PendingOrderCharacters()
     {
         var cmp = StringComparer.OrdinalIgnoreCase;
         var order = _work.ClientOrder;
         var others = _work.AllGroupCharacters()
             .Concat(_work.Characters.Keys.Where(AppSettings.IsCharacterKey))
-            .Concat(_work.SlotCharacters.Values.Where(v => !string.IsNullOrWhiteSpace(v)))
             .Except(_runningList, cmp)
             .Distinct(cmp)
             .OrderBy(n => n, cmp);
@@ -2972,9 +2977,18 @@ public partial class SettingsWindow : Window
             var target = await UpdateService.CheckRollbackAsync();
             if (target is null) { Dialogs.Info(this, "There's no older release to roll back to."); return; }
             string which = target.IsYourPrevious ? "the version you had before your last update" : "the previous release";
-            if (await Dialogs.AskAsync(this, "Roll back",
-                    $"Install v{target.Version} and restart?\n\nEVE-IW-Preview goes back to {which}. You can update again at any time.",
-                    "Roll back", "Cancel") != 0) return;
+            // The remembered version may be unusable (deleted release, or one that shipped without a Setup):
+            // say what will actually be installed instead of letting the user assume they get their old one.
+            string note = "";
+            if (!target.IsYourPrevious)
+            {
+                string? remembered = UpdateService.RememberedPrevious();
+                if (remembered is not null && !remembered.Equals(target.Version, StringComparison.OrdinalIgnoreCase))
+                    note = $"\n\nv{remembered} isn't available to return to, so this installs v{target.Version} instead.";
+            }
+            string question = $"Install v{target.Version} and restart?\n\nEVE-IW-Preview goes back to {which}." +
+                             note + " You can update again at any time.";
+            if (await Dialogs.AskAsync(this, "Roll back", question, "Roll back", "Cancel") != 0) return;
             button.Content = "Rolling back...";
             var (started, message) = await UpdateService.RollbackOnDemandAsync();
             if (!started) { Dialogs.Info(this, message); return; }
@@ -3085,6 +3099,7 @@ public partial class SettingsWindow : Window
             {
                 bool match = query.Length >= 2 && TextOf(card).Contains(query, StringComparison.OrdinalIgnoreCase);
                 if (card is TemplatedControl styled) styled.BorderBrush = match ? accent : normal;
+                else if (card is Border panel) panel.BorderBrush = match ? accent : normal;   // Border cards aren't TemplatedControls, so they need the outline set directly
                 if (match) ExpandCard(card);                  // a collapsed section that matches opens so the match can be seen
                 if (match && firstCard is null)
                 {
@@ -3328,10 +3343,7 @@ public partial class SettingsWindow : Window
             CacheUsagePercent = ParseOr(MemCachePercentBox.Text, 50, 99, old.CacheUsagePercent),
             CacheMinStandbyMb = 1024,
             CacheAggressive = MemCheck("MemCacheAggressiveBox").IsChecked == true,
-            // fixed: EVE clients, the program in front and programs under 30 MB are never trimmed; there is no never-trim list or per-program limit
-            SkipEveClients = true,
-            EveIdleTrim = false,
-            EveIdleMinutes = old.EveIdleMinutes,
+            // fixed: programs under 30 MB are never trimmed; there is no never-trim list or per-program limit
             MinTrimMb = 30,
             UseProgramLimits = false,
             ProgramLimits = "",
@@ -3348,10 +3360,12 @@ public partial class SettingsWindow : Window
         if (!s.IsValid)
         {
             MemUsageText.Text = "Couldn't read the memory use.";
+            _memPercent = -1;
+            MemPercent.Text = "";
             return;
         }
 
-        MemUsageText.Text = $"Memory in use:  {Mb(s.UsedPhys)} of {Mb(s.TotalPhys)}   ({s.LoadPercent}%)";
+        MemUsageText.Text = $"Memory in use:  {Mb(s.UsedPhys)} of {Mb(s.TotalPhys)}";
         MemCommitText.Text = $"Committed:  {Mb(s.UsedCommit)} of {Mb(s.TotalCommit)}   ({s.CommitPercent}%)";
 
         var st = _manager.MemoryStats;
@@ -3418,12 +3432,13 @@ public partial class SettingsWindow : Window
             "Holds data (size not measured)";
     }
 
-    private int _memPercent;
+    private int _memPercent = -1;
 
     private void UpdateMemoryBar()
     {
         double room = Math.Max(0, MemTrack.Bounds.Width - 2);
         MemFill.Width = room * Math.Clamp(_memPercent, 0, 100) / 100.0;
+        MemPercent.Text = _memPercent >= 0 ? _memPercent + "%" : "";
     }
 
     private async void MemTrim_Click(object sender, RoutedEventArgs e)
@@ -3844,7 +3859,8 @@ public partial class SettingsWindow : Window
         ("regroup", "Fleet regroup", "Your fleet is regrouping."),
         ("fleet-invite", "Fleet invite", "You were invited to a fleet."),
         ("conversation", "Conversation request", "Someone wants to start a chat."),
-        ("intel", "Intel report nearby", "A chat intel report within the jump range below, close to one of your characters.")
+        ("intel", "Intel report nearby", "A chat intel report within the jump range below, close to one of your characters."),
+        ("killmail", "Kill nearby", "A kill in a system within the jump range set on the intel alert above, close to one of your characters. Every kill counts - blue and NPC losses too.")
     };
 
     private static bool GetWatch(AppSettings s, string kind) => kind switch
@@ -3862,6 +3878,7 @@ public partial class SettingsWindow : Window
         "fleet-invite" => s.LogWatchFleetInvite,
         "conversation" => s.LogWatchConversationInvite,
         "intel" => s.LogWatchIntel,
+        "killmail" => s.LogWatchKillmail,
         _ => true
     };
 
@@ -3882,6 +3899,7 @@ public partial class SettingsWindow : Window
             case "fleet-invite": s.LogWatchFleetInvite = on; break;
             case "conversation": s.LogWatchConversationInvite = on; break;
             case "intel": s.LogWatchIntel = on; break;
+            case "killmail": s.LogWatchKillmail = on; break;
         }
     }
 

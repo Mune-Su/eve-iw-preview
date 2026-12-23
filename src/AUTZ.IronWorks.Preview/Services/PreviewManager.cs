@@ -17,6 +17,7 @@ using Avalonia.VisualTree;
 using AUTZ.IronWorks.Preview.Core;
 using AUTZ.IronWorks.Preview.Models;
 using AUTZ.IronWorks.Preview.Views;
+using Hisa.Core.Models;
 
 namespace AUTZ.IronWorks.Preview.Services;
 
@@ -64,6 +65,10 @@ public sealed class PreviewManager : IDisposable
     private IntelLogFeed? _intelFeed;                 // the same chat channels the scanner reads
     private long _intelSerial;                         // rows already looked at by the alert
     private string _lastIntelSystem = "";             // the system of the last report: a system-less "clr" clears this one
+    private MapReportFeed? _killFeed;                 // zKillboard kills for the killmail alert (only while it is on)
+    private bool _killPolling;                        // one kill poll at a time
+    private bool _killBaseline;                       // false until the kills already on the board have been recorded as history
+    private readonly HashSet<string> _knownKills = new();  // kill ReportIds already looked at
     private readonly Dictionary<nint, DateTime> _alertUntil = new();
     private readonly DispatcherTimer _scanTimer = new();
     private readonly DispatcherTimer _hideTimer = new();
@@ -188,11 +193,9 @@ public sealed class PreviewManager : IDisposable
     {
         _settings = settings;
         _state = state;
-        // the never-trim list, the EVE idle option, the smallest-program size and per-program limits were removed from Settings:
-        // an older app.json must not keep applying them where they can't be seen
+        // the never-trim list, the EVE skip and idle options, the smallest-program size and per-program limits
+        // were removed from Settings: an older app.json must not keep applying them where they can't be seen
         var memory = _state.Memory;
-        memory.SkipEveClients = true;
-        memory.EveIdleTrim = false;
         memory.MinTrimMb = 30;
         memory.UseProgramLimits = false;
         memory.ProgramLimits = "";
@@ -217,6 +220,7 @@ public sealed class PreviewManager : IDisposable
         };
         _alertTimer.Tick += (_, _) => OnAlertTick();
         _intelTimer.Tick += (_, _) => IntelTick();
+        _intelTimer.Tick += (_, _) => KillmailTick();
         _intelTimer.Start();
         _displayTimer.Tick += (_, _) =>
         {
@@ -335,6 +339,7 @@ public sealed class PreviewManager : IDisposable
         _watcher.WatchProcesses(_eve.ClientProcessIds);       // title changes are only watched inside the EVE processes
         _allClients = found;
         RememberClientLabels(found);
+        PruneRememberedSlots(found);
         if (!_state.SwitcherEnabled)
         {
             // everything the switcher actually does stays off: no layout, no popups, no hotkeys. Keep the pace up
@@ -421,6 +426,22 @@ public sealed class PreviewManager : IDisposable
 
         FollowForeground();
         UpdateScanInterval();
+    }
+
+    /// <summary>The remembered slot → character map is trimmed back to characters still worth remembering, so
+    /// stale guesses (a window titled "EVE - Excel", a "Test Client", a duplicate of another slot) never pile up
+    /// in the profile or in the client order card. Saved only when something was actually removed.</summary>
+    private void PruneRememberedSlots(IReadOnlyList<EveClientWindow> open)
+    {
+        try
+        {
+            var running = open.Where(c => !c.IsLoginScreen).Select(c => c.CharacterName)
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (!_settings.PruneSlotCharacters(running)) return;
+            Persist(s => s.PruneSlotCharacters(running));
+            Log.Debug("ORDER", "stale remembered slot entries removed");
+        }
+        catch (Exception ex) { Log.Debug("ORDER", "slot prune failed: " + ex.GetType().Name); }
     }
 
     private static bool SameClients(IReadOnlyList<EveClientWindow> a, IReadOnlyList<EveClientWindow> b)
@@ -760,7 +781,7 @@ public sealed class PreviewManager : IDisposable
         bool login = window.Client.IsLoginScreen;
         var c = login ? null : _settings.TryGetCharacter(window.Client.CharacterName);
 
-        string text = login ? $"Login screen {meta.Slot}" : window.Client.CharacterName;
+        string text = login ? $"Client {meta.Slot}" : window.Client.CharacterName;
         if (c is not null && !string.IsNullOrWhiteSpace(c.Label)) text = c.Label.Trim();
         if (!login && _settings.ShowSystemName && _systems.TryGetValue(window.Client.CharacterName, out var system))
             text += "  ·  " + system;
@@ -1461,35 +1482,14 @@ public sealed class PreviewManager : IDisposable
     }
 
     /// <summary>What a trim may touch right now. Call on the UI thread.</summary>
-    private TrimScope NewScope(MemoryCleanerSettings m, IReadOnlySet<string>? only = null, bool explicitNames = false, bool honourNeverList = true)
+    private static TrimScope NewScope(IReadOnlySet<string>? only = null, bool explicitNames = false, bool honourNeverList = true)
     {
-        NativeMethods.GetWindowThreadProcessId(NativeMethods.GetForegroundWindow(), out uint foreground);
         return new TrimScope
         {
-            ForegroundPid = foreground,
-            EvePids = new HashSet<uint>(_eve.ClientProcessIds),
-            EveIdlePids = IdleEvePids(m),
             OnlyNames = only,
             Explicit = explicitNames,
             HonourNeverList = honourNeverList
         };
-    }
-
-    /// <summary>The EVE clients that are in the background and have not been in front for the idle time (never the one you are in).</summary>
-    private HashSet<uint> IdleEvePids(MemoryCleanerSettings m)
-    {
-        var pids = new HashSet<uint>();
-        if (!m.EveIdleTrim) return pids;
-        var limit = TimeSpan.FromMinutes(Math.Max(1, m.EveIdleMinutes));
-        var now = DateTime.UtcNow;
-        foreach (var client in _clients)
-        {
-            if (client.Handle == _activeClient || client.Handle == _pendingTarget) continue;
-            if (!_lastActiveAt.TryGetValue(client.Handle, out var at) || now - at < limit) continue;
-            NativeMethods.GetWindowThreadProcessId(client.Handle, out uint pid);
-            if (pid != 0) pids.Add(pid);
-        }
-        return pids;
     }
 
     /// <summary>Memory use is over the limit: trim the biggest programs first, one at a time, until it is back under.</summary>
@@ -1498,7 +1498,7 @@ public sealed class PreviewManager : IDisposable
         var now = DateTime.UtcNow;
         foreach (var key in _pidTrimmedAt.Where(x => now - x.Value > ThresholdCooldown).Select(x => x.Key).ToList()) _pidTrimmedAt.Remove(key);
 
-        var scope = NewScope(settings);
+        var scope = NewScope();
         scope.CoolingPids = new HashSet<int>(_pidTrimmedAt.Keys);
         scope.StopBelowPercent = settings.TrimUsagePercent;
         var result = await RunLow(() => MemoryCleaner.TrimWorkingSets(settings, scope));
@@ -1512,7 +1512,7 @@ public sealed class PreviewManager : IDisposable
     /// <summary>Trims the working set of the running programs (see MemoryCleaner). Used by the button and by the automatic options.</summary>
     public async Task<CleanResult> TrimNowAsync(MemoryCleanerSettings settings)
     {
-        var scope = NewScope(settings);
+        var scope = NewScope();
         var result = await RunLow(() => MemoryCleaner.TrimWorkingSets(settings, scope));
         LearnTrimRatio(result);
         RememberMemoryResult(result);
@@ -1530,7 +1530,7 @@ public sealed class PreviewManager : IDisposable
     /// <summary>What Trim Programs would reach right now: the memory held by the programs it would trim (nothing is trimmed).</summary>
     public async Task<TrimEstimate> EstimateTrimAsync(MemoryCleanerSettings settings)
     {
-        var scope = NewScope(settings);
+        var scope = NewScope();
         var result = await RunLow(() => MemoryCleaner.TrimWorkingSets(settings, scope, dryRun: true));
         return new TrimEstimate(result.TrimmedBytes, result.Count, _trimRatio);
     }
@@ -1541,7 +1541,7 @@ public sealed class PreviewManager : IDisposable
     /// <summary>Trims one program (the Trim button next to it in Top Programs): its size and the never-trim list don't matter.</summary>
     public async Task<CleanResult> TrimProgramAsync(string name, MemoryCleanerSettings settings)
     {
-        var scope = NewScope(settings, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { name }, explicitNames: true, honourNeverList: false);
+        var scope = NewScope(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { name }, explicitNames: true, honourNeverList: false);
         var result = await RunLow(() => MemoryCleaner.TrimWorkingSets(settings, scope));
         RememberMemoryResult(result);
         return result;
@@ -1558,7 +1558,7 @@ public sealed class PreviewManager : IDisposable
             over.Add(pair.Key);
         }
         if (over.Count == 0) return null;
-        var scope = NewScope(settings, over, explicitNames: true);       // the never-trim list still wins
+        var scope = NewScope(over, explicitNames: true);       // the never-trim list still wins
         var result = await RunLow(() => MemoryCleaner.TrimWorkingSets(settings, scope));
         RememberMemoryResult(result);
         return result;
@@ -2540,22 +2540,8 @@ public sealed class PreviewManager : IDisposable
         _lastIntelSystem = system;
 
         int max = Math.Clamp(_settings.IntelAlertMaxJumps, 0, 25);
-        var homes = new List<(EveClientWindow Client, string System)>();
-        foreach (var client in _clients)
-        {
-            if (client.IsLoginScreen) continue;
-            if (_systems.TryGetValue(client.CharacterName, out string? at) && at is not null) homes.Add((client, at));
-        }
-        if (homes.Count == 0) return;                       // no position is known: never guess where you are
-
-        int best = -1;
-        EveClientWindow? near = null;
-        foreach (var home in homes)
-        {
-            int jumps = JumpsFrom(system, home.System, max);
-            if (jumps >= 0 && (best < 0 || jumps < best)) { best = jumps; near = home.Client; }
-        }
-        if (best < 0 || near is null) return;               // out of range, or a system the map doesn't know
+        var (best, near) = NearestTo(system, max);
+        if (best < 0 || near is null) return;               // no known position, out of range, or a system the map doesn't know
 
         var now = DateTime.UtcNow;
         string cooldownKey = "intel|" + system.ToLowerInvariant();
@@ -2571,6 +2557,95 @@ public sealed class PreviewManager : IDisposable
         Log.Debug("INTEL", $"'{row.Channel}' report for '{system}' shown ({distance})");
         _alertHex = _settings.NotifyBorderHex;
         Deliver(_settings, $"{near.CharacterName}: intel {system} ({distance})", near.Handle, "intel");
+    }
+
+    /// <summary>The logged-in character nearest to the given system and how many gates away it is, using the
+    /// intel jump range (and the Ansiblex bridges when they count). (-1, null) = no known position, out of
+    /// range, or a system the map doesn't know.</summary>
+    private (int Jumps, EveClientWindow? Client) NearestTo(string system, int max)
+    {
+        var homes = new List<(EveClientWindow Client, string System)>();
+        foreach (var client in _clients)
+        {
+            if (client.IsLoginScreen) continue;
+            if (_systems.TryGetValue(client.CharacterName, out string? at) && at is not null) homes.Add((client, at));
+        }
+        if (homes.Count == 0) return (-1, null);            // no position is known: never guess where you are
+
+        int best = -1;
+        EveClientWindow? near = null;
+        foreach (var home in homes)
+        {
+            int jumps = JumpsFrom(system, home.System, max);
+            if (jumps >= 0 && (best < 0 || jumps < best)) { best = jumps; near = home.Client; }
+        }
+        return (best, near);
+    }
+
+    /// <summary>zKillboard kills within the intel jump range raise an alert: every kill in range, blue and NPC
+    /// losses included. Polls only while the alert is on (the feed answers at most every 6 s); the first run
+    /// records the kills already on the board as history, so switching it on never fires a burst of old kills.</summary>
+    private async void KillmailTick()
+    {
+        if (_killPolling) return;
+        if (!_settings.NotificationsEnabled || !_settings.LogWatchKillmail)
+        {
+            if (_killFeed is not null || _killBaseline)
+            {
+                _killFeed = null;                           // next switch-on starts from a fresh feed and baseline
+                _killBaseline = false;
+                _knownKills.Clear();
+                Log.Debug("KILLMAIL", "alert off: kills are no longer watched");
+            }
+            return;
+        }
+        _killPolling = true;
+        try
+        {
+            _killFeed ??= new MapReportFeed();
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            var kills = await _killFeed.KillsAsync(cts.Token);
+
+            var fresh = new List<(long SystemId, IntelMapHoverKillmail Kill)>();
+            foreach (var (systemId, list) in kills)
+                foreach (var kill in list)
+                    if (_killBaseline && !_knownKills.Contains(kill.ReportId)) fresh.Add((systemId, kill));
+            _knownKills.Clear();                            // kills older than the feed's 15 minutes age out here too
+            foreach (var list in kills.Values)
+                foreach (var kill in list) _knownKills.Add(kill.ReportId);
+            _killBaseline = true;
+
+            foreach (var (systemId, kill) in fresh) HandleKillmail(systemId, kill);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { Log.Debug("KILLMAIL", "poll failed: " + ex.GetType().Name); }
+        finally { _killPolling = false; }
+    }
+
+    /// <summary>One new kill from zKillboard: in range of a logged-in character, it is shown like an intel report.</summary>
+    private void HandleKillmail(long systemId, IntelMapHoverKillmail kill)
+    {
+        if (systemId > int.MaxValue || !UniverseData.SystemsById.TryGetValue((int)systemId, out var node)) return;
+        string system = node.Name;
+
+        int max = Math.Clamp(_settings.IntelAlertMaxJumps, 0, 25);
+        var (best, near) = NearestTo(system, max);
+        if (best < 0 || near is null) return;               // no known position, out of range, or a system the map doesn't know
+
+        var now = DateTime.UtcNow;
+        string cooldownKey = "killmail|" + system.ToLowerInvariant();
+        int cooldown = _settings.CooldownFor("killmail");
+        if (_lastNotified.TryGetValue(cooldownKey, out var last) && (now - last).TotalSeconds < cooldown)
+        {
+            Log.Debug("KILLMAIL", $"'{system}' kill not shown: cooldown ({cooldown} s)");
+            return;
+        }
+        _lastNotified[cooldownKey] = now;
+
+        string distance = best == 0 ? "in your system" : $"{best} jump{(best == 1 ? "" : "s")} away";
+        Log.Debug("KILLMAIL", $"'{system}' kill shown ({distance}): {kill.VictimName} lost {kill.VictimShipDisplayName}");
+        _alertHex = _settings.NotifyBorderHex;
+        Deliver(_settings, $"{near.CharacterName}: kill in {system} ({distance}) - {kill.VictimName}, {kill.VictimShipDisplayName}", near.Handle, "killmail");
     }
 
     /// <summary>Stargate jumps (and, when they are counted, Ansiblex hops) from the reported system to the one
@@ -2634,6 +2709,7 @@ public sealed class PreviewManager : IDisposable
         "cloak-failed" => "cloak failed",
         "fleet-invite" => "fleet invite",
         "intel" => "intel report nearby",
+        "killmail" => "kill nearby",
         _ => "alert"
     };
 
@@ -2893,7 +2969,7 @@ public sealed class PreviewManager : IDisposable
             if (c.IsLoginScreen)
             {
                 login++;
-                text = _state.ClientLabels.TryGetValue(key, out var name) ? name + " (login screen)" : $"Login screen {login}";
+                text = _state.ClientLabels.TryGetValue(key, out var name) ? name + " (login screen)" : $"Client {login}";
             }
             else text = c.CharacterName;
             if (key.Length == 0)

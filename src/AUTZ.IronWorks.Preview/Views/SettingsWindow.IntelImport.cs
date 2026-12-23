@@ -121,7 +121,7 @@ public partial class SettingsWindow
             Background = IronTheme.Input, Margin = new Thickness(0, 0, 0, 10),
             Child = new ScrollViewer { MaxHeight = 200, Content = _coRows, Padding = new Thickness(8, 4) }
         });
-        return new Expander { Header = "COALITION ALLIANCES", Classes = { "card" }, IsExpanded = false, Content = body };
+        return new Expander { Header = "COALITION ALLIANCES", Classes = { "card" }, IsExpanded = true, Content = body };
     }
 
     private void LoadCoalition()

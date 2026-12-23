@@ -1,8 +1,3 @@
-preview
-
-
-
-
 param([switch]$AllowDeletes)
 $ErrorActionPreference = 'Stop'
 

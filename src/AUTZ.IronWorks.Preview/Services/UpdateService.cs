@@ -331,6 +331,9 @@ internal static class UpdateService
         catch { return null; }
     }
 
+    /// <summary>The same version as a string for the roll-back confirm dialog, or null when it isn't known.</summary>
+    public static string? RememberedPrevious() => RememberedPreviousVersion()?.ToString();
+
     /// <summary>What "Roll back" would install: the version, and whether it is the one you were on before your
     /// last update (true) or just the newest older release (false: nothing was remembered, or it can't be fetched).</summary>
     public sealed record RollbackTarget(string Version, bool IsYourPrevious);
