@@ -270,6 +270,34 @@ internal static class EveSettingsService
         }
     }
 
+    /// <summary>Removes an account's settings file (core_user_&lt;id&gt;.dat) completely, with every backup of it -
+    /// the account half of "remove this account". Nothing else on disk belongs to the account: the characters'
+    /// own files go through <see cref="DeleteCharacterFile"/>. The caller must have checked that no EVE client
+    /// is running (EVE rewrites these files at logout).</summary>
+    public static CopyResult DeleteUserFile(ProfileFolder folder, long accountId)
+    {
+        try
+        {
+            string path = Path.Combine(folder.Path, UserPrefix + accountId + ".dat");
+            bool hadFile = File.Exists(path);
+            if (hadFile) File.Delete(path);
+            int purged = 0;                                     // backups of a removed account go too
+            foreach (string old in SafeFiles(BackupFolder, UserPrefix + accountId + "_*.dat"))
+            {
+                TryDelete(old);
+                if (!File.Exists(old)) purged++;
+            }
+            if (!hadFile && purged == 0) return new CopyResult(accountId, false, "no account file in this folder");
+            Log.Debug("EVEUI", $"account settings file removed for good: {accountId} (file: {hadFile}, backups: {purged})");
+            return new CopyResult(accountId, true, "deleted");
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"EVE account settings delete for {accountId} failed: {ex.Message}");
+            return new CopyResult(accountId, false, ex.Message);
+        }
+    }
+
     /// <summary>The private account code the app already uses for a running client (ClientDiagnostics reads it from
     /// the launcher's LauncherData argument, which is base64 of "eve-online:tranquility::&lt;account id&gt;:").
     /// Recomputed here from the core_user file name so an account can be matched to the character it last showed

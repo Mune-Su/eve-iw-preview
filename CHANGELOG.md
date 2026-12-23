@@ -1,5 +1,13 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.34
+- Configuration > EVE UI is one Character Sorter now: the sort board, the copy buttons and the remove buttons sit together in a single card, and Backups has its own card below it that starts collapsed.
+- Copying is a two-step flow: click a character to ring it, press Copy From, click the characters to copy to (they light up), then press Copy To. Cancel backs out at any time without copying anything; the usual choice popup and confirm still follow.
+- Characters can now be positioned inside their own account column: drop a chip between two others and it stays exactly where you drop it.
+- The unsorted pool and the Backups list have a filter box (type a character's name) and an A-Z / Z-A sort toggle, like an Excel filter. The pool and the account columns scroll on their own, and the account columns fill the width of the window.
+- New buttons: Remove characters (removes every selected character's settings file) and Remove account (removes the settings of every character sorted under it plus the account's own file). The confirmation spells out that it deletes files only, backups included, and that CCP creates brand-new files the next time they log in - the same as for a new character.
+- Removed the separate Copy Settings and Remove a Character's File cards; everything they did is on the sorter (the copy popup still asks character and/or account settings).
+- The grey helper texts under the options are gone from the settings pages - the controls speak for themselves now (About keeps its short summary).
 ## v0.20.33
 - Settings cards open expanded now, so a page shows its options straight away. Cards you closed before stay as you left them.
 - Clients, Diagnostics and Admin are single boxes that can't be collapsed any more, so a page can never end up empty. Diagnostics combines Files and Logs into one card.

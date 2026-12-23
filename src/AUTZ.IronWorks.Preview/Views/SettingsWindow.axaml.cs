@@ -135,29 +135,48 @@ public partial class SettingsWindow : Window
     private IReadOnlyList<EveSettingsService.ProfileFolder> _eveFolders = Array.Empty<EveSettingsService.ProfileFolder>();
     private IReadOnlyList<EveSettingsService.CharFile> _eveFiles = Array.Empty<EveSettingsService.CharFile>();
     private IReadOnlyList<EveSettingsService.UserFile> _eveAccounts = Array.Empty<EveSettingsService.UserFile>();
-    private readonly List<(long CharId, CheckBox Box, SelectableTextBlock Label)> _eveTargets = new();
     private readonly Dictionary<string, long> _eveIds = new(StringComparer.OrdinalIgnoreCase);      // character name -> id (ESI)
     private readonly Dictionary<long, string> _eveNames = new();                                   // the other way round, for labels
     private bool _eveIdsDone;                   // true once the ESI lookup has come back (known names or not)
     private bool _forceEveNameLookup;           // Refresh: ask ESI about every id once, even the names already stored (a rename)
     // the account sort board: which account each character settings file here is sorted under (0 = the unsorted
-    // pool), the chips showing them and the drop zones they sit in - drag a chip between zones, every drop saves
+    // pool), the chips showing them and the columns they sit in - drag a chip between columns (and within one),
+    // every drop saves
     private readonly Dictionary<long, long> _eveAssign = new();          // character id -> account id
-    private readonly List<(long CharId, TextBlock Label)> _eveSortChips = new();
+    private readonly Dictionary<long, List<long>> _eveOrder = new();     // account id -> its chips, top to bottom
+    private readonly List<(long CharId, TextBlock Label, Border Chip)> _eveSortChips = new();
     private readonly List<EveSortZone> _eveSortZones = new();
     private Point _dragFrom;                       // where a chip drag started (distance threshold for a drag)
+    private bool _dragMoved;                       // the pointer crossed the threshold: this is a drag, not a click
     private bool _eveDragging;                     // one drag at a time: no second DoDragDrop from the same press
-    private double _eveZoneWidthSeen;              // the width the board was last drawn at: a resize redraws it
-    private double _eveTargetWidthSeen;            // same for the Copy To list
+    private double _eveColWidthSeen;               // the width the account columns were last drawn at: a resize redraws them
+    // selection and the copy flow: rings = selected characters, highlights = copy targets, the account heading
+    // selected for Remove account. Rings and the account are mutually exclusive so the two Remove buttons
+    // never disagree about what they act on; Copy From -> Copy To is a mode with Cancel to leave it.
+    private readonly HashSet<long> _eveRings = new();
+    private readonly HashSet<long> _eveHighlights = new();
+    private long _eveSourceId;                     // the last ringed character: the one a copy would start from
+    private bool _eveTargetMode;                   // true between Copy From and Copy To/Cancel
+    private long _eveSelectedAccount;              // 0 = no account heading selected
+    // the pool's filter/sort view and the Backups list's filter/sort view (Excel-filter style)
+    private string _eveUnsortedFilter = "";
+    private bool _eveUnsortedAsc = true;
+    private string _eveBackupFilter = "";
+    private int _eveBackupSort;                    // 0 = newest first, 1 = A-Z, 2 = Z-A
 
-    /// <summary>One drop zone of the sort board: the account it stands for (0 = the unsorted pool), its border
-    /// (lit while a chip is dragged over it), the panel its chips sit in, and the hint shown when it's empty.</summary>
+    /// <summary>What a highlighted (copy target) chip looks like: the orange wash under the ring's solid border.</summary>
+    private static readonly IBrush EveHighlightBrush = new SolidColorBrush(Color.FromArgb(70, 0xF9, 0x73, 0x16));
+
+    /// <summary>One column of the sort board: the account it stands for (0 = the unsorted pool), its border
+    /// (lit while a chip is dragged over it, or while the account is selected), the panel its chips sit in,
+    /// its clickable heading and the hint shown when it's empty.</summary>
     private sealed class EveSortZone
     {
         public long AccountId;
         public Border Body = null!;
         public Panel Chips = null!;
         public TextBlock Hint = null!;
+        public TextBlock Header = null!;
     }
 
     /// <summary>The drag payload of a sort chip: its character id, carried through the whole drag in-process.
@@ -210,9 +229,13 @@ public partial class SettingsWindow : Window
         foreach (var box in FixedHotkeyBoxes()) box.TextChanged += () => OnHotkeyFieldChanged(box);
         PropertyChanged += (_, e) => { if (e.Property == WindowStateProperty) UpdateMemoryTimers(); };
         MemTrack.SizeChanged += (_, _) => UpdateMemoryBar();
-        // the sort board and the Copy To list re-flow into 3-4 columns whenever the card gets wider or narrower
-        EveSortList.SizeChanged += (_, _) => EveSortListResized();
-        EveTargetList.SizeChanged += (_, _) => EveTargetListResized();
+        // the sort board re-flows its account columns whenever the card gets wider or narrower; the pool on
+        // the left is a drop target of its own (dropping there takes a character off its account)
+        EveBoard.SizeChanged += (_, _) => EveBoardResized();
+        DragDrop.SetAllowDrop(EveUnsortedBox, true);
+        DragDrop.AddDragOverHandler(EveUnsortedBox, (_, e) => EveZoneDragOver(EveUnsortedBox, e));
+        DragDrop.AddDragLeaveHandler(EveUnsortedBox, (_, e) => EveZoneDragLeave(EveUnsortedBox, e));
+        DragDrop.AddDropHandler(EveUnsortedBox, (_, e) => EveZoneDrop(EveUnsortedBox, 0, e));
         LoadMemoryControls();
 
         foreach (var pair in _state.ProfileHotkeys) _profileHotkeys[pair.Key] = pair.Value;
@@ -300,7 +323,7 @@ public partial class SettingsWindow : Window
         _pages.Add(new PageDef("Hotkeys", PageHotkeys, new Control[] { CardCycling, CardHotkeyOptions, CardSlotKeys, CardCharActions, CardSkipped, CardProfileKeys, CardOtherKeys }));
         _pages.Add(new PageDef("Settings", NewPage("PageIntelSettings"), new Control[] { NewControl("CardIntelSettings") }.Concat(BuildIntelImportCards()).ToArray()));
         _pages.Add(new PageDef("Alerts", PageAlerts, new Control[] { CardNotifyMain, CardLogEvents, CardLogMain }));
-        _pages.Add(new PageDef("EVE UI", NewPage("PageEveUi"), new Control[] { NewControl("CardEveSort"), NewControl("CardEveProfiles"), NewControl("CardEveDelete") }));   // sorts accounts by hand, then copies or deletes EVE's own files
+        _pages.Add(new PageDef("EVE UI", NewPage("PageEveUi"), new Control[] { NewControl("CardEveSort"), NewControl("CardEveBackups") }));   // sorts accounts by hand, then copies or removes EVE's own files
         _pages.Add(new PageDef("Performance", PageMemory, new Control[] { CardMemoryNow, CardMemoryTop }));
         _pages.Add(new PageDef("Diagnostics", PageDiagnostics, new Control[] { CardDiagnostics }));
         if (AdminAccess.IsOwner) _pages.Add(new PageDef("Admin", PageAdmin, new Control[] { NewControl("CardOwnerTrace") }));
@@ -1532,10 +1555,6 @@ public partial class SettingsWindow : Window
             _scanBoxes.Add((name, box));
         }
 
-        ScanNote.Text = found.Count == 0
-            ? "No logged-in clients were found. Log a character in (a client still on the login screen has no name yet) and scan again."
-            : $"Found {found.Count} logged-in client(s). Tick the ones to add.";
-
         // refresh the "(logged in)" markers on the lists
         CommitCurrentQuietly();
         RebuildCharacterLists();
@@ -2050,20 +2069,18 @@ public partial class SettingsWindow : Window
         {
             _eveFiles = Array.Empty<EveSettingsService.CharFile>();
             _eveAccounts = Array.Empty<EveSettingsService.UserFile>();
-            EveSourceBox.ItemsSource = null;
-            EveTargetList.Children.Clear();
-            _eveTargets.Clear();
-            EveSortList.Children.Clear();
+            EveAccountCols.Children.Clear();
+            EveUnsortedChips.Children.Clear();
             _eveAssign.Clear();
+            _eveOrder.Clear();
             _eveSortChips.Clear();
             _eveSortZones.Clear();
-            EveDeleteBox.ItemsSource = null;
+            ResetEveSelection();
             EveSortNote.Text = "";
             EveSortWarn.IsVisible = false;
             EveSortStatus.Text = "";
-            EveDeleteStatus.Text = "";
-            EveDeleteBtn.IsEnabled = false;
             EveStatusText.Text = "EVE's settings folder wasn't found - has EVE run on this PC?";
+            UpdateEveToolbar();
         }
         else if (EveFolderBox.SelectedIndex < 0) EveFolderBox.SelectedIndex = 0;   // fires EveFolder_Changed
         else LoadEveFolder();
@@ -2079,13 +2096,10 @@ public partial class SettingsWindow : Window
         var folder = _eveFolders[index];
         _eveFiles = EveSettingsService.ListCharacters(folder);
         _eveAccounts = EveSettingsService.ListAccounts(folder);
-        EveSourceBox.ItemsSource = _eveFiles.Select(EveSourceItem).ToList();
-        if (_eveFiles.Count > 0) EveSourceBox.SelectedIndex = 0;
         EveStatusText.Text = _eveFiles.Count == 0 ? "No character settings in this folder." : "";
         EveSortStatus.Text = "";
-        BuildEveTargets();
+        ResetEveSelection();                            // a new folder starts a fresh selection and copy flow
         BuildEveSort();
-        BuildEveDeleteList();
         _ = ResolveEveIdsAsync();                           // remembered account labels -> ids, for the pre-fill
         _ = ResolveEveNamesAsync(_eveFiles.Select(f => f.CharacterId).ToList());   // ids the store doesn't know yet
     }
@@ -2125,115 +2139,163 @@ public partial class SettingsWindow : Window
         return 0;
     }
 
-    /// <summary>Builds the account sort board: the saved sort seeds which account each character here belongs to,
-    /// then the zones and chips are drawn from that. Runs on every folder change and Refresh.</summary>
+    /// <summary>Builds the account sort board: the saved sort seeds which account each character here belongs to
+    /// (and the order of the chips inside each account), then the columns and chips are drawn from that. Runs on
+    /// every folder change and Refresh.</summary>
     private void BuildEveSort()
     {
         _eveAssign.Clear();
+        _eveOrder.Clear();
         if (_eveFiles.Count == 0)
         {
-            EveSortList.Children.Clear();
+            EveAccountCols.Children.Clear();
+            EveUnsortedChips.Children.Clear();
             _eveSortChips.Clear();
             _eveSortZones.Clear();
             EveSortNote.Text = "No character settings in this folder.";
+            UpdateEveToolbar();
             return;
         }
         var inFolder = _eveFiles.Select(f => f.CharacterId).ToHashSet();
         foreach (var pair in _state.EveAccountMap)            // only this folder's characters land on this board;
             foreach (long id in pair.Value)                   // the rest of the saved map is carried through untouched
-                if (inFolder.Contains(id)) _eveAssign[id] = pair.Key;
-        BuildEveSortZones();
+                if (inFolder.Contains(id))
+                {
+                    _eveAssign[id] = pair.Key;
+                    if (!_eveOrder.TryGetValue(pair.Key, out var order)) _eveOrder[pair.Key] = order = new List<long>();
+                    if (!order.Contains(id)) order.Add(id);   // the saved list order is the order the chips are drawn in
+                }
+        BuildEveBoard();
         RefreshEveSortNote();
         ApplyEveSortPrefill();                             // only does anything once the character ids are known
     }
 
-    /// <summary>Zone width for the sort board: sized so four zones fit across the card when the window is
-    /// wide enough for them, three at the default width, and never so narrow that a chip loses its name.</summary>
-    private double EveZoneWidth()
+    /// <summary>Account column width: sized so as many columns as fit across the board are drawn (never narrower
+    /// than a chip needs to keep its name), recomputed whenever the board is resized.</summary>
+    private double EveAccountColWidth()
     {
-        double available = EveSortList.Bounds.Width;
+        double available = EveAccountCols.Bounds.Width;
         if (available <= 0) return 250;                // not laid out yet: the resize handler redraws once it is
-        return Math.Max(230, Math.Floor((available - 24) / 4));
+        int cols = Math.Max(1, (int)(available / 248));    // ~240 per column plus the 8px gap between them
+        return Math.Floor((available - 8 * cols) / cols);
     }
 
-    /// <summary>Same idea for the Copy To list: four targets across when there is room, three otherwise.</summary>
-    private double EveTargetWidth()
-    {
-        double available = EveTargetList.Bounds.Width;
-        if (available <= 0) return 210;
-        return Math.Max(190, Math.Floor((available - 24) / 4));
-    }
-
-    /// <summary>The board's width changed: redraw the zones at the column width that fits now. Only a width
+    /// <summary>The board's width changed: redraw the account columns at the width that fits now. Only a width
     /// change counts - redrawing changes the panel's height, and that must not feed back into a redraw.</summary>
-    private void EveSortListResized()
+    private void EveBoardResized()
     {
-        double width = EveZoneWidth();
-        if (Math.Abs(width - _eveZoneWidthSeen) < 1) return;
-        if (_eveFiles.Count > 0) BuildEveSortZones();
-        else _eveZoneWidthSeen = width;
+        double width = EveAccountColWidth();
+        if (Math.Abs(width - _eveColWidthSeen) < 1) return;
+        if (_eveFiles.Count > 0) BuildEveBoard();
+        else _eveColWidthSeen = width;
     }
 
-    /// <summary>Same for the Copy To list; its ticks survive a redraw because BuildEveTargets keeps them.</summary>
-    private void EveTargetListResized()
+    /// <summary>Draws the board: the unsorted pool on the left, then one column per core_user file in this
+    /// folder (in number order), then any account a character here is already sorted under whose file lives in
+    /// another profile folder. One chip per character settings file - the pool in its filter/sort view, the
+    /// account columns in their saved order. Rebuilt after every drop and whenever names arrive, so a chip is
+    /// always in the column its model says it is; the ring/highlight/selected-account visuals are re-applied
+    /// from state at the end.</summary>
+    private void BuildEveBoard()
     {
-        double width = EveTargetWidth();
-        if (Math.Abs(width - _eveTargetWidthSeen) < 1) return;
-        _eveTargetWidthSeen = width;
-        if (_eveFiles.Count > 0 && EveTargetList.Children.Count > 0) BuildEveTargets();
-    }
-
-    /// <summary>Draws the board: the unsorted pool first, then one drop zone per core_user file in this folder
-    /// (in number order), then any account a character here is already sorted under whose file lives in another
-    /// profile folder. One chip per character settings file, alphabetised inside its zone. Rebuilt after every
-    /// drop and whenever names arrive, so a chip is always in the zone its model says it is.</summary>
-    private void BuildEveSortZones()
-    {
-        EveSortList.Children.Clear();
+        EveUnsortedChips.Children.Clear();
+        EveAccountCols.Children.Clear();
         _eveSortZones.Clear();
         _eveSortChips.Clear();
-        if (_eveFiles.Count == 0) return;
-        _eveZoneWidthSeen = EveZoneWidth();
-        double zoneWidth = _eveZoneWidthSeen;
+        if (_eveFiles.Count == 0) { EvePoolHint.IsVisible = false; return; }
+        _eveColWidthSeen = EveAccountColWidth();
+        double colWidth = _eveColWidthSeen;
 
         var inFolder = _eveAccounts.Select(a => a.AccountId).ToHashSet();
-        var zoneIds = new List<long> { 0 };                  // 0 = the unsorted pool, always on top
-        zoneIds.AddRange(_eveAccounts.Select(a => a.AccountId).OrderBy(id => id));
-        zoneIds.AddRange(_eveAssign.Values.Where(id => id != 0 && !inFolder.Contains(id)).Distinct().OrderBy(id => id));
-        foreach (long id in zoneIds)
-        {
-            string header = id == 0 ? "NOT SORTED YET"
-                : inFolder.Contains(id) ? $"account {id}"
-                : $"account {id}  (not in this folder)";
-            EveMakeZone(id, header, zoneWidth);
-        }
+        var colIds = new List<long>();
+        colIds.AddRange(_eveAccounts.Select(a => a.AccountId).OrderBy(id => id));
+        colIds.AddRange(_eveAssign.Values.Where(id => id != 0 && !inFolder.Contains(id)).Distinct().OrderBy(id => id));
+        foreach (long id in colIds) EveMakeColumn(id, colWidth);
 
-        var byZone = _eveSortZones.ToDictionary(z => z.AccountId);
-        foreach (var file in _eveFiles.OrderBy(f => EveSortLabel(f.CharacterId), StringComparer.OrdinalIgnoreCase))
+        // the pool: this folder's unsorted characters, in the view's sort order, minus what the filter hides
+        var pool = _eveFiles
+            .Where(f => !_eveAssign.TryGetValue(f.CharacterId, out long account) || account == 0)
+            .ToList();
+        pool = _eveUnsortedAsc
+            ? pool.OrderBy(f => EveSortLabel(f.CharacterId), StringComparer.OrdinalIgnoreCase).ToList()
+            : pool.OrderByDescending(f => EveSortLabel(f.CharacterId), StringComparer.OrdinalIgnoreCase).ToList();
+        int shownPool = 0;
+        foreach (var file in pool)
         {
-            _eveAssign.TryGetValue(file.CharacterId, out long account);
-            var (chip, label) = EveMakeChip(file.CharacterId, zoneWidth);
-            byZone[account].Chips.Children.Add(chip);
-            _eveSortChips.Add((file.CharacterId, label));
+            if (_eveUnsortedFilter.Length > 0 &&
+                !EveSortLabel(file.CharacterId).Contains(_eveUnsortedFilter, StringComparison.OrdinalIgnoreCase)) continue;
+            var (chip, label) = EveMakeChip(file.CharacterId, colWidth);
+            EveUnsortedChips.Children.Add(chip);
+            _eveSortChips.Add((file.CharacterId, label, chip));
+            shownPool++;
+        }
+        EvePoolHint.IsVisible = pool.Count == 0 || shownPool == 0;
+        EvePoolHint.Text = pool.Count == 0
+            ? "drag a character here to take it off an account"
+            : "no character matches the filter";
+
+        // the account columns: their saved order first, then anything the model knows that the order doesn't
+        var byCol = _eveSortZones.ToDictionary(z => z.AccountId);
+        foreach (long id in colIds)
+        {
+            var zone = byCol[id];
+            var placed = new HashSet<long>();
+            if (_eveOrder.TryGetValue(id, out var order))
+                foreach (long cid in order)
+                    if (_eveAssign.TryGetValue(cid, out long a) && a == id && placed.Add(cid))
+                        EveAddChipTo(zone, cid, colWidth);
+            foreach (var file in _eveFiles
+                .Where(f => _eveAssign.TryGetValue(f.CharacterId, out long a) && a == id && !placed.Contains(f.CharacterId))
+                .OrderBy(f => EveSortLabel(f.CharacterId), StringComparer.OrdinalIgnoreCase))
+                EveAddChipTo(zone, file.CharacterId, colWidth);
         }
         foreach (var zone in _eveSortZones) zone.Hint.IsVisible = zone.Chips.Children.Count == 0;
+
+        ApplyEveSelectionVisuals();
+        UpdateEveToolbar();
     }
 
-    /// <summary>One drop zone: header, chip panel, empty-state hint, and the drag handlers that light it up while
-    /// a chip hovers and take the drop. The zone is added to the board as it is made.</summary>
-    private EveSortZone EveMakeZone(long accountId, string header, double width)
+    /// <summary>One chip added to one account column, tracked for name updates and selection visuals.</summary>
+    private void EveAddChipTo(EveSortZone zone, long charId, double width)
     {
+        var (chip, label) = EveMakeChip(charId, width);
+        zone.Chips.Children.Add(chip);
+        _eveSortChips.Add((charId, label, chip));
+    }
+
+    /// <summary>One column of the board: its clickable account heading (click = select that account for Remove
+    /// account), the single list of chips it holds, the empty-state hint, and the drag handlers that light it up
+    /// while a chip hovers and take the drop. The column is added to the board as it is made.</summary>
+    private EveSortZone EveMakeColumn(long accountId, double width)
+    {
+        string header = _eveAccounts.Any(a => a.AccountId == accountId) ? $"account {accountId}"
+            : $"account {accountId}  (not in this folder)";
         var hint = new TextBlock
         {
-            Text = accountId == 0 ? "drag a character here to take it off an account" : "drop characters here",
+            Text = "drop characters here",
             Foreground = IronTheme.Muted,
             IsVisible = false,
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(0, 2, 0, 2)
         };
-        var chips = new WrapPanel();
+        var chips = new StackPanel();
+        var head = new TextBlock
+        {
+            Text = header,
+            Foreground = IronTheme.Muted,
+            FontWeight = FontWeight.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(0, 0, 0, 6),
+            Cursor = new Cursor(StandardCursorType.Hand)
+        };
+        head.PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(head).Properties.IsLeftButtonPressed) return;
+            EveSelectAccount(accountId);
+            e.Handled = true;
+        };
         var stack = new StackPanel();
-        stack.Children.Add(new TextBlock { Text = header, Foreground = IronTheme.Muted, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) });
+        stack.Children.Add(head);
         stack.Children.Add(chips);
         stack.Children.Add(hint);
         var body = new Border
@@ -2244,22 +2306,23 @@ public partial class SettingsWindow : Window
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(6),
             Padding = new Thickness(10, 8, 10, 8),
-            Width = width,                              // fixed so the zones wrap into 3-4 columns instead of stacking
+            Width = width,                              // fixed so the columns wrap into as many as fit
             Margin = new Thickness(0, 0, 8, 8)
         };
         DragDrop.SetAllowDrop(body, true);
         DragDrop.AddDragOverHandler(body, (_, e) => EveZoneDragOver(body, e));
         DragDrop.AddDragLeaveHandler(body, (_, e) => EveZoneDragLeave(body, e));
         DragDrop.AddDropHandler(body, (_, e) => EveZoneDrop(body, accountId, e));
-        EveSortList.Children.Add(body);
-        var zone = new EveSortZone { AccountId = accountId, Body = body, Chips = chips, Hint = hint };
+        EveAccountCols.Children.Add(body);
+        var zone = new EveSortZone { AccountId = accountId, Body = body, Chips = chips, Hint = hint, Header = head };
         _eveSortZones.Add(zone);
         return zone;
     }
 
     /// <summary>One draggable character on the board: its name (the id only as the tooltip, or as the text when
-    /// no name is known yet), starting a drag once the pointer has moved far enough to be one.</summary>
-    private (Border Chip, TextBlock Label) EveMakeChip(long charId, double zoneWidth)
+    /// no name is known yet), starting a drag once the pointer has moved far enough to be one - and a click
+    /// (a press that never moved) selects it, or toggles it as a copy target while Copy To is pending.</summary>
+    private (Border Chip, TextBlock Label) EveMakeChip(long charId, double width)
     {
         string shown = EveSortLabel(charId);
         var label = new TextBlock
@@ -2267,7 +2330,7 @@ public partial class SettingsWindow : Window
             Text = shown,
             Foreground = IronTheme.Text,
             VerticalAlignment = VerticalAlignment.Center,
-            MaxWidth = Math.Max(80, zoneWidth - 40),      // a long name trims instead of bursting the zone
+            MaxWidth = Math.Max(80, width - 40),      // a long name trims instead of bursting the column
             TextTrimming = TextTrimming.CharacterEllipsis
         };
         // the id lives here, out of the text; the full name rides along so a trimmed chip can still be read
@@ -2285,13 +2348,18 @@ public partial class SettingsWindow : Window
         };
         chip.PointerPressed += (_, e) =>
         {
-            if (e.GetCurrentPoint(chip).Properties.IsLeftButtonPressed) _dragFrom = e.GetPosition(chip);
+            if (e.GetCurrentPoint(chip).Properties.IsLeftButtonPressed)
+            {
+                _dragFrom = e.GetPosition(chip);
+                _dragMoved = false;
+            }
         };
         chip.PointerMoved += async (_, e) =>
         {
             if (_eveDragging || !e.GetCurrentPoint(chip).Properties.IsLeftButtonPressed) return;
             var delta = e.GetPosition(chip) - _dragFrom;
             if (Math.Abs(delta.X) < 4 && Math.Abs(delta.Y) < 4) return;   // a click, not a drag
+            _dragMoved = true;
             _eveDragging = true;
             try
             {
@@ -2301,10 +2369,58 @@ public partial class SettingsWindow : Window
             }
             finally { _eveDragging = false; }
         };
+        chip.PointerReleased += (_, e) =>
+        {
+            if (e.InitialPressMouseButton != MouseButton.Left || _dragMoved || _eveDragging) return;
+            EveChipClicked(charId);
+        };
+        EveApplyChipVisual(chip, charId);
         return (chip, label);
     }
 
-    /// <summary>The chip being dragged is ours: allow the move, and light the zone up while it hovers.</summary>
+    /// <summary>What a chip looks like right now: an orange ring for a selected character, an orange wash for a
+    /// copy target, plain otherwise.</summary>
+    private void EveApplyChipVisual(Border chip, long charId)
+    {
+        if (_eveRings.Contains(charId))
+        {
+            chip.BorderBrush = IronTheme.Accent;
+            chip.BorderThickness = new Thickness(2);
+            chip.Background = IronTheme.Panel;
+        }
+        else if (_eveHighlights.Contains(charId))
+        {
+            chip.BorderBrush = IronTheme.Accent;
+            chip.BorderThickness = new Thickness(1);
+            chip.Background = EveHighlightBrush;
+        }
+        else
+        {
+            chip.BorderBrush = IronTheme.Line;
+            chip.BorderThickness = new Thickness(1);
+            chip.Background = IronTheme.Panel;
+        }
+    }
+
+    /// <summary>Re-applies the ring/highlight wash and the selected account's border after a rebuild, so the
+    /// selection survives every redraw of the board.</summary>
+    private void ApplyEveSelectionVisuals()
+    {
+        foreach (var (charId, _, chip) in _eveSortChips) EveApplyChipVisual(chip, charId);
+        foreach (var zone in _eveSortZones) ApplyEveColumnVisual(zone);
+    }
+
+    /// <summary>One column's border and heading: accent while its account is selected, plain otherwise. The
+    /// drag-over highlight borrows the same border and always falls back through here.</summary>
+    private void ApplyEveColumnVisual(EveSortZone zone)
+    {
+        bool selected = zone.AccountId != 0 && zone.AccountId == _eveSelectedAccount;
+        zone.Body.BorderBrush = selected ? IronTheme.Accent : IronTheme.Line;
+        zone.Body.BorderThickness = selected ? new Thickness(2) : new Thickness(1);
+        zone.Header.Foreground = selected ? IronTheme.Accent : IronTheme.Muted;
+    }
+
+    /// <summary>The chip being dragged is ours: allow the move, and light the column up while it hovers.</summary>
     private void EveZoneDragOver(Border body, DragEventArgs e)
     {
         bool ours = EveChipId(e.DataTransfer) != 0;
@@ -2313,37 +2429,80 @@ public partial class SettingsWindow : Window
         e.Handled = true;
     }
 
-    /// <summary>Unlight the zone - but only when the drag really left it. Moving onto one of its own children
+    /// <summary>Unlight the column - but only when the drag really left it. Moving onto one of its own children
     /// (a chip) raises a leave too, and that must not switch the highlight off.</summary>
     private void EveZoneDragLeave(Border body, DragEventArgs e)
     {
         var p = e.GetPosition(body);
-        if (p.X < 0 || p.Y < 0 || p.X > body.Bounds.Width || p.Y > body.Bounds.Height) body.BorderBrush = IronTheme.Line;
+        if (p.X < 0 || p.Y < 0 || p.X > body.Bounds.Width || p.Y > body.Bounds.Height) EveResetColumnBorder(body);
     }
 
-    /// <summary>A chip was dropped here: move that character to this account and save straight away. The board
-    /// rebuild is posted so the drop event finishes on the old visual tree first.</summary>
+    /// <summary>A chip was dropped here: move that character to this account - at the position it was dropped
+    /// at, so a chip can be reordered inside its own column too - and save straight away. The board rebuild is
+    /// posted so the drop event finishes on the old visual tree first.</summary>
     private void EveZoneDrop(Border body, long accountId, DragEventArgs e)
     {
-        body.BorderBrush = IronTheme.Line;
+        EveResetColumnBorder(body);
         long charId = EveChipId(e.DataTransfer);
         if (charId == 0) return;
         e.Handled = true;
-        Dispatcher.UIThread.Post(() => EveMoveChar(charId, accountId));
+        var zone = _eveSortZones.Find(z => z.Body == body);
+        Panel? chips = accountId == 0 ? EveUnsortedChips : zone?.Chips;
+        int index = chips is null ? -1 : EveInsertIndex(chips, e.GetPosition(chips), charId);
+        Dispatcher.UIThread.Post(() => EveMoveChar(charId, accountId, index));
+    }
+
+    /// <summary>Puts a column's border back to what it should be when nothing is dragging over it: accent when
+    /// its account is selected, plain otherwise.</summary>
+    private void EveResetColumnBorder(Border body)
+    {
+        var zone = _eveSortZones.Find(z => z.Body == body);
+        if (zone != null) ApplyEveColumnVisual(zone);
+        else body.BorderBrush = IronTheme.Line;             // the pool has no zone record
+    }
+
+    /// <summary>Where in a chip list a drop lands: the position of the first chip whose middle is below the
+    /// pointer. The dragged chip's own current position is compensated for, so dropping a chip back where it
+    /// already was - or just past itself - leaves it where it was.</summary>
+    private int EveInsertIndex(Panel chips, Point at, long charId)
+    {
+        int index = 0;
+        foreach (var child in chips.Children)
+        {
+            if (child.Bounds.Height <= 0) continue;
+            if (at.Y < child.Bounds.Y + child.Bounds.Height / 2) break;
+            index++;
+        }
+        foreach (var (id, _, chip) in _eveSortChips)
+        {
+            if (id != charId) continue;
+            int current = chips.Children.IndexOf(chip);
+            if (current >= 0 && index > current) index--;
+            break;
+        }
+        return index;
     }
 
     private static long EveChipId(IDataTransfer data) =>
         long.TryParse(data.TryGetValue(EveChipFormat), out long id) ? id : 0;
 
-    /// <summary>Moves a character to another account on the board (0 = back into the unsorted pool) and writes
-    /// the sort to disk immediately - the drop is the save, there is no Save button to remember. An over-3
-    /// account is saved too: the warning above stays up until the board is fixed by hand.</summary>
-    private void EveMoveChar(long charId, long accountId)
+    /// <summary>Moves a character to another account on the board (0 = back into the unsorted pool), keeps it
+    /// at the position it was dropped at inside the column, and writes the sort to disk immediately - the drop
+    /// is the save, there is no Save button to remember. An over-3 account is saved too: the warning above
+    /// stays up until the board is fixed by hand.</summary>
+    private void EveMoveChar(long charId, long accountId, int index = -1)
     {
+        foreach (var list in _eveOrder.Values) list.Remove(charId);
         if (accountId == 0) _eveAssign.Remove(charId);
-        else _eveAssign[charId] = accountId;
+        else
+        {
+            _eveAssign[charId] = accountId;
+            if (!_eveOrder.TryGetValue(accountId, out var list)) _eveOrder[accountId] = list = new List<long>();
+            if (index < 0 || index > list.Count) list.Add(charId);
+            else list.Insert(index, charId);
+        }
         var map = SaveEveSort();
-        BuildEveSortZones();
+        BuildEveBoard();
         RefreshEveSortNote();
         EveSortStatus.Text = $"Saved: {map.Values.Sum(v => v.Count)} character(s) sorted across {map.Count} account(s).";
         Log.Debug("EVEUI", $"account sort: {charId} -> {(accountId == 0 ? "not sorted yet" : "account " + accountId)}");
@@ -2351,16 +2510,23 @@ public partial class SettingsWindow : Window
 
     /// <summary>The sort as it stands: the saved map with this folder's board applied over it - what gets written
     /// to disk, and what the over-3 warning counts (characters sorted in other profile folders count against
-    /// their account too).</summary>
+    /// their account too). Inside an account the order is the visual order on the board.</summary>
     private Dictionary<long, List<long>> EveSortMap()
     {
         var shown = _eveAssign.Keys.ToHashSet();
         var map = _state.EveAccountMap.ToDictionary(p => p.Key, p => p.Value.Where(id => !shown.Contains(id)).ToList());
+        foreach (var (accountId, order) in _eveOrder)
+        {
+            if (accountId == 0) continue;
+            if (!map.TryGetValue(accountId, out var list)) map[accountId] = list = new List<long>();
+            foreach (long id in order)
+                if (_eveAssign.TryGetValue(id, out long a) && a == accountId && !list.Contains(id)) list.Add(id);
+        }
         foreach (var (charId, accountId) in _eveAssign)
         {
             if (accountId == 0) continue;                   // in the pool: sorted under no account
             if (!map.TryGetValue(accountId, out var list)) map[accountId] = list = new List<long>();
-            if (!list.Contains(charId)) list.Add(charId);
+            if (!list.Contains(charId)) list.Add(charId);    // defensive: an assignment the visual order doesn't know
         }
         foreach (long empty in map.Where(p => p.Value.Count == 0).Select(p => p.Key).ToList()) map.Remove(empty);
         return map;
@@ -2420,6 +2586,8 @@ public partial class SettingsWindow : Window
                 if (!_state.ClientLabels.TryGetValue(key, out var name) || string.IsNullOrEmpty(name)) continue;
                 if (EveIdOfName(name) != charId) continue;      // from the target list or the local name store
                 _eveAssign[charId] = account.AccountId;
+                if (!_eveOrder.TryGetValue(account.AccountId, out var order)) _eveOrder[account.AccountId] = order = new List<long>();
+                if (!order.Contains(charId)) order.Add(charId);
                 claimed.Add(charId);
                 perAccount[account.AccountId] = perAccount.GetValueOrDefault(account.AccountId) + 1;
                 changed = true;
@@ -2428,99 +2596,94 @@ public partial class SettingsWindow : Window
         }
         if (!changed) return;
         SaveEveSort();
-        BuildEveSortZones();
+        BuildEveBoard();
         RefreshEveSortNote();
         EveSortStatus.Text = "Filled in from what the app remembers - drag a chip elsewhere if one is wrong.";
     }
 
-    /// <summary>Copy To: every character that has a settings file in this folder except the one being copied from
-    /// - the same set the sort card works from, so a character is a target the moment its file exists, whether or
-    /// not this app has ever seen its client. Ticks survive a rebuild and a change of source. The list is grouped
-    /// by account (same headers as the sort board above it), so you can see at a glance who shares an account.</summary>
-    private void BuildEveTargets()
+    // ---------- selection and the copy flow ----------
+
+    /// <summary>Clears every selection and leaves the copy flow: what a folder change or a Refresh does, so a
+    /// half-finished flow never points at characters from another folder.</summary>
+    private void ResetEveSelection()
     {
-        long sourceId = EveSourceBox.SelectedIndex >= 0 && EveSourceBox.SelectedIndex < _eveFiles.Count
-            ? _eveFiles[EveSourceBox.SelectedIndex].CharacterId : 0;
-        var ticks = _eveTargets.Where(t => t.Box.IsChecked == true).Select(t => t.CharId).ToHashSet();
-        EveTargetList.Children.Clear();
-        _eveTargets.Clear();
-        _eveTargetWidthSeen = EveTargetWidth();
-        double width = _eveTargetWidthSeen;               // fixed so the ticks wrap into 3-4 columns
-        var rows = _eveFiles
-            .Where(f => f.CharacterId != sourceId)           // never a target of its own copy
-            .Select(f => (File: f, Name: EveNameOf(f.CharacterId)))
-            .ToList();
-
-        var charToAccount = new Dictionary<long, long>();
-        foreach (var (accountId, chars) in _state.EveAccountMap)
-            foreach (long id in chars) charToAccount[id] = accountId;
-
-        var accountIds = rows
-            .Where(r => charToAccount.ContainsKey(r.File.CharacterId))
-            .Select(r => charToAccount[r.File.CharacterId])
-            .Distinct()
-            .OrderBy(id => id)
-            .ToList();
-        foreach (long accountId in accountIds)
-        {
-            AddEveTargetGroup($"account {accountId}",
-                rows.Where(r => charToAccount.GetValueOrDefault(r.File.CharacterId) == accountId), width, ticks);
-        }
-        AddEveTargetGroup("NOT SORTED YET", rows.Where(r => !charToAccount.ContainsKey(r.File.CharacterId)), width, ticks);
-
-        EveNoTargetsText.IsVisible = _eveTargets.Count == 0;
-        UpdateEveTargetLabels();
+        _eveRings.Clear();
+        _eveHighlights.Clear();
+        _eveSourceId = 0;
+        _eveTargetMode = false;
+        _eveSelectedAccount = 0;
+        UpdateEveToolbar();
     }
 
-    /// <summary>One group in the Copy To list: a header, then its characters alphabetised - the same fixed
-    /// tick width as before, so the ticks still wrap into columns inside the group.</summary>
-    private void AddEveTargetGroup(string header, IEnumerable<(EveSettingsService.CharFile File, string Name)> rows,
-        double width, HashSet<long> ticks)
+    /// <summary>Leaves the copy flow: back to Copy From, the target highlights cleared. The rings stay - the
+    /// user put them there and they are also what Remove acts on.</summary>
+    private void EveExitTargetMode()
     {
-        var ordered = rows
-            .OrderBy(r => r.Name.Length > 0 ? r.Name : r.File.CharacterId.ToString(), StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        if (ordered.Count == 0) return;
-
-        EveTargetList.Children.Add(new SelectableTextBlock
-        {
-            Text = header,
-            Foreground = IronTheme.Muted,
-            FontWeight = FontWeight.SemiBold,
-            Margin = new Thickness(0, 8, 0, 4)
-        });
-
-        var panel = new WrapPanel { Orientation = Orientation.Horizontal };
-        foreach (var (file, name) in ordered)
-        {
-            string text = name.Length > 0 ? name : file.CharacterId.ToString();
-            var label = new SelectableTextBlock
-            {
-                Text = text,
-                Foreground = IronTheme.Text,
-                Margin = new Thickness(0, 0, 10, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                MaxWidth = Math.Max(80, width - 32),      // a long name trims instead of widening the column
-                TextTrimming = TextTrimming.CharacterEllipsis
-            };
-            ToolTip.SetTip(label, name.Length > 0 ? $"{text}  ·  character id {file.CharacterId}" : $"character id {file.CharacterId}");
-            var box = new CheckBox
-            {
-                Width = width,
-                Margin = new Thickness(0, 0, 8, 4),
-                Content = label,
-                IsChecked = ticks.Contains(file.CharacterId)
-            };
-            panel.Children.Add(box);
-            _eveTargets.Add((file.CharacterId, box, label));
-        }
-        EveTargetList.Children.Add(panel);
+        _eveTargetMode = false;
+        _eveHighlights.Clear();
+        ApplyEveSelectionVisuals();
+        UpdateEveToolbar();
     }
 
-    /// <summary>The source drop-down changed: the old source becomes a target again, the new one drops out.</summary>
-    private void EveSource_Changed(object? sender, SelectionChangedEventArgs e)
+    /// <summary>What the toolbar offers right now: Copy From needs a ringed character, Copy To at least one
+    /// highlighted target, Cancel only inside the flow, Remove characters the rings and Remove account the
+    /// selected account heading - and neither Remove while a copy is pending, so the two never overlap.</summary>
+    private void UpdateEveToolbar()
     {
-        if (_eveFiles.Count > 0 && EveSourceBox.SelectedIndex >= 0) BuildEveTargets();
+        EveCopyBtn.Content = _eveTargetMode ? "Copy To" : "Copy From";
+        EveCopyBtn.IsEnabled = _eveTargetMode
+            ? _eveHighlights.Count > 0
+            : _eveRings.Count > 0 && _eveSourceId != 0;
+        EveCancelBtn.IsEnabled = _eveTargetMode;
+        EveRemoveCharsBtn.IsEnabled = !_eveTargetMode && _eveRings.Count > 0;
+        EveRemoveAccountBtn.IsEnabled = !_eveTargetMode && _eveSelectedAccount != 0;
+    }
+
+    /// <summary>A chip was clicked: outside the copy flow it toggles the character in or out of the ringed
+    /// selection (the last one clicked is the one a copy would start from) and drops any account selection;
+    /// inside the flow it toggles the character as a copy target - the source itself can never be one.</summary>
+    private void EveChipClicked(long charId)
+    {
+        if (_eveTargetMode)
+        {
+            if (charId == _eveSourceId) return;             // copying a character over itself is a no-op
+            if (!_eveHighlights.Remove(charId)) _eveHighlights.Add(charId);
+            EveSortStatus.Text = _eveHighlights.Count == 0
+                ? $"Copying from {EveWho(_eveSourceId)} - click the characters to copy to."
+                : $"Copying from {EveWho(_eveSourceId)} to {_eveHighlights.Count} character(s).";
+        }
+        else
+        {
+            if (!_eveRings.Remove(charId)) _eveRings.Add(charId);
+            if (!_eveRings.Contains(charId))                 // un-ringed: it can't be the source any more
+            {
+                if (_eveSourceId == charId) _eveSourceId = _eveRings.Count > 0 ? _eveRings.First() : 0;
+            }
+            else _eveSourceId = charId;                      // the last clicked ring is the copy source
+            if (_eveRings.Count > 0) _eveSelectedAccount = 0; // rings and the account selection never both
+            EveSortStatus.Text = _eveRings.Count == 0 ? ""
+                : $"{_eveRings.Count} character(s) selected" + (_eveSourceId != 0 ? $" - copy from {EveWho(_eveSourceId)}." : ".");
+        }
+        ApplyEveSelectionVisuals();
+        UpdateEveToolbar();
+    }
+
+    /// <summary>An account heading was clicked: select that account (click again to let go) for Remove account.
+    /// The account selection and the character rings are mutually exclusive, so the two Remove buttons always
+    /// know exactly what they act on. Headings stop selecting while a copy is pending.</summary>
+    private void EveSelectAccount(long accountId)
+    {
+        if (_eveTargetMode || accountId == 0) return;
+        _eveSelectedAccount = _eveSelectedAccount == accountId ? 0 : accountId;
+        if (_eveSelectedAccount != 0)
+        {
+            _eveRings.Clear();
+            _eveSourceId = 0;
+            EveSortStatus.Text = $"Account {accountId} selected.";
+        }
+        else EveSortStatus.Text = "";
+        ApplyEveSelectionVisuals();
+        UpdateEveToolbar();
     }
 
     /// <summary>The names remembered for accounts (acct:...) -> their character ids through public ESI, so the
@@ -2569,9 +2732,7 @@ public partial class SettingsWindow : Window
             var found = await EveSettingsService.ResolveNamesAsync(missing, CancellationToken.None);
             if (found.Count == 0) return;
             LearnEveNames(found);
-            BuildEveTargets();                              // names arrived: retitle and re-alphabetise the list
-            BuildEveSortZones();                            // ...and re-alphabetise the sort board
-            UpdateEveCharLabels();
+            BuildEveBoard();                              // names arrived: retitle and re-order the board
             ApplyEveSortPrefill();
         }
         catch { }
@@ -2595,33 +2756,15 @@ public partial class SettingsWindow : Window
         if (added) _manager.SaveEveCharacterNames(_state.EveCharacterNames);
     }
 
-    /// <summary>Fills the character names into the source and delete drop-downs and onto the sort chips once ids
-    /// are known. Text only - no selection, tick box or zone placement is touched.</summary>
+    /// <summary>Fills the character names onto the sort chips once ids are known. Text only - no selection or
+    /// column placement is touched.</summary>
     private void UpdateEveCharLabels()
     {
-        if (_eveFiles.Count > 0)
-        {
-            KeepSelection(EveSourceBox, _eveFiles.Select(EveSourceItem).ToList(), fallback: 0);
-            KeepSelection(EveDeleteBox, _eveFiles.Select(EveSourceItem).ToList(), fallback: 0);
-        }
-        foreach (var (charId, label) in _eveSortChips)
+        foreach (var (charId, label, _) in _eveSortChips)
         {
             string shown = EveSortLabel(charId);
             label.Text = shown;
             ToolTip.SetTip(label, shown == charId.ToString() ? $"character id {charId}" : $"{shown}  ·  character id {charId}");
-        }
-    }
-
-    /// <summary>Puts the character names into the target rows once the ids are known. Text only - no tick box is
-    /// touched (BuildEveTargets handles those).</summary>
-    private void UpdateEveTargetLabels()
-    {
-        foreach (var (charId, _, label) in _eveTargets)
-        {
-            string name = EveNameOf(charId);
-            string text = name.Length > 0 ? name : charId.ToString();
-            label.Text = text;
-            ToolTip.SetTip(label, name.Length > 0 ? $"{text}  ·  character id {charId}" : $"character id {charId}");
         }
     }
 
@@ -2635,29 +2778,41 @@ public partial class SettingsWindow : Window
         RefreshEveUi();
     }
 
+    /// <summary>Copy From / Copy To. Idle: arms the flow around the last clicked ringed character and asks for
+    /// the targets. Pending: copies the source's settings onto every highlighted character through the same
+    /// safety path as always - EVE-logged-out guard, the character/account choice popup, the confirm, then the
+    /// hash-verified copy. Declining a dialog keeps the picks; finishing clears the highlights and goes back to
+    /// Copy From.</summary>
     private async void EveCopy_Click(object sender, RoutedEventArgs e)
     {
-        int sourceIndex = EveSourceBox.SelectedIndex;
-        if (sourceIndex < 0 || sourceIndex >= _eveFiles.Count) { SetStatus("Choose a character to copy from.", false); return; }
+        if (!_eveTargetMode)
+        {
+            if (_eveRings.Count == 0 || _eveSourceId == 0) { SetStatus("Click a character to copy from first.", false); return; }
+            _eveTargetMode = true;
+            _eveHighlights.Clear();
+            ApplyEveSelectionVisuals();
+            UpdateEveToolbar();
+            EveSortStatus.Text = $"Copying from {EveWho(_eveSourceId)} - click the characters to copy to, then Copy To.";
+            return;
+        }
+
+        var source = _eveFiles.FirstOrDefault(f => f.CharacterId == _eveSourceId);
+        if (source is null) { EveExitTargetMode(); SetStatus("The source character's settings file is gone - Refresh the page.", false); return; }
         int folderIndex = EveFolderBox.SelectedIndex;
         if (folderIndex < 0 || folderIndex >= _eveFolders.Count) { SetStatus("Choose a settings folder first.", false); return; }
-        var source = _eveFiles[sourceIndex];
         var folder = _eveFolders[folderIndex];
 
-        var targets = _eveTargets.Where(t => t.Box.IsChecked == true)
-            .Select(t => t.CharId)
-            .Where(id => id != source.CharacterId)
-            .Distinct().ToList();
-        if (targets.Count == 0) { SetStatus("Tick at least one character to copy to.", false); return; }
+        var targets = _eveHighlights.Where(id => id != source.CharacterId).Distinct().ToList();
+        if (targets.Count == 0) { SetStatus("Click at least one character to copy to.", false); return; }
 
         if (EveSettingsService.AnyClientRunning())
         {
             await Dialogs.InfoAsync(this, "EVE is running. Log out of every client first: the game rewrites its settings files when a character logs out, so a copy made now would be thrown away.", "EVE must be logged out");
-            return;
+            return;                                         // stay in the flow: the picks are still on the board
         }
 
-        // what the popup can offer: character settings always (a target only ticks when its file exists), account
-        // settings only for characters the sort has placed, and only if the source's own account is sorted too
+        // what the popup can offer: character settings always (a target only lights up when its file exists),
+        // account settings only for characters the sort has placed, and only if the source's own account is sorted too
         var charToAccount = new Dictionary<long, long>();
         foreach (var (accountId, chars) in _state.EveAccountMap)
             foreach (long c in chars) charToAccount[c] = accountId;
@@ -2674,26 +2829,27 @@ public partial class SettingsWindow : Window
             notes.Add("The source character is not sorted to an account yet, so account settings can't be copied. Sort it on this page first.");
         else if (accountFiles.Count == 0)
             notes.Add(unsorted == targets.Count
-                ? "None of the ticked characters is sorted to an account yet - sort them on this page first."
-                : "No account settings are available for the ticked characters: they share the source's own account, or their account's file is missing from this folder.");
+                ? "None of the chosen characters is sorted to an account yet - sort them on this page first."
+                : "No account settings are available for the chosen characters: they share the source's own account, or their account's file is missing from this folder.");
         if (sourceSorted && unsorted > 0)
-            notes.Add($"{unsorted} ticked character(s) are not sorted to an account yet - they are skipped for account settings.");
+            notes.Add($"{unsorted} chosen character(s) are not sorted to an account yet - they are skipped for account settings.");
         string note = string.Join(" ", notes);
         bool accountAvailable = sourceSorted && accountFiles.Count > 0;
 
         var choice = await EveCopyWindow.AskAsync(this, EveSourceItem(source), targets.Count,
             accountFiles.Count, accountAvailable, note);
-        if (choice is null) return;                         // closed without ticking anything: nothing copied
+        if (choice is null) return;                         // closed without ticking anything: nothing copied, picks kept
         var (copyCharacter, copyAccount) = choice.Value;
 
         string question = $"Copy the settings of {EveWho(source.CharacterId)} to {targets.Count} character(s)?" +
-                          (copyCharacter ? "\n\n- Character settings (core_char): every ticked character's file." : "") +
+                          (copyCharacter ? "\n\n- Character settings (core_char): every chosen character's file." : "") +
                           (copyAccount ? $"\n- Account settings (core_user): {accountFiles.Count} account(s)." : "") +
                           "\n\nEverything in the settings file is copied: window layout, overview, chat channels, keys. " +
                           "Each file that is overwritten is backed up first (only the newest backup of each character is kept) and every copy is verified.";
         if (await Dialogs.AskAsync(this, "Copy settings", question, "Copy", "Cancel") != 0) return;
 
         EveCopyBtn.IsEnabled = false;
+        EveCancelBtn.IsEnabled = false;
         try
         {
             bool allOk = true;
@@ -2719,7 +2875,18 @@ public partial class SettingsWindow : Window
             RefreshEveBackups();
             SetStatus(string.Join("; ", parts), allOk);
         }
-        finally { EveCopyBtn.IsEnabled = true; }
+        finally
+        {
+            EveExitTargetMode();                            // done: back to Copy From, highlights cleared
+            EveSortStatus.Text = "Copy finished - the target highlights are cleared.";
+        }
+    }
+
+    /// <summary>Cancel: leaves the copy flow without copying anything. The rings stay as they were.</summary>
+    private void EveCancel_Click(object sender, RoutedEventArgs e)
+    {
+        EveExitTargetMode();
+        EveSortStatus.Text = "Copy cancelled - nothing was copied.";
     }
 
     private async void EveRestore_Click(object? sender, RoutedEventArgs e)
@@ -2739,23 +2906,17 @@ public partial class SettingsWindow : Window
         RefreshEveBackups();
     }
 
-    // ---------- removing a departed character's settings file ----------
+    // ---------- removing a departed character's (or account's) settings files ----------
 
-    private void BuildEveDeleteList()
+    /// <summary>Remove characters: every ringed character's settings file in the selected folder goes - files
+    /// only, including their backups, with the CCP-recreates-them note in the confirm. The caller never keeps a
+    /// backup of a deleted file: that is the product decision behind this button.</summary>
+    private async void EveRemoveChars_Click(object sender, RoutedEventArgs e)
     {
-        KeepSelection(EveDeleteBox, _eveFiles.Select(EveSourceItem).ToList(), fallback: _eveFiles.Count > 0 ? 0 : -1);
-        EveDeleteBtn.IsEnabled = _eveFiles.Count > 0;
-        if (_eveFiles.Count == 0) EveDeleteStatus.Text = "No character settings in this folder.";
-        else if ((EveDeleteStatus.Text ?? "").Length == 0) EveDeleteStatus.Text = "The file is removed completely - no backup is kept.";
-    }
-
-    private async void EveDelete_Click(object sender, RoutedEventArgs e)
-    {
-        int index = EveDeleteBox.SelectedIndex;
-        if (index < 0 || index >= _eveFiles.Count) { EveDeleteStatus.Text = "Choose a character settings file to delete."; return; }
+        var ids = _eveRings.Where(id => _eveFiles.Any(f => f.CharacterId == id)).ToList();
+        if (ids.Count == 0) { SetStatus("Click the character(s) to remove first.", false); return; }
         int folderIndex = EveFolderBox.SelectedIndex;
         if (folderIndex < 0 || folderIndex >= _eveFolders.Count) { SetStatus("Choose a settings folder first.", false); return; }
-        var file = _eveFiles[index];
         var folder = _eveFolders[folderIndex];
 
         if (EveSettingsService.AnyClientRunning())
@@ -2764,41 +2925,152 @@ public partial class SettingsWindow : Window
             return;
         }
 
-        string who = EveWho(file.CharacterId);
-        string question = $"Delete the settings file of {who}?\n\n" +
-                          "It is removed completely - no backup is kept, here or anywhere. Only this file on this PC goes: " +
-                          "the character itself is untouched, and if it logs in again CCP creates a brand-new file.";
-        if (await Dialogs.AskAsync(this, "Delete settings file", question, "Delete", "Cancel") != 0) return;
+        string list = string.Join(", ", ids.Take(8).Select(EveWho)) + (ids.Count > 8 ? $" and {ids.Count - 8} more" : "");
+        string question = $"Delete the settings file of {ids.Count} character(s)?\n\n{list}\n\n" +
+                          "Files only: each of those characters' settings files is removed completely, along with any backups of them - " +
+                          "nothing else is touched. The characters themselves are untouched: the next time each one logs in, " +
+                          "CCP creates a brand-new settings file, the same as for a new character.";
+        if (await Dialogs.AskAsync(this, "Delete settings files", question, "Delete", "Cancel") != 0) return;
 
-        EveDeleteBtn.IsEnabled = false;
+        EveCopyBtn.IsEnabled = false;
+        EveRemoveCharsBtn.IsEnabled = false;
+        EveRemoveAccountBtn.IsEnabled = false;
         try
         {
-            var result = await Task.Run(() => EveSettingsService.DeleteCharacterFile(folder, file.CharacterId));
-            EveDeleteStatus.Text = result.Ok ? "Deleted completely - no backup was kept." : "Delete failed: " + result.Message;
-            SetStatus(result.Ok ? $"The settings file of {who} was removed completely (no backup kept)." : "Delete failed: " + result.Message, result.Ok);
-            if (result.Ok)
+            var results = await Task.Run(() => ids.Select(id => EveSettingsService.DeleteCharacterFile(folder, id)).ToList());
+            int ok = results.Count(r => r.Ok);
+            SetStatus(ok == results.Count
+                ? $"Deleted {ok} settings file(s) completely - no backups were kept."
+                : "Delete failed: " + string.Join("; ", results.Where(r => !r.Ok).Select(r => $"{EveWho(r.Id)}: {r.Message}")),
+                ok == results.Count);
+            if (ok > 0)
             {
+                EveForgetSort(ids, accountId: 0);           // their ids must not linger in the saved sort
                 RefreshEveBackups();
-                LoadEveFolder();                            // the file list, targets and sort rows are now stale
+                ResetEveSelection();
+                LoadEveFolder();                            // the file list and board are now stale
             }
         }
-        finally { if (_eveFiles.Count > 0) EveDeleteBtn.IsEnabled = true; }
+        finally { UpdateEveToolbar(); }
+    }
+
+    /// <summary>Remove account: every character sorted under the selected account has its settings file removed
+    /// in this folder, the account's own core_user file goes too, and all of their backups with them. The
+    /// account also leaves the sort board - it has nothing left to be sorted under.</summary>
+    private async void EveRemoveAccount_Click(object sender, RoutedEventArgs e)
+    {
+        long accountId = _eveSelectedAccount;
+        if (accountId == 0) { SetStatus("Click an account's heading to select it first.", false); return; }
+        int folderIndex = EveFolderBox.SelectedIndex;
+        if (folderIndex < 0 || folderIndex >= _eveFolders.Count) { SetStatus("Choose a settings folder first.", false); return; }
+        var folder = _eveFolders[folderIndex];
+
+        var charIds = _eveFiles
+            .Where(f => _eveAssign.TryGetValue(f.CharacterId, out long a) && a == accountId)
+            .Select(f => f.CharacterId).ToList();
+        bool hasAccountFile = _eveAccounts.Any(a => a.AccountId == accountId);
+        if (charIds.Count == 0 && !hasAccountFile)
+        {
+            SetStatus($"Nothing of account {accountId} is left in this folder.", false);
+            return;
+        }
+
+        if (EveSettingsService.AnyClientRunning())
+        {
+            await Dialogs.InfoAsync(this, "EVE is running. Log out of every client first - the game rewrites its settings files when a character logs out.", "EVE must be logged out");
+            return;
+        }
+
+        string chars = charIds.Count == 0 ? "none are sorted under it in this folder"
+            : string.Join(", ", charIds.Take(8).Select(EveWho)) + (charIds.Count > 8 ? $" and {charIds.Count - 8} more" : "");
+        string question = $"Delete the settings of account {accountId}?\n\n" +
+                          $"- Account settings file (core_user_{accountId})" + (hasAccountFile ? "" : " - not in this folder") + "\n" +
+                          $"- {charIds.Count} character settings file(s): {chars}\n" +
+                          "- every backup of those files\n\n" +
+                          "Files only - nothing else is touched. The account and the characters themselves are untouched: " +
+                          "the next time each one logs in, CCP creates brand-new settings files, the same as for a new character.";
+        if (await Dialogs.AskAsync(this, "Delete account settings", question, "Delete", "Cancel") != 0) return;
+
+        EveCopyBtn.IsEnabled = false;
+        EveRemoveCharsBtn.IsEnabled = false;
+        EveRemoveAccountBtn.IsEnabled = false;
+        try
+        {
+            var results = await Task.Run(() =>
+            {
+                var list = new List<EveSettingsService.CopyResult>();
+                foreach (long id in charIds) list.Add(EveSettingsService.DeleteCharacterFile(folder, id));
+                return (CharResults: list, UserResult: EveSettingsService.DeleteUserFile(folder, accountId));
+            });
+            bool charOk = results.CharResults.All(r => r.Ok);
+            // no core_user file here is not a failure: the characters' files still went
+            bool userOk = results.UserResult.Ok || results.UserResult.Message == "no account file in this folder";
+            bool allOk = charOk && userOk;
+            var parts = new List<string>();
+            if (charIds.Count > 0) parts.Add(charOk
+                ? $"{results.CharResults.Count} character settings file(s) deleted"
+                : "character delete failed: " + string.Join("; ", results.CharResults.Where(r => !r.Ok).Select(r => $"{EveWho(r.Id)}: {r.Message}")));
+            parts.Add(results.UserResult.Ok
+                ? $"account file of {accountId} deleted"
+                : userOk ? "no account file in this folder"
+                : $"account file failed: {results.UserResult.Message}");
+            SetStatus(string.Join("; ", parts) + " - no backups were kept.", allOk);
+            if (charOk || results.UserResult.Ok)
+            {
+                EveForgetSort(charIds, accountId);          // the account and its characters leave the board
+                RefreshEveBackups();
+                ResetEveSelection();
+                LoadEveFolder();
+            }
+        }
+        finally { UpdateEveToolbar(); }
+    }
+
+    /// <summary>Takes deleted characters - and optionally their whole account - out of the saved sort so their
+    /// ids never come back on a later load, then saves the pruned map.</summary>
+    private void EveForgetSort(IEnumerable<long> charIds, long accountId)
+    {
+        var gone = new HashSet<long>(charIds);
+        foreach (long key in _state.EveAccountMap.Keys.ToList())
+        {
+            if (key == accountId && accountId != 0) { _state.EveAccountMap.Remove(key); continue; }
+            var list = _state.EveAccountMap[key];
+            list.RemoveAll(gone.Contains);
+            if (list.Count == 0) _state.EveAccountMap.Remove(key);
+        }
+        foreach (long id in gone)
+        {
+            _eveAssign.Remove(id);
+            foreach (var order in _eveOrder.Values) order.Remove(id);
+        }
+        if (accountId != 0) _eveOrder.Remove(accountId);
+        _manager.SaveEveAccountMap(_state.EveAccountMap);
+        Log.Debug("EVEUI", $"sort pruned after delete: {gone.Count} character(s), account {(accountId == 0 ? "-" : accountId.ToString())}");
     }
 
     private void RefreshEveBackups()
     {
         var backups = EveSettingsService.ListBackups();
+        var rows = backups.Take(30).ToList();
+        var shown = rows
+            .Where(b => _eveBackupFilter.Length == 0 ||
+                EveBackupRowText(b).Contains(_eveBackupFilter, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (_eveBackupSort == 1) shown = shown.OrderBy(EveBackupWho, StringComparer.OrdinalIgnoreCase).ToList();
+        else if (_eveBackupSort == 2) shown = shown.OrderByDescending(EveBackupWho, StringComparer.OrdinalIgnoreCase).ToList();
+
         EveBackupNote.Text = backups.Count == 0
             ? "No backups yet."
-            : $"{backups.Count} backup(s), newest first - only one is kept per character and per account.";
+            : shown.Count == rows.Count
+                ? $"{backups.Count} backup(s) - only one is kept per character and per account."
+                : $"{shown.Count} of {rows.Count} shown - only one backup is kept per character and per account.";
         EveBackupList.Children.Clear();
-        foreach (var backup in backups.Take(30))
+        foreach (var backup in shown)
         {
-            string who = backup.IsAccount ? $"account {backup.Id}" : EveWho(backup.Id);
             var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
             row.Children.Add(new SelectableTextBlock
             {
-                Text = $"{who}  -  {backup.Taken:yyyy-MM-dd HH:mm}  -  {backup.Size / 1024} KB  -  {backup.ProfileName}",
+                Text = EveBackupRowText(backup),
                 Foreground = IronTheme.Muted,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 10, 0)
@@ -2810,12 +3082,41 @@ public partial class SettingsWindow : Window
         }
     }
 
-    /// <summary>Repoints a combo box at new items, keeping the selection when the same entry is still there.</summary>
-    private static void KeepSelection(ComboBox box, IReadOnlyList<string> items, int fallback = -1)
+    /// <summary>One backup row as it is shown: who it belongs to, when, how big and from which profile folder.</summary>
+    private string EveBackupRowText(EveSettingsService.Backup backup) =>
+        $"{EveBackupWho(backup)}  -  {backup.Taken:yyyy-MM-dd HH:mm}  -  {backup.Size / 1024} KB  -  {backup.ProfileName}";
+
+    /// <summary>Who a backup belongs to, for the row text, the filter and the A-Z sort.</summary>
+    private string EveBackupWho(EveSettingsService.Backup backup) =>
+        backup.IsAccount ? $"account {backup.Id}" : EveWho(backup.Id);
+
+    private void EveBackupFilter_Changed(object? sender, TextChangedEventArgs e)
     {
-        int previous = box.SelectedIndex;
-        box.ItemsSource = items;
-        box.SelectedIndex = previous >= 0 && previous < items.Count ? previous : fallback;
+        _eveBackupFilter = (sender as TextBox)?.Text ?? "";
+        RefreshEveBackups();
+    }
+
+    /// <summary>Cycles the Backups sort: newest first (the default) -> A-Z -> Z-A -> back.</summary>
+    private void EveBackupSort_Click(object sender, RoutedEventArgs e)
+    {
+        _eveBackupSort = (_eveBackupSort + 1) % 3;
+        EveBackupSortBtn.Content = _eveBackupSort == 0 ? "Newest" : _eveBackupSort == 1 ? "A→Z" : "Z→A";
+        RefreshEveBackups();
+    }
+
+    private void EveUnsortedFilter_Changed(object? sender, TextChangedEventArgs e)
+    {
+        _eveUnsortedFilter = (sender as TextBox)?.Text ?? "";
+        if (_eveFiles.Count > 0) BuildEveBoard();
+    }
+
+    /// <summary>Toggles the pool's sort between A-Z (the default) and Z-A - an Excel-filter style toggle on the
+    /// column header. Only the view changes; the account columns keep the order the user dropped them into.</summary>
+    private void EveUnsortedSort_Click(object sender, RoutedEventArgs e)
+    {
+        _eveUnsortedAsc = !_eveUnsortedAsc;
+        EveUnsortedSortBtn.Content = _eveUnsortedAsc ? "A→Z" : "Z→A";
+        if (_eveFiles.Count > 0) BuildEveBoard();
     }
 
     // ---------- notifications and log monitoring ----------
@@ -3624,11 +3925,7 @@ public partial class SettingsWindow : Window
     /// <summary>"Always start as administrator" can only be changed while running as admin. Otherwise the box is greyed out.</summary>
     private void UpdateAlwaysAdminControls()
     {
-        bool admin = PreviewManager.IsAdministrator;
-        AlwaysAdminBox.IsEnabled = admin;
-        AlwaysAdminNote.Text = admin
-            ? "Starts as administrator every time, with no Windows prompt."
-            : "To turn this on: Performance > Restart as administrator > Always.";
+        AlwaysAdminBox.IsEnabled = PreviewManager.IsAdministrator;
     }
 
     /// <summary>The scheduled task couldn't be made after all: untick the box and say why.</summary>
