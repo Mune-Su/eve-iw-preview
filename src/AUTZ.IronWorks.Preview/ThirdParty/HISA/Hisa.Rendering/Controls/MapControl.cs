@@ -254,6 +254,8 @@ public sealed partial class MapControl : Control
         AvaloniaProperty.Register<MapControl, bool>(nameof(EnableLinkAnimations), true);
     public static readonly StyledProperty<bool> EnableIntelRingAnimationsProperty =
         AvaloniaProperty.Register<MapControl, bool>(nameof(EnableIntelRingAnimations), true);
+    public static readonly StyledProperty<bool> SectionedIntelRingsProperty =
+        AvaloniaProperty.Register<MapControl, bool>(nameof(SectionedIntelRings));
     public static readonly StyledProperty<bool> SuspendAnimationsProperty =
         AvaloniaProperty.Register<MapControl, bool>(nameof(SuspendAnimations));
     public static readonly StyledProperty<bool> ShowAnsiblexNetworkProperty =
@@ -396,6 +398,8 @@ public sealed partial class MapControl : Control
         AvaloniaProperty.Register<MapControl, IReadOnlyDictionary<long, IReadOnlyList<IntelMapHoverReport>>?>(nameof(IntelRecentReportsByNodeId));
     public static readonly StyledProperty<IReadOnlyDictionary<long, IReadOnlyList<IntelMapHoverKillmail>>?> ZkillRecentReportsByNodeIdProperty =
         AvaloniaProperty.Register<MapControl, IReadOnlyDictionary<long, IReadOnlyList<IntelMapHoverKillmail>>?>(nameof(ZkillRecentReportsByNodeId));
+    public static readonly StyledProperty<IReadOnlyDictionary<long, int>?> ZkillHourCountsByNodeIdProperty =
+        AvaloniaProperty.Register<MapControl, IReadOnlyDictionary<long, int>?>(nameof(ZkillHourCountsByNodeId));
     public static readonly StyledProperty<IReadOnlyDictionary<long, int>?> IntelHostileScoresByNodeIdProperty =
         AvaloniaProperty.Register<MapControl, IReadOnlyDictionary<long, int>?>(nameof(IntelHostileScoresByNodeId));
     public static readonly StyledProperty<HostileColorSettings> HostileColorSettingsProperty =
@@ -711,6 +715,14 @@ public sealed partial class MapControl : Control
     {
         get => GetValue(EnableIntelRingAnimationsProperty);
         set => SetValue(EnableIntelRingAnimationsProperty, value);
+    }
+
+    /// <summary>Draw intel/kill rings as one tight sectioned band around the dot (the second ring style)
+    /// instead of the classic halos. Off by default: the classic halos stay the shipped look.</summary>
+    public bool SectionedIntelRings
+    {
+        get => GetValue(SectionedIntelRingsProperty);
+        set => SetValue(SectionedIntelRingsProperty, value);
     }
 
     public bool SuspendAnimations
@@ -1137,6 +1149,14 @@ public sealed partial class MapControl : Control
         set => SetValue(ZkillRecentReportsByNodeIdProperty, value);
     }
 
+    /// <summary>Per-system zKillboard kills seen in the last hour (including older than the 15-minute
+    /// ring window); drives the heading's "1hr zkill" count. Null hides it.</summary>
+    public IReadOnlyDictionary<long, int>? ZkillHourCountsByNodeId
+    {
+        get => GetValue(ZkillHourCountsByNodeIdProperty);
+        set => SetValue(ZkillHourCountsByNodeIdProperty, value);
+    }
+
     public IReadOnlyDictionary<long, int>? IntelHostileScoresByNodeId
     {
         get => GetValue(IntelHostileScoresByNodeIdProperty);
@@ -1259,10 +1279,12 @@ public sealed partial class MapControl : Control
             IntelIconKeysByNodeIdProperty,
             IntelRecentReportsByNodeIdProperty,
             ZkillRecentReportsByNodeIdProperty,
+            ZkillHourCountsByNodeIdProperty,
             IntelHostileScoresByNodeIdProperty,
             HostileColorSettingsProperty,
             ShowInfoBoxCharacterPresenceProperty,
             CharacterPresenceHoverMaxNamesProperty,
+            SectionedIntelRingsProperty,
             EnableIntelRingAnimationsProperty);
         ClipToBounds = true;
         _linkAnimationTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(40), DispatcherPriority.Render, (_, _) =>

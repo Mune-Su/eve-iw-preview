@@ -40,7 +40,7 @@ internal static class PopoutLayout
             File.WriteAllText(temp, JsonSerializer.Serialize(Saved));
             File.Move(temp, FilePath, true);
         }
-        catch (Exception ex) { Log.Debug("WINDOW", "layout save failed: " + ex.GetType().Name); }
+        catch (Exception ex) { Log.Write("Window layout save failed: " + ex.GetType().Name); }
     }
     // Saved Left / Top are DIPs (as earlier versions wrote them); Avalonia places windows in physical pixels.
     private static double ScaleOf(Window window)
@@ -119,6 +119,42 @@ internal static class PopoutLayout
         Log.Debug("WINDOW", "restored popout stacking: " + string.Join(", ", ordered.Select(p => $"{p.Key}({p.Value.Z})")));
     }
 
+    /// <summary>The work area of the monitor containing the point, or of the nearest one, in physical pixels.
+    /// A layout saved against a monitor that no longer exists lands on the closest screen instead.</summary>
+    private static PixelRect WorkAreaNear(int x, int y)
+    {
+        var monitors = Win32Host.Monitors();
+        foreach (var m in monitors)
+            if (x >= m.WorkArea.X && x < m.WorkArea.Right && y >= m.WorkArea.Y && y < m.WorkArea.Bottom)
+                return m.WorkArea;
+        PixelRect best = monitors[0].WorkArea;
+        long bestDist = long.MaxValue;
+        foreach (var m in monitors)
+        {
+            var a = m.WorkArea;
+            long dx = Math.Max(0L, Math.Max(a.X - x, x - a.Right));
+            long dy = Math.Max(0L, Math.Max(a.Y - y, y - a.Bottom));
+            long d = dx * dx + dy * dy;
+            if (d < bestDist) { bestDist = d; best = a; }
+        }
+        return best;
+    }
+
+    /// <summary>Records the current stacking rank of every open window, not just the one being captured:
+    /// a window's own snapshot normally happens when it is activated - i.e. when it is topmost and its
+    /// own rank is 0 - so without refreshing the others the saved order would be all zeros and
+    /// RestoreStacking would have nothing to restore.</summary>
+    private static void RefreshRanks()
+    {
+        foreach (var (k, w) in Live)
+        {
+            if (w.WindowState == WindowState.Minimized) continue;
+            if (!Saved.TryGetValue(k, out var item)) continue;
+            var rank = StackingRank(w);
+            if (rank is not null) item.Z = rank;
+        }
+    }
+
     public static void Track(string key, Window window)
     {
         Live[key] = window;
@@ -134,25 +170,37 @@ internal static class PopoutLayout
             }
             else
             {
-                if (saved.Width >= window.MinWidth && saved.Height >= window.MinHeight)
-                {
-                    window.Width = Math.Min(saved.Width, window.MaxWidth);
-                    window.Height = Math.Min(saved.Height, window.MaxHeight);
-                }
+                // clamp the size to the monitor the window was left on (a saved layout can outlive a
+                // display change), then keep the whole window inside that monitor's work area, so a
+                // stale or oversized value can never open taller than the screen or with its title bar off it
                 double scale = ScaleOf(window);
                 int left = (int)Math.Round(saved.Left * scale), top = (int)Math.Round(saved.Top * scale);
-                int width = (int)Math.Round(window.Width * scale);
-                bool onScreen = Win32Host.Monitors().Select(m => m.WorkArea).Any(a =>
-                    left + width > a.X + 60 && left < a.Right - 60 &&
-                    top + 40 < a.Bottom && top >= a.Y - 10);
-                if (onScreen)
-                {
-                    window.WindowStartupLocation = WindowStartupLocation.Manual;
-                    window.Position = new PixelPoint(left, top);
-                }
-                else Log.Write($"popout '{key}': the saved position {left},{top} is off-screen, using the default position");
+                var area = WorkAreaNear(left, top);
+                double maxW = area.Width / scale, maxH = area.Height / scale;
+                if (!double.IsInfinity(window.MaxWidth)) maxW = Math.Min(maxW, window.MaxWidth);
+                if (!double.IsInfinity(window.MaxHeight)) maxH = Math.Min(maxH, window.MaxHeight);
+                double width = Math.Clamp(saved.Width, window.MinWidth, Math.Max(window.MinWidth, maxW));
+                double height = Math.Clamp(saved.Height, window.MinHeight, Math.Max(window.MinHeight, maxH));
+                window.Width = width;
+                window.Height = height;
+                int widthPx = (int)Math.Round(width * scale), heightPx = (int)Math.Round(height * scale);
+                int x = Math.Clamp(left, area.X, Math.Max(area.X, area.Right - widthPx));
+                int y = Math.Clamp(top, area.Y, Math.Max(area.Y, area.Bottom - heightPx));
+                if (x != left || y != top || width != saved.Width || height != saved.Height)
+                    Log.Write($"popout '{key}': the saved layout was adjusted to fit the screen ({width}x{height} at {x},{y})");
+                window.WindowStartupLocation = WindowStartupLocation.Manual;
+                window.Position = new PixelPoint(x, y);
                 if (saved.Maximized) window.WindowState = WindowState.Maximized;
             }
+        }
+        else
+        {
+            // nothing saved yet: keep the default size, but never taller or wider than the screen
+            var area = Win32Host.PrimaryMonitor().WorkArea;
+            double scale = ScaleOf(window);
+            window.Width = Math.Min(window.Width, area.Width / scale);
+            window.Height = Math.Min(window.Height, area.Height / scale);
+            Log.Write($"popout '{key}': no saved layout, using the default position and size");
         }
         void Capture()
         {
@@ -160,6 +208,7 @@ internal static class PopoutLayout
             var now = Snapshot(window);
             if (now is null || now.Width < 100 || now.Height < 40 || double.IsNaN(now.Left) || double.IsNaN(now.Top)) return;
             Saved[key] = now;
+            RefreshRanks();
             Save();
         }
         window.PositionChanged += (_, _) => Capture();

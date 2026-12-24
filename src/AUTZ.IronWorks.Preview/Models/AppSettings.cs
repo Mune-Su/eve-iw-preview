@@ -335,6 +335,10 @@ public sealed class AppSettings
     public int AnsiblexOpacity { get; set; } = 70;
     /// <summary>Show sov upgrade icons under systems on the map.</summary>
     public bool ShowSovIconsOnMap { get; set; } = true;
+    /// <summary>Map window Filter: the second ring style - one tight sectioned band on the system dot
+    /// (red for intel and hostile kills, a blue section for kills struck by your own side) instead of
+    /// the classic halos. Off = the classic halos.</summary>
+    public bool SectionedIntelRings { get; set; } = false;
 
     /// <summary>Which character was last logged in on the Nth client to open ("1", "2", ...).</summary>
     public Dictionary<string, string> SlotCharacters { get; set; } = new();

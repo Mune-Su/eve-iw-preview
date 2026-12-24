@@ -33,5 +33,15 @@ internal static class JabberHub
             else { if (_window.WindowState == WindowState.Minimized) _window.WindowState = WindowState.Normal; if (activate) _window.Activate(); }
         });
     }
+
+    /// <summary>Closes the Pings and Chat windows without marking them user-closed, so the tray's Disable
+    /// Intel can bring back exactly the ones that were open (the same trick as the scanner and the map).</summary>
+    public static void CloseWindows() => Win32Host.InvokeOnUi(() =>
+    {
+        if (_window is { IsLoaded: true }) _window.Close();
+        _window = null;
+        if (_chat is { IsLoaded: true }) _chat.Close();
+        _chat = null;
+    });
 }
 

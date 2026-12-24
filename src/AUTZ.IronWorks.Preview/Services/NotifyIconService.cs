@@ -33,13 +33,15 @@ public sealed class NotifyIconService : IDisposable
         JabberHub.Instance.Received += ping =>
         {
             if (!JabberHub.Instance.Config.Notify) { Log.Debug("JABBER", "notification skipped: disabled"); return; }
+            // The tray's Disable Intel silences ping notifications too; the pings still land in the Pings window's history.
+            if (!_manager.IntelEnabled) { Log.Debug("JABBER", "notification skipped: intel disabled"); return; }
             Log.Debug("JABBER", "notification queued");
             Dispatcher.UIThread.Post(() =>
                 Balloon("Jabber Ping", ping.Body.Length > 160 ? ping.Body[..160] : ping.Body, 6000));
         };
         _icon.BalloonShown += () => Log.Debug("TRAY", "balloon shown by Windows");
         _icon.BalloonClosed += () => Log.Debug("TRAY", "balloon closed");
-        _icon.BalloonClicked += () => { Log.Debug("TRAY", "balloon clicked"); JabberHub.OpenWindow(); };
+        _icon.BalloonClicked += () => { Log.Debug("TRAY", "balloon clicked"); if (_manager.IntelEnabled) JabberHub.OpenWindow(); };
         // Windows only lists the icon (so it can be pinned to the taskbar) a moment after it first appears: keep trying for a few seconds
         if (manager.State.PinTrayIcon)
         {

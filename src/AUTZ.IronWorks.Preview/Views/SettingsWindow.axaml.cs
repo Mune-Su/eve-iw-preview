@@ -93,7 +93,7 @@ public partial class SettingsWindow : Window
 
     private readonly Dictionary<string, AppSettings> _edited = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> _baseline = new(StringComparer.OrdinalIgnoreCase);
-    private readonly List<TextBlock> _intelNavTexts = new();        // Scanner / Map: dimmed while intel is off
+    private readonly List<TextBlock> _intelNavTexts = new();        // the whole Intel group: dimmed while intel is off
     private readonly Dictionary<string, string> _profileHotkeys = new(StringComparer.OrdinalIgnoreCase);
     private sealed class ThumbRow
     {
@@ -185,9 +185,12 @@ public partial class SettingsWindow : Window
 
     public SettingsWindow(PreviewManager manager)
     {
-                  InitializeComponent();
-          Loaded += (_,_) => { if (Tag as string == "iron-chrome") return; Tag = "iron-chrome"; IronWindowChrome.Attach(this, "Configuration"); };
-          PopoutLayout.Track("Settings", this);
+        InitializeComponent();
+        // Attach the chrome before Track, like every other popout (Pings, Jabber, Memory, Map): the frame
+        // is part of the window by the time the saved size and position are applied, so nothing that
+        // happens after the restore can put the window back at its default.
+        IronWindowChrome.Attach(this, "Configuration");
+        PopoutLayout.Track("Settings", this);
         _manager = manager;
 
         _state = manager.State.Clone();
@@ -332,11 +335,13 @@ public partial class SettingsWindow : Window
         AddNavGroup("Switcher", 1, 4);
         AddNavGroup("Intel", 5, 5);
         var intel = _navGroups["Intel"];
-        // Scanner and Map belong to intel: they are dimmed and do nothing while the tray's Disable Intel is on.
+        // Everything in the Intel group belongs to intel: it is dimmed and does nothing while the tray's
+        // Disable Intel is on - the settings page as well as the Scanner, Map, Pings and Jabber links.
+        _intelNavTexts.Add(_navTexts[PageIntelSettings_]);
         _intelNavTexts.Add(AddNavAction(intel, "Scanner", () => { if (_manager.IntelEnabled) OpenIntel_Click(this, new RoutedEventArgs()); }));
         _intelNavTexts.Add(AddNavAction(intel, "Map", () => { if (_manager.IntelEnabled) OpenMap_Click(this, new RoutedEventArgs()); }));
-        AddNavAction(intel, "Pings", () => JabberOpen_Click(this, new RoutedEventArgs()));
-        AddNavAction(intel, "Jabber", () => JabberChat_Click(this, new RoutedEventArgs()));
+        _intelNavTexts.Add(AddNavAction(intel, "Pings", () => { if (_manager.IntelEnabled) JabberOpen_Click(this, new RoutedEventArgs()); }));
+        _intelNavTexts.Add(AddNavAction(intel, "Jabber", () => { if (_manager.IntelEnabled) JabberChat_Click(this, new RoutedEventArgs()); }));
         AddNavPage(6, NavPanel, false);          // Alerts sits below Intel: it covers every page, not just the switcher
         // The bottom four menu entries are fixed: Performance, Diagnostics, Admin, About. New pages go above Performance.
         for (int i = 7; i < _pages.Count; i++) AddNavPage(i, NavPanel, false);
@@ -414,9 +419,12 @@ public partial class SettingsWindow : Window
         parent.Children.Add(item);
         return text;
     }
-    private void SelectPage(int index)
+    /// <param name="force">Only validation (Fail) uses it: it must reach the page with the bad value even when
+    /// that page is one of the Intel entries the tray's Disable Intel has switched off.</param>
+    private void SelectPage(int index, bool force = false)
     {
         if (index < 0 || index >= _pages.Count) return;
+        if (!force && index == PageIntelSettings_ && !_manager.IntelEnabled) return;   // Disable Intel: the whole Intel menu is off
         bool leavingThumbs = _pageIndex == PageGroups_ && index != PageGroups_;     // the character list is on this page
         _pageIndex = index;
         string? group = index >= 1 && index <= 4 ? "Switcher" : index == 6 ? "Intel" : null;
@@ -4476,10 +4484,13 @@ public partial class SettingsWindow : Window
         if (clean) _stateBaseline = StateSnapshot();
     }
 
-    /// <summary>The tray's Disable Intel went on or off: dim the Scanner and Map links to match.</summary>
+    /// <summary>The tray's Disable Intel went on or off: the whole Intel group (settings page, Scanner, Map,
+    /// Pings, Jabber) dims to match, and sitting on the Intel settings page when it switches off moves you
+    /// to General rather than leaving an inert page open.</summary>
     internal void FollowIntel(bool enabled)
     {
         foreach (var text in _intelNavTexts) text.Opacity = enabled ? 1 : 0.4;
+        if (!enabled && _pageIndex == PageIntelSettings_) SelectPage(0);
     }
 
     // ---------- saved layouts ----------
@@ -4687,7 +4698,7 @@ public partial class SettingsWindow : Window
     {
         if (!_quiet)
         {
-            SelectPage(page);
+            SelectPage(page, force: true);
             ExpandCardsOnPage(page);                          // so the field that needs fixing isn't hidden in a collapsed section
             Warn(message);
         }

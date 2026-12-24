@@ -23,6 +23,9 @@ internal sealed class MapReportFeed
     private readonly Dictionary<int, (string Name, int Category)> _groups = new();
     private readonly Dictionary<int, string> _names = new();
     private readonly Dictionary<long, (long System, IntelMapHoverKillmail Report)> _kills = new();
+    /// <summary>Kills seen in the last hour, kept apart from the fifteen-minute ring window so the hover
+    /// card's heading can show a "1hr zkill" count. Keyed by killmail id so a mail counts once.</summary>
+    private readonly Dictionary<long, (long System, DateTimeOffset Time)> _hourKills = new();
     private long _sequence;
     private DateTimeOffset _nextKillRequest;
     private static readonly Regex Token = new(@"[\p{L}\p{N}][\p{L}\p{N}'._-]*", RegexOptions.Compiled);
@@ -242,9 +245,11 @@ internal sealed class MapReportFeed
             else continue;
             if (Clear.IsMatch(rest))
             {
-                // "clr" clears the system completely: everything reported for it so far is dropped, so the
-                // ring disappears at once instead of turning white for the rest of its life.
-                active.Remove(nodeId);
+                // "clr" clears the system completely: everything reported for it so far is dropped. The clear
+                // stays behind as a marker report instead of vanishing, so the sectioned ring style can grey
+                // the system out for the rest of the window; the classic halos ignore markers and draw
+                // nothing at all, exactly as before. The next real report starts a fresh list (see below).
+                if (active.Remove(nodeId)) active[nodeId] = [(row, "", true)];
                 continue;
             }
             if (rest.Length == 0 || rest.EndsWith('?')) continue;
@@ -325,17 +330,23 @@ internal sealed class MapReportFeed
                     }
                     remaining = remaining.Remove(match.Index, match.Length).Insert(match.Index, new string(' ', match.Length));
                 }
+                // "Eden Smith- Gottem +6" means the reporter plus six more the line did not name: they count
+                // toward the sectioned ring's weight even though they never become pilot rows.
+                var extra = Regex.Match(body, @"\+(\d+)");
                 items.Add(new() { ReportId = $"intel:{row.Serial}", TimestampUtc = row.Time.ToUniversalTime(),
                     ReporterName = IntelWindow.Sender(row.Line), MessageText = clear ? "clear" : IntelWindow.Body(row.Line),
-                    IsClear = clear,
+                    IsClear = clear, HiddenHostileCount = extra.Success && int.TryParse(extra.Groups[1].Value, out int hidden)
+                        && hidden > 0 ? hidden : 0,
                     Ships = ships, Hostiles = pilots, HostileCount = pilots.Count });
             }
             result[system] = items;
         }
 
         // Only the newest mention of a reported pilot survives: pilot X seen in system A and then in system B
-        // leaves B's report alone and drops X from A. Ship sightings stay wherever they were reported (the later
-        // report may not have named them), and a report left with nothing at all is dropped.
+        // leaves B's report alone and drops X from A - and when every pilot of a report has been seen elsewhere,
+        // the whole line goes with them, ships included, so the old system reads as completely clear, exactly
+        // like a "clr". A report a newer one for the same system already fully shows is dropped as well: the
+        // same sighting reported twenty times reads once, aged from the most recent report.
         var newest = new Dictionary<string, IntelMapHoverReport>(StringComparer.OrdinalIgnoreCase);
         foreach (var report in result.Values.SelectMany(x => x).OrderByDescending(r => r.TimestampUtc))
             foreach (var hostile in report.Hostiles)
@@ -343,20 +354,36 @@ internal sealed class MapReportFeed
         foreach (var system in result.Keys.ToArray())
         {
             var kept = new List<IntelMapHoverReport>();
-            foreach (var report in result[system])
+            var shownShips = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var report in result[system].OrderByDescending(r => r.TimestampUtc))
             {
                 var hostiles = report.Hostiles.Where(h => ReferenceEquals(newest[h.Name], report)).ToList();
-                if (hostiles.Count == report.Hostiles.Count) { kept.Add(report); continue; }
-                if (hostiles.Count == 0 && report.Ships.Count == 0 && !report.IsClear) continue;   // nothing left to show
-                kept.Add(new()
+                if (report.Hostiles.Count > 0 && hostiles.Count == 0) continue;   // every pilot moved on: the sighting is stale
+                if (hostiles.Count == 0 && report.Ships.Count > 0 &&
+                    report.Ships.All(s => shownShips.Contains(s.ShipDisplayName ?? string.Empty))) continue;   // a newer report already shows it
+                if (hostiles.Count == report.Hostiles.Count) kept.Add(report);
+                else kept.Add(new()
                 {
                     ReportId = report.ReportId, TimestampUtc = report.TimestampUtc, ReporterName = report.ReporterName,
                     MessageText = report.MessageText, IsClear = report.IsClear, Ships = report.Ships,
                     HiddenShipCount = report.HiddenShipCount, Hostiles = hostiles, HiddenHostileCount = report.HiddenHostileCount,
                     HostileCount = hostiles.Count
                 });
+                foreach (var ship in report.Ships)
+                    if (!string.IsNullOrWhiteSpace(ship.ShipDisplayName)) shownShips.Add(ship.ShipDisplayName!);
             }
-            if (kept.Count == 0) result.Remove(system);
+            if (kept.Count == 0)
+            {
+                // Every pilot of this system has been reported elsewhere, so it is exactly as clear as a
+                // "clr". A clear marker takes the system's place (the sectioned style greys it out, the
+                // classic halos ignore it), aged from the newest sighting that just moved on.
+                var last = result[system];
+                result[system] = [new()
+                {
+                    ReportId = $"intel:clear:{system}", TimestampUtc = last.Count > 0 ? last[0].TimestampUtc : DateTime.UtcNow,
+                    ReporterName = "", MessageText = "clear", IsClear = true, Ships = [], Hostiles = [], HostileCount = 0
+                }];
+            }
             else result[system] = kept;
         }
         return result;
@@ -366,6 +393,8 @@ internal sealed class MapReportFeed
         await RefreshStandingsAsync(ct);
         var cutoff = DateTime.UtcNow.AddMinutes(-15);
         foreach (var id in _kills.Where(x => x.Value.Report.TimestampUtc < cutoff).Select(x => x.Key).ToArray()) _kills.Remove(id);
+        var hourCutoff = DateTime.UtcNow.AddMinutes(-60);
+        foreach (var id in _hourKills.Where(x => x.Value.Time.UtcDateTime < hourCutoff).Select(x => x.Key).ToArray()) _hourKills.Remove(id);
         if (DateTimeOffset.UtcNow >= _nextKillRequest)
         {
             _nextKillRequest = DateTimeOffset.UtcNow.AddSeconds(6);
@@ -403,6 +432,11 @@ internal sealed class MapReportFeed
         return _kills.Values.GroupBy(x => x.System).ToDictionary(g => g.Key,
             g => (IReadOnlyList<IntelMapHoverKillmail>)g.Select(x => x.Report).OrderByDescending(x => x.TimestampUtc).Take(8).ToArray());
     }
+
+    /// <summary>Killmails per system over the last hour, for the hover card's "1hr zkill" heading. Counts
+    /// accumulate from feed start, so the first hour after opening the map can read lower than a full one.</summary>
+    internal IReadOnlyDictionary<long, int> HourKillCounts() =>
+        _hourKills.Values.GroupBy(x => x.System).ToDictionary(g => g.Key, g => g.Count());
     private async Task AddKill(JsonElement root, DateTime cutoff, CancellationToken ct)
     {
         var mail = Get(root, "killmail");
@@ -410,8 +444,11 @@ internal sealed class MapReportFeed
         var id = Long(mail, "killmail_id");
         if (id <= 0) id = Long(root, "killmail_id");
         var system = Int(mail, "solar_system_id");
-        if (id <= 0 || system <= 0 || _kills.ContainsKey(id) ||
-            !DateTimeOffset.TryParse(Text(mail, "killmail_time"), out var time) || time.UtcDateTime < cutoff) return;
+        if (id <= 0 || system <= 0 || !DateTimeOffset.TryParse(Text(mail, "killmail_time"), out var time)) return;
+        // The hour window feeds the heading's "1hr zkill" count, so it is recorded before the fifteen-minute
+        // ring cutoff below rejects the mail; anything older than an hour belongs to neither window.
+        if (time.UtcDateTime >= DateTime.UtcNow.AddMinutes(-60)) _hourKills[id] = (system, time);
+        if (_kills.ContainsKey(id) || time.UtcDateTime < cutoff) return;
         var victim = Get(mail, "victim");
         var attackers = Get(mail, "attackers") is { ValueKind: JsonValueKind.Array } a ? a.EnumerateArray().ToArray() : [];
         var zkb = Get(root, "zkb");

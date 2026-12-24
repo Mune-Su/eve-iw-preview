@@ -163,11 +163,19 @@ internal static class MemoryCleaner
     }
 
     // Windows' own core processes are never touched (trimming them gains nothing and can make the desktop stutter),
-    // and neither is the audio engine (trimming it can crackle the sound)
+    // and neither is the audio engine (trimming it can crackle the sound). The Top Programs list reads the same
+    // set, so anything the trimmer refuses never shows up there with a Trim button either.
     private static readonly HashSet<string> AlwaysSkip = new(StringComparer.OrdinalIgnoreCase)
     {
         "system", "idle", "registry", "memory compression", "secure system", "smss", "csrss", "wininit",
-        "services", "lsass", "lsaiso", "winlogon", "dwm", "fontdrvhost", "audiodg"
+        "services", "lsass", "lsaiso", "winlogon", "dwm", "fontdrvhost", "audiodg",
+        // service hosts and Windows' own background programs: svchost alone is hundreds of MB across its
+        // instances, which used to put it at the top of the list with a live Trim button next to it
+        "svchost", "conhost", "RuntimeBroker", "taskhostw", "sihost", "WmiPrvSE", "spoolsv",
+        "MsMpEng", "SearchIndexer", "SearchHost", "SearchUI", "SearchFilterHost", "SearchProtocolHost",
+        "dllhost", "dasHost", "SgrmBroker", "WUDFHost", "NisSrv", "SecurityHealthService", "smartscreen",
+        "ctfmon", "ChsIME", "StartMenuExperienceHost", "ShellExperienceHost", "ApplicationFrameHost",
+        "SystemSettings", "TextInputHost", "LockApp"
     };
 
     private static bool? _admin;

@@ -150,6 +150,7 @@ public sealed class PreviewManager : IDisposable
     /// <summary>Saves the map window's sov-upgrade filter (Filter dropdown) on the active profile. Same flag the
     /// Settings > Intel "Show icons on map" checkbox writes, so the two stay one source of truth.</summary>
     public void SaveShowSovIconsOnMap(bool on) => Persist(s => s.ShowSovIconsOnMap = on);
+    public void SaveSectionedIntelRings(bool on) => Persist(s => s.SectionedIntelRings = on);
 
     /// <summary>Saves the user's ansiblex bridge list on the active profile (one "A - B" pair per entry).</summary>
     public void SaveAnsiblexBridges(IEnumerable<string> bridges) =>
@@ -2839,8 +2840,8 @@ public sealed class PreviewManager : IDisposable
     /// <summary>Everything intel (tray menu): the feed behind the alerts, map rings, the scanner and the map popout.</summary>
     public bool IntelEnabled => _state.IntelEnabled;
 
-    /// <summary>Turns everything intel off at once. The scanner and map popouts close while it is off and come
-    /// back the way they were when it is turned on again.</summary>
+    /// <summary>Turns everything intel off at once. The scanner, map, Pings and Jabber popouts close while it
+    /// is off and come back the way they were when it is turned on again.</summary>
     public void ToggleIntel()
     {
         _state.IntelEnabled = !_state.IntelEnabled;
@@ -2849,14 +2850,17 @@ public sealed class PreviewManager : IDisposable
         {
             if (PopoutLayout.WasOpen("Intel")) PreviewWindows.OpenIntel(activate: false);
             if (PopoutLayout.WasOpen("Map")) PreviewWindows.OpenMap(this, activate: false);
-            Log.Debug("INTEL", "intel enabled from the tray (feed, alerts and rings on)");
+            if (PopoutLayout.WasOpen("Pings")) JabberHub.OpenWindow(activate: false);
+            if (PopoutLayout.WasOpen("Chat")) JabberHub.OpenChat(activate: false);
+            Log.Debug("INTEL", "intel enabled from the tray (feed, alerts, rings and popouts on)");
         }
         else
         {
             // Closed by the program, not by the user, so PopoutLayout still counts them as open for the reopen above.
             PreviewWindows.CloseIntel();
             PreviewWindows.CloseMap();
-            Log.Debug("INTEL", "intel disabled from the tray (feed, alerts, rings and popouts off)");
+            JabberHub.CloseWindows();
+            Log.Debug("INTEL", "intel disabled from the tray (feed, alerts, rings, popouts and ping notifications off)");
         }
         _settingsWindow?.FollowIntel(_state.IntelEnabled);
     }

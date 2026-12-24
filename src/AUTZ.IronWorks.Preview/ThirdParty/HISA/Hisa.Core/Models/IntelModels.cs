@@ -110,7 +110,8 @@ public sealed class IntelMapHoverReport
     public required DateTime TimestampUtc { get; init; }
     public required string ReporterName { get; init; }
     public required string MessageText { get; init; }
-    /// <summary>A "clr" line. No longer produced as a report: a "clr" removes the system's reports outright (MapReportFeed), so the ring disappears.</summary>
+    /// <summary>A "clr" line, or a system whose pilots have all been reported elsewhere. Only the sectioned
+    /// ring style draws it (as the grey "cleared" band); the classic halos and the hover card ignore it.</summary>
     public bool IsClear { get; init; }
     public required IReadOnlyList<IntelMapHoverShip> Ships { get; init; }
     public int HiddenShipCount { get; init; }

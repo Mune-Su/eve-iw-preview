@@ -1,5 +1,18 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.35
+- Fixed: Configuration remembers its size and position again - it reopens where you left it, and it can never open taller than the screen any more.
+- Fixed: reopened popouts (Jabber, Pings, Memory, the map) come back in the stacking order you left them in, instead of Jabber and Pings ending up behind the map.
+- Fixed: the same intel report no longer shows twice - the duplicate caused by your clients' clocks drifting a second apart is gone, a pilot reported again has their timer restarted from the newest report, and a pilot seen in another system now clears their old system completely, like a clr.
+- Fixed: the channel MOTD is no longer read as intel - it used to light a ring on whichever system it named each time a client logged in.
+- Fixed: when two systems are pinged at the same time, their map cards push apart instead of overlapping.
+- Fixed: intel and kill rings now sit against the edge of the system dot instead of floating away from it.
+- New: a second ring style for the map - turn on Sectioned rings in the Filter menu and each system gets one tight band on its dot instead of the big halos: red for intel and enemy kills, a blue section for kills your own side got, split like a pie and slowly turning. The band is wider the more ships and kills are reported, it pulses like the old rings, hovering it opens the usual card with the pilots and ships, and a cleared system shows a grey pulsing band. The classic halos stay the default.
+- New: the map's hover card is leaner - it is two columns now (pilots left, ships right, a report with no ships shows NV), the raw chat line and the region line are gone, and killmail cards use the same layout with the loss line reduced to the ISK value.
+- New: a system's card header centres the security status and shows the last-hour zKillboard count on the right ("1hr zkill = N") whenever the zKillboard feed is running.
+- New: "+6" in an intel line - the reporter plus six pilots the line never named - now counts toward the sectioned ring's weight.
+- Fixed: Top Programs no longer shows Windows' own core processes (svchost and the like) - they used to appear with a Trim button even though the trimmer never touches them; they are now hidden from the list and never trimmed.
+- Fixed: Disable Intel now switches off the whole Intel menu - the Intel settings page, Scanner, Map, Pings and Jabber all dim and do nothing, the Pings and Jabber windows close and come back exactly as they were when you turn intel back on, Jabber ping notifications stay quiet while it is off, and none of those windows come back on their own after a restart.
 ## v0.20.34
 - Configuration > EVE UI is one Character Sorter now: the sort board, the copy buttons and the remove buttons sit together in a single card, and Backups has its own card below it that starts collapsed.
 - Copying is a two-step flow: click a character to ring it, press Copy From, click the characters to copy to (they light up), then press Copy To. Cancel backs out at any time without copying anything; the usual choice popup and confirm still follow.

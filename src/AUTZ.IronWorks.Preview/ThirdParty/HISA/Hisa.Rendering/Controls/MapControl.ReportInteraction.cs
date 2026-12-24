@@ -192,7 +192,7 @@ public sealed partial class MapControl
         _hasVisibleMarquee = false;
         _overlayScrollBars.Clear();
         _messageHits.Clear();
-        var manual = new List<(MapNode Node, Point Anchor, MapOverlayLayout Layout, Rect Bounds)>();
+        var manualSpecs = new List<(MapNode Node, Point Anchor, MapOverlayLayout Layout)>();
         foreach (var id in new[] { SelectedNodeId, _hoveredNodeId }.Where(id => id is not null).Distinct())
         {
             if (!_nodeById.TryGetValue(id!.Value, out var node) || !_nodeIndexById.TryGetValue(node.Id, out var index)) continue;
@@ -202,10 +202,22 @@ public sealed partial class MapControl
                     ? (ZkillRecentReportsByNodeId?.GetValueOrDefault(node.Id) ?? []).Select(KillReportId).ToHashSet(StringComparer.Ordinal)
                     : (IntelRecentReportsByNodeId?.GetValueOrDefault(node.Id) ?? []).Select(IntelReportId).ToHashSet(StringComparer.Ordinal);
             var layout = BuildOpenNodeOverlay(node, reports);
-            var anchor = _screenPositions[index];
-            manual.Add((node, anchor, layout, MapOverlayLayout.Place(anchor,
-                new Size(layout.Size.Width, Math.Min(480, layout.Size.Height)), Bounds.Size)));
+            manualSpecs.Add((node, _screenPositions[index], layout));
         }
+        // The hover card follows the pointer, so it keeps the spot its system's dot gives it; the pinned
+        // card (click a system) is pushed clear of it instead of the two landing on top of each other.
+        static Size ManualSize(MapOverlayLayout layout) => new(layout.Size.Width, Math.Min(480, layout.Size.Height));
+        var hoverSpecs = manualSpecs.Where(s => s.Node.Id == _hoveredNodeId).ToArray();
+        var pinSpecs = manualSpecs.Where(s => s.Node.Id != _hoveredNodeId).ToArray();
+        var hoverRect = hoverSpecs.Length > 0 ? MapOverlayLayout.Place(hoverSpecs[0].Anchor, ManualSize(hoverSpecs[0].Layout), Bounds.Size) : default;
+        var manual = new List<(MapNode Node, Point Anchor, MapOverlayLayout Layout, Rect Bounds)>();
+        foreach (var spec in pinSpecs)
+        {
+            var rect = MapOverlayLayout.Place(spec.Anchor, ManualSize(spec.Layout), Bounds.Size);
+            if (hoverSpecs.Length > 0) rect = PushApart(rect, [hoverRect], Bounds.Size);
+            manual.Add((spec.Node, spec.Anchor, spec.Layout, rect));
+        }
+        foreach (var spec in hoverSpecs) manual.Add((spec.Node, spec.Anchor, spec.Layout, hoverRect));
         var automatic = new List<(MapNode Node, Point Anchor, MapOverlayLayout Layout, long Sequence)>();
         foreach (var popup in _reportPopups.Active.Where(_ => ViewMode != MapViewMode.Universe || ReportPopupsShowInUniverse).OrderByDescending(p => p.LatestArrivalSequence).ThenBy(p => p.SystemName, StringComparer.Ordinal))
         {
@@ -218,10 +230,14 @@ public sealed partial class MapControl
             if (layout.Reports.Count > 0) automatic.Add((node, anchor, layout, popup.LatestArrivalSequence));
         }
         var placed = new List<(MapNode Node, Point Anchor, MapOverlayLayout Layout, Rect Bounds, long Sequence)>();
+        // Two systems that ping together would land their cards on top of each other: each card after the
+        // first is nudged clear of the ones already placed (and of the hover card), staying inside the map.
+        var obstacles = manual.Select(m => m.Bounds).ToList();
         foreach (var entry in automatic)
         {
             var size = new Size(entry.Layout.Size.Width, Math.Min(320, entry.Layout.Size.Height));
-            var rect = MapOverlayLayout.Place(entry.Anchor, size, Bounds.Size);
+            var rect = PushApart(MapOverlayLayout.Place(entry.Anchor, size, Bounds.Size), obstacles, Bounds.Size);
+            obstacles.Add(rect);
             placed.Add((entry.Node, entry.Anchor, entry.Layout, rect, entry.Sequence));
         }
         // Connectors sit below every card; drawing and hit regions share the paint order.
@@ -258,6 +274,45 @@ public sealed partial class MapControl
             : _nodeOverlayViews.LastOrDefault(v => v.Bounds.Contains(_lastPointerPosition));
         _reportPopups.SetHovered(hovered?.SystemName);
         UpdateReportOverlayTimer();
+    }
+
+    /// <summary>Moves a freshly placed card off the cards already on screen - trying down, up, then sideways -
+    /// and keeps the result inside the map. The newest ping holds the spot by its own system.</summary>
+    private static Rect PushApart(Rect rect, List<Rect> obstacles, Size viewport)
+    {
+        const double gap = 6;
+        var inset = MapOverlayLayout.ViewportInset;
+        for (int pass = 0; pass < 8; pass++)
+        {
+            Rect? hit = null;
+            foreach (var obstacle in obstacles)
+                if (obstacle.Intersects(rect)) { hit = obstacle; break; }
+            if (hit is null) break;
+            var h = hit.Value;
+            Rect[] candidates =
+            [
+                new(rect.X, h.Bottom + gap, rect.Width, rect.Height),
+                new(rect.X, h.Top - gap - rect.Height, rect.Width, rect.Height),
+                new(h.Right + gap, rect.Y, rect.Width, rect.Height),
+                new(h.Left - gap - rect.Width, rect.Y, rect.Width, rect.Height),
+            ];
+            Rect? moved = null;
+            foreach (var candidate in candidates)
+            {
+                if (candidate.Left < inset || candidate.Top < inset ||
+                    candidate.Right > viewport.Width - inset || candidate.Bottom > viewport.Height - inset) continue;
+                bool clear = true;
+                foreach (var obstacle in obstacles)
+                    if (obstacle.Intersects(candidate)) { clear = false; break; }
+                if (clear) { moved = candidate; break; }
+            }
+            // Nothing fits as placed: take the downward nudge and let the next pass refine it.
+            rect = moved ?? candidates[0];
+        }
+        return new Rect(
+            Math.Clamp(rect.Left, inset, Math.Max(inset, viewport.Width - inset - rect.Width)),
+            Math.Clamp(rect.Top, inset, Math.Max(inset, viewport.Height - inset - rect.Height)),
+            rect.Width, rect.Height);
     }
 
     private void DrawNodeOverlay(DrawingContext context, MapNode node, MapOverlayLayout layout, Rect rect, bool automatic)

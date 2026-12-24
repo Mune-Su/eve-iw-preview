@@ -72,12 +72,25 @@ internal sealed class IntelLogFeed
                 {
                     string line = raw.Trim().TrimStart('\uFEFF');
                     if (!IntelWindow.LogTime.IsMatch(line) || !line.Contains('>')) continue;
+                    // The channel MOTD names real systems ("PR-8CA - 1st Taj Mahgoon"), so reading it as
+                    // intel lights a ring on a system nobody reported, every time a client logs in.
+                    if (IntelWindow.Sender(line) == "EVE System") continue;
                     // The same report can be written into several clients' channel logs.
                     string key = channel.ToLowerInvariant() + "|" + line;
                     if (!_seen.Add(key)) continue;
                     _seenOrder.Enqueue(key);
                     while (_seenOrder.Count > 10000) _seen.Remove(_seenOrder.Dequeue());
-                    pending.Add(new(++_serial, channel, line, IntelWindow.ParseTime(line)));
+                    var time = IntelWindow.ParseTime(line);
+                    // The clients' clocks drift, so the same message lands with timestamps a second or two
+                    // apart and the exact-line check above cannot see it. The message without its time
+                    // prefix, seen again within a few seconds, is the same report.
+                    string content = channel.ToLowerInvariant() + "|" + IntelWindow.LogTime.Replace(line, "", 1).Trim();
+                    if (_recentContent.TryGetValue(content, out var previous) && (time - previous).Duration() <= ContentWindow)
+                        continue;
+                    _recentContent[content] = time;
+                    _recentContentOrder.Enqueue(content);
+                    while (_recentContentOrder.Count > 5000) _recentContent.Remove(_recentContentOrder.Dequeue());
+                    pending.Add(new(++_serial, channel, line, time));
                     if (pending.Count > 2000) pending.RemoveAt(0);
                 }
             }
@@ -88,6 +101,10 @@ internal sealed class IntelLogFeed
     private readonly Dictionary<string, long> _offsets = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _seen = new(StringComparer.Ordinal);
     private readonly Queue<string> _seenOrder = new();
+    /// <summary>How far apart two clients' log timestamps may sit and still count as one report.</summary>
+    private static readonly TimeSpan ContentWindow = TimeSpan.FromSeconds(5);
+    private readonly Dictionary<string, DateTime> _recentContent = new(StringComparer.Ordinal);
+    private readonly Queue<string> _recentContentOrder = new();
     private readonly List<string> _channels = new();
     private bool Selected(string filename)
     {

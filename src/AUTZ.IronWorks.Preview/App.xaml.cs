@@ -106,10 +106,10 @@ public partial class App : Application
         _manager.Start();
         Dispatcher.UIThread.Post(() =>
         {
-            if (PopoutLayout.WasOpen("Pings")) JabberHub.OpenWindow(false);
-            if (PopoutLayout.WasOpen("Chat")) JabberHub.OpenChat(false);
-            if (PopoutLayout.WasOpen("Settings")) _manager.OpenSettings(false);
             // A disabled intel stays closed after a restart; the tray's Enable Intel brings the windows back.
+            if (state.IntelEnabled && PopoutLayout.WasOpen("Pings")) JabberHub.OpenWindow(false);
+            if (state.IntelEnabled && PopoutLayout.WasOpen("Chat")) JabberHub.OpenChat(false);
+            if (PopoutLayout.WasOpen("Settings")) _manager.OpenSettings(false);
             if (state.IntelEnabled && PopoutLayout.WasOpen("Intel")) PreviewWindows.OpenIntel(activate: false);
             if (state.IntelEnabled && PopoutLayout.WasOpen("Map")) PreviewWindows.OpenMap(_manager, activate: false);
             if (PopoutLayout.WasOpen("Memory")) PreviewWindows.OpenMemory(_manager, activate: false);
@@ -132,6 +132,9 @@ public partial class App : Application
 
     internal static void Shutdown()
     {
+        // write the window bounds and stacking order while every window is still open: the Exit-time
+        // cleanup runs after the windows are closed and can no longer snapshot them
+        PopoutLayout.Flush();
         var lifetime = Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
         if (lifetime is not null) lifetime.Shutdown();
         else Environment.Exit(0);

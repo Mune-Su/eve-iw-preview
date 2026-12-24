@@ -43,6 +43,7 @@ internal sealed class NewEdenMapWindow : Window
     private readonly CancellationTokenSource _reportLifetime = new();
     private readonly CheckBox _showIntel = new() { Content = "Intel Reports", IsChecked = true, FontSize = 11, Classes = { "compact" } };
     private readonly CheckBox _showKills = new() { Content = "zKillboard", IsChecked = true, FontSize = 11, Classes = { "compact" } };
+    private readonly CheckBox _sectionedRings = new() { Content = "Sectioned rings", FontSize = 11, Classes = { "compact" } };
     private bool _readingIntel, _readingKills;
     private AppSettings? _fallbackReportSettings;
 
@@ -52,7 +53,11 @@ internal sealed class NewEdenMapWindow : Window
         if (_showIntel.IsChecked == true) _ = RefreshIntelReportsAsync(_reportLifetime.Token);
         else _map.IntelRecentReportsByNodeId = null;
         if (_showKills.IsChecked == true) _ = RefreshKillReportsAsync(_reportLifetime.Token);
-        else _map.ZkillRecentReportsByNodeId = null;
+        else
+        {
+            _map.ZkillRecentReportsByNodeId = null;
+            _map.ZkillHourCountsByNodeId = null;
+        }
     }
 
     private async Task RefreshIntelReportsAsync(CancellationToken ct)
@@ -84,7 +89,12 @@ internal sealed class NewEdenMapWindow : Window
         {
             MapReportFeed.SetSelfCharacters(_characters.Keys);   // blue = my own corp and alliance
             var reports = await _killFeed.KillsAsync(ct);
-            if (!ct.IsCancellationRequested && _showKills.IsChecked == true) _map.ZkillRecentReportsByNodeId = reports;
+            if (!ct.IsCancellationRequested && _showKills.IsChecked == true)
+            {
+                _map.ZkillRecentReportsByNodeId = reports;
+                // Feeds the heading's "1hr zkill = N" count alongside the fifteen-minute rings.
+                _map.ZkillHourCountsByNodeId = _killFeed.HourKillCounts();
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex) { Log.Debug("MAP", "zKillboard: " + ex.Message); }
@@ -250,6 +260,7 @@ internal sealed class NewEdenMapWindow : Window
             _reportLifetime.Cancel();
             _map.IntelRecentReportsByNodeId = null;
             _map.ZkillRecentReportsByNodeId = null;
+            _map.ZkillHourCountsByNodeId = null;
             _characterTimer.Stop();
             _activeDelay.Stop();
             _zoomTimer.Stop();
@@ -332,6 +343,8 @@ internal sealed class NewEdenMapWindow : Window
         if (_syncingFilter) return;
         _manager?.SaveMapSecurityColoring(_filterSecurity.IsChecked == true);
         _manager?.SaveShowSovIconsOnMap(_filterSov.IsChecked == true);
+        _manager?.SaveSectionedIntelRings(_sectionedRings.IsChecked == true);
+        _map.SectionedIntelRings = _sectionedRings.IsChecked == true;
         _filterButton.Content = "▽";
         ApplyColorModes();
     }
@@ -350,14 +363,18 @@ internal sealed class NewEdenMapWindow : Window
     {
         _filterSecurity.IsChecked = _manager?.Settings.MapSecurityColoring != false;
         _filterSov.IsChecked = _manager?.Settings.ShowSovIconsOnMap != false;
+        _sectionedRings.IsChecked = _manager?.Settings.SectionedIntelRings == true;
+        _map.SectionedIntelRings = _sectionedRings.IsChecked == true;
         _filterButton.Content = "▽";
         _filterSecurity.IsCheckedChanged += (_, _) => FilterChanged();
         _filterSov.IsCheckedChanged += (_, _) => FilterChanged();
+        _sectionedRings.IsCheckedChanged += (_, _) => FilterChanged();
         var list = new StackPanel { Margin = new Thickness(8, 6, 8, 6), Spacing = 4 };
         list.Children.Add(_filterSecurity);
         list.Children.Add(_filterSov);
         list.Children.Add(_showIntel);
         list.Children.Add(_showKills);
+        list.Children.Add(_sectionedRings);
         _showIntel.IsCheckedChanged += (_, _) => RefreshMapReports();
         _showKills.IsCheckedChanged += (_, _) => RefreshMapReports();
         var flyout = new Flyout
@@ -378,12 +395,15 @@ internal sealed class NewEdenMapWindow : Window
         if (s is null) return;
         bool security = s.MapSecurityColoring;
         bool sov = s.ShowSovIconsOnMap;
-        if (_filterSecurity.IsChecked == security && _filterSov.IsChecked == sov) return;
+        bool sectioned = s.SectionedIntelRings;
+        if (_filterSecurity.IsChecked == security && _filterSov.IsChecked == sov && _sectionedRings.IsChecked == sectioned) return;
         _syncingFilter = true;
         _filterSecurity.IsChecked = security;
         _filterSov.IsChecked = sov;
+        _sectionedRings.IsChecked = sectioned;
         _syncingFilter = false;
         _filterButton.Content = "▽";
+        _map.SectionedIntelRings = sectioned;
         ApplyColorModes();
     }
 

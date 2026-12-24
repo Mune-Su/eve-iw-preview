@@ -60,50 +60,52 @@ public sealed partial class MapControl
             }, MapOverlayLayout.SectionGap);
         }
 
-        void AddMessage(string value)
-        {
-            value = CompactOverlayMessage(value);
-            if (value.Length == 0) return;
-            Add(width =>
-            {
-                var row = new MapOverlayRow { PreferredWidth = 0 };
-                var text = Text(value, double.PositiveInfinity, muted: true);
-                row.Elements.Add(new(new Rect(0, 0, width, text.Height + 5), (_, _) => { }, Text: value, MarqueeText: text));
-                return row;
-            });
-        }
-
         void AddHeading(string title, string? right = null, IBrush? titleBrush = null, bool system = false,
-            OverlayIcon? icon = null, double before = MapOverlayLayout.RowGap, string? url = null)
+            OverlayIcon? icon = null, double before = MapOverlayLayout.RowGap, string? url = null, string? center = null)
         {
             Add(width =>
             {
                 var row = new MapOverlayRow();
                 var offset = icon is null ? 0 : icon.Width + gap;
+                // On a system heading the centred piece is the security status and the right-hand text is
+                // the last-hour zKillboard count (stable width so the card never jumps as kills come in).
                 var rightText = string.IsNullOrWhiteSpace(right) ? null : Text(right, width,
-                    weight: system ? FontWeight.Normal : FontWeight.Medium,
-                    size: system ? MapTypography.HeadingSize : MapTypography.SecondarySize,
-                    lines: 1, brush: system ? GetCachedBrush(MapTypography.ReadableColor(GetSecurityColor(node))) : OverlayAgeBrush);
+                    weight: FontWeight.Medium, size: MapTypography.SecondarySize, lines: 1,
+                    brush: system ? OverlayMutedBrush : OverlayAgeBrush);
                 var rightWidth = rightText?.Width ?? 0;
-                if (!system && rightText is not null)
-                    rightWidth = Math.Max(rightWidth, Text("59m 59s ago", width, weight: FontWeight.Medium,
-                        size: MapTypography.SecondarySize).Width);
+                if (rightText is not null)
+                    rightWidth = Math.Max(rightWidth, Text(system ? "1hr zkill = 999" : "59m 59s ago", width,
+                        weight: FontWeight.Medium, size: MapTypography.SecondarySize).Width);
+                var centerText = string.IsNullOrWhiteSpace(center) ? null : Text(center, width,
+                    weight: system ? FontWeight.Normal : FontWeight.Medium,
+                    size: system ? MapTypography.HeadingSize : MapTypography.SecondarySize, lines: 1,
+                    brush: system ? GetCachedBrush(MapTypography.ReadableColor(GetSecurityColor(node))) : OverlayTextBrush);
                 var closeSpace = system && reduced ? 20 : 0;
                 var reserved = (rightText is null ? 0 : rightWidth + MapOverlayLayout.SectionGap) + closeSpace;
-                var titleText = Text(title, width - offset - reserved, weight: FontWeight.SemiBold,
+                var centerGap = centerText is null ? 0 : centerText.Width + MapOverlayLayout.SectionGap;
+                // The title may run up to the centre's left edge, never under it.
+                var titleBudget = width - offset - reserved;
+                if (centerText is not null && double.IsFinite(width))
+                    titleBudget = Math.Min(titleBudget, Math.Max(0,
+                        (width - closeSpace - centerText.Width) / 2 - offset - MapOverlayLayout.SectionGap));
+                var titleText = Text(title, titleBudget, weight: FontWeight.SemiBold,
                     size: system ? MapTypography.HeadingSize : MapTypography.BodySize, lines: 2, brush: titleBrush);
-                var height = Math.Max(titleText.Height, Math.Max(rightText?.Height ?? 0, icon?.Height ?? 0));
+                var height = Math.Max(titleText.Height, Math.Max(rightText?.Height ?? 0,
+                    Math.Max(centerText?.Height ?? 0, icon?.Height ?? 0)));
                 if (system && reduced)
                 {
                     row.MinimumHeight = 20; // Keep the close target clear of metadata.
                     height = Math.Max(height, row.MinimumHeight);
                 }
                 row.PreferredWidth = offset + Text(title, double.PositiveInfinity, weight: FontWeight.SemiBold,
-                    size: system ? MapTypography.HeadingSize : MapTypography.BodySize).Width + reserved;
-                var actualWidth = double.IsFinite(width) ? width : offset + titleText.Width + reserved;
+                    size: system ? MapTypography.HeadingSize : MapTypography.BodySize).Width + reserved + centerGap;
+                var actualWidth = double.IsFinite(width) ? width : offset + titleText.Width + reserved + centerGap;
                 if (icon is not null)
                     row.Elements.Add(new(new Rect(0, (height - icon.Height) / 2, icon.Width, icon.Height), icon.Draw, icon.Url, icon.Tooltip));
                 row.AddText(title, titleText, offset, (height - titleText.Height) / 2, title, url);
+                if (centerText is not null)
+                    row.AddText(center!, centerText, Math.Max(offset, (actualWidth - closeSpace - centerText.Width) / 2),
+                        (height - centerText.Height) / 2);
                 if (rightText is not null)
                     row.AddText(right!, rightText, actualWidth - closeSpace - rightText.Width, (height - rightText.Height) / 2);
                 return row;
@@ -124,76 +126,63 @@ public sealed partial class MapControl
             });
         }
 
-        OverlayIcon ShipIcon(IntelMapHoverShip ship) => new((context, rect) => DrawIntelShipIcon(context, ship, rect.TopLeft, iconSize),
-            ship.ShipTypeId is > 0 ? $"https://zkillboard.com/ship/{ship.ShipTypeId}/" : null,
-            ship.ShipDisplayName, Role: "ship");
-
-        void AddIdentity(IntelMapHoverHostile identity, string? membershipOverride = null, bool loss = false)
+        // Two lean columns: pilots on the left, ships on the right - ships are never paired to pilots.
+        // No ships at all collapses the right column to one muted "NV" (no vision); no pilots promotes
+        // the ships into the left column instead of leaving an empty column of NVs.
+        void AddPersonShipColumns(IReadOnlyList<(string Text, string? Url)> people,
+            IReadOnlyList<(string Text, string? Url)> ships, bool loss = false)
         {
-            var icons = new List<OverlayIcon>();
-            if (identity.ShipTypeId is > 0 || !string.Equals(identity.ShipDisplayName, "Unknown", StringComparison.OrdinalIgnoreCase)
-                && !string.IsNullOrWhiteSpace(identity.ShipDisplayName))
-                icons.Add(ShipIcon(new IntelMapHoverShip { ShipDisplayName = identity.ShipDisplayName,
-                    ShipIconKey = identity.ShipIconKey, ShipTypeId = identity.ShipTypeId }));
-            if (identity.CorporationId is int corporation && corporation > 0)
-                icons.Add(new((context, rect) => DrawOrganizationLogoChip(context, rect.X, rect.Y, iconSize, "corporations", corporation),
-                    $"https://zkillboard.com/corporation/{corporation}/", identity.CorporationTicker, Role: "corporation"));
-            if (identity.AllianceId is int alliance && alliance > 0)
-                icons.Add(new((context, rect) => DrawOrganizationLogoChip(context, rect.X, rect.Y, iconSize, "alliances", alliance),
-                    $"https://zkillboard.com/alliance/{alliance}/", identity.AllianceTicker, Role: "alliance"));
-            icons.Add(new((context, rect) => DrawCharacterPortraitChip(context, rect.X, rect.Y, iconSize,
-                identity.CharacterId ?? 0, identity.Name), identity.CharacterId is > 0
-                    ? $"https://zkillboard.com/character/{identity.CharacterId}/" : null, identity.Name, Role: "portrait"));
-            var membership = membershipOverride ?? BuildIntelMembershipTickerSummary(identity);
-            Add(width =>
+            var left = people;
+            var right = ships;
+            if (left.Count == 0 && right.Count > 0)
             {
-                var row = new MapOverlayRow();
-                var inset = loss ? 4 : 0;
-                var lead = inset + icons.Sum(i => i.Width + gap);
-                var stacked = width < lead + 48;
-                var textX = stacked ? inset : lead;
-                var text = Text(identity.Name, width - textX,
-                    weight: FontWeight.Medium, lines: 2);
-                var membershipText = string.IsNullOrWhiteSpace(membership) ? null
-                    : Text(membership, width - textX, muted: true,
-                        size: MapTypography.SecondarySize, lines: 2);
-                var textHeight = text.Height + (membershipText?.Height ?? 0);
-                var height = Math.Max(iconSize, textHeight);
-                var textY = stacked ? iconSize + MapOverlayLayout.RowGap : (height - textHeight) / 2;
-                var x = (double)inset;
-                var y = stacked ? 0 : (height - iconSize) / 2;
-                foreach (var item in icons)
+                left = right;
+                right = [];
+            }
+            else if (right.Count == 0 && left.Count > 0)
+            {
+                right = [("NV", null)];
+            }
+            if (left.Count == 0) return;
+            var rowCount = Math.Max(left.Count, right.Count);
+            for (var i = 0; i < rowCount; i++)
+            {
+                Add(width =>
                 {
-                    if (stacked && x > inset && x + item.Width > width)
-                    {
-                        x = inset;
-                        y += iconSize + MapOverlayLayout.RowGap;
-                    }
-                    row.Elements.Add(new(new Rect(x, y, item.Width, iconSize), item.Draw, item.Url, item.Tooltip, Role: item.Role));
-                    x += item.Width + gap;
-                }
-                if (stacked) textY = y + iconSize + MapOverlayLayout.RowGap;
-                row.AddText(identity.Name, text, textX, textY, identity.Name,
-                    identity.CharacterId is > 0 ? $"https://zkillboard.com/character/{identity.CharacterId}/" : null);
-                if (membershipText is not null)
-                    row.AddText(membership, membershipText, textX, textY + text.Height, membership);
-                if (loss)
-                {
-                    var rowHeight = row.Height;
-                    row.Elements.Add(new(new Rect(0, 0, 2, rowHeight), (context, rect) =>
-                        context.FillRectangle(new SolidColorBrush(Color.Parse("#C77878")), rect), Role: "loss-accent"));
-                }
-                return row;
-            });
+                    var row = new MapOverlayRow();
+                    var rightItem = i < right.Count ? right[i] : default((string Text, string? Url)?);
+                    var rightText = rightItem is { } ship ? Text(ship.Text, width,
+                        muted: string.Equals(ship.Text, "NV", StringComparison.Ordinal),
+                        weight: FontWeight.Medium, lines: 1) : null;
+                    var inset = loss ? 5 : 0;
+                    var leftBudget = Math.Max(40, width - inset - (rightText?.Width ?? 0)
+                        - (rightText is null ? 0 : MapOverlayLayout.SectionGap));
+                    var leftItem = i < left.Count ? left[i] : default((string Text, string? Url)?);
+                    var leftText = leftItem is { } person ? Text(person.Text, leftBudget,
+                        weight: FontWeight.Medium, lines: 1) : null;
+                    var height = Math.Max(leftText?.Height ?? 0, rightText?.Height ?? 0);
+                    row.PreferredWidth = inset + (leftText?.Width ?? 0) +
+                        (rightText is null ? 0 : MapOverlayLayout.SectionGap + rightText.Width);
+                    if (leftText is not null && leftItem is { } pilot)
+                        row.AddText(pilot.Text, leftText, inset, (height - leftText.Height) / 2, pilot.Text, pilot.Url);
+                    if (rightText is not null && rightItem is { } vessel)
+                        row.AddText(vessel.Text, rightText, width - rightText.Width,
+                            (height - rightText.Height) / 2, vessel.Text, vessel.Url);
+                    if (loss)
+                        row.Elements.Add(new(new Rect(0, 0, 2, height), (context, rect) =>
+                            context.FillRectangle(new SolidColorBrush(Color.Parse("#C77878")), rect), Role: "loss-accent"));
+                    return row;
+                });
+            }
         }
 
-        AddHeading(node.Name, InfoBoxShowSecurityStatus && node.Security is { } security
-            ? RoundSecurityForDisplay(security).ToString("0.0", CultureInfo.InvariantCulture) : null, system: true, before: 0,
+        var securityText = InfoBoxShowSecurityStatus && node.Security is { } security
+            ? RoundSecurityForDisplay(security).ToString("0.0", CultureInfo.InvariantCulture) : null;
+        // The last-hour zKillboard count sits at the heading's right edge; it vanishes when no feed is attached.
+        var hourKills = ZkillHourCountsByNodeId is { } hourCounts ? hourCounts.GetValueOrDefault(node.Id) : (int?)null;
+        AddHeading(node.Name, hourKills is { } count ? $"1hr zkill = {count}" : null,
+            system: true, before: 0, center: securityText,
             url: $"https://zkillboard.com/system/{node.Id}/");
-        var location = new List<string>();
-        if (InfoBoxShowRegion && !string.IsNullOrWhiteSpace(node.RegionName)) location.Add(node.RegionName);
-        if (InfoBoxShowConstellation && !string.IsNullOrWhiteSpace(node.ConstellationName)) location.Add(node.ConstellationName);
-        AddText(string.Join(" · ", location), muted: true);
         if (!reduced)
         {
             if (InfoBoxShowStarClass) AddText(GetStarClassDisplayValue(node), muted: true);
@@ -287,15 +276,20 @@ public sealed partial class MapControl
         {
             AddHeading("Intel report", FormatRelativeAge(intel.TimestampUtc),
                 GetCachedBrush(MapTypography.ReadableColor(GetIntelHostileColor(intel.HostileCount))));
-            foreach (var ship in intel.Ships.Where(s => !string.IsNullOrWhiteSpace(s.ShipDisplayName) && !string.Equals(s.ShipDisplayName, "Unknown", StringComparison.OrdinalIgnoreCase)))
-                AddIconText(ship.Count > 0 ? $"{ship.Count}× {ship.ShipDisplayName}" : ship.ShipDisplayName, ShipIcon(ship), weight: FontWeight.Medium,
-                    url: ship.ShipTypeId is > 0 ? $"https://zkillboard.com/ship/{ship.ShipTypeId}/" : null);
-            foreach (var hostile in intel.Hostiles.Take(4)) AddIdentity(hostile);
+            List<(string Text, string? Url)> people = [.. intel.Hostiles.Take(4).Select(hostile => (
+                hostile.Name,
+                hostile.CharacterId is > 0 ? $"https://zkillboard.com/character/{hostile.CharacterId}/" : null))];
+            List<(string Text, string? Url)> ships = [.. intel.Ships
+                .Where(ship => !string.IsNullOrWhiteSpace(ship.ShipDisplayName)
+                    && !string.Equals(ship.ShipDisplayName, "Unknown", StringComparison.OrdinalIgnoreCase))
+                .Select(ship => (
+                    ship.Count > 0 ? $"{ship.Count}× {ship.ShipDisplayName}" : ship.ShipDisplayName,
+                    ship.ShipTypeId is > 0 ? $"https://zkillboard.com/ship/{ship.ShipTypeId}/" : null))];
+            AddPersonShipColumns(people, ships);
             var overflow = new List<string>();
             if (intel.HiddenShipCount > 0) overflow.Add($"+{intel.HiddenShipCount} ships");
-            if (intel.HiddenHostileCount > 0) overflow.Add($"+{intel.HiddenHostileCount} hostiles");
+            if (intel.HiddenHostileCount > 0) overflow.Add($"+{intel.HiddenHostileCount} others");
             AddText(string.Join(" · ", overflow), muted: true);
-            AddMessage(intel.MessageText);
         }
         void AddKill(IntelMapHoverKillmail kill)
         {
@@ -308,22 +302,47 @@ public sealed partial class MapControl
                 if (KillmailIcon.Value is { } bitmap) DrawBitmap(context, bitmap, rect.TopLeft, MapOverlayLayout.HeadingIconSize);
             }, string.IsNullOrWhiteSpace(kill.KillmailUrl) ? null : kill.KillmailUrl, "Open killmail",
                 Width: MapOverlayLayout.HeadingIconSize, Height: MapOverlayLayout.HeadingIconSize));
-            var lossLabel = $"Lost · {kill.VictimShipDisplayName}";
+            // The victim row carries the ship, so this line keeps only the ISK figure.
             if (!string.IsNullOrWhiteSpace(value))
-                lossLabel += $" | {value}" + (value.TrimEnd().EndsWith("ISK", StringComparison.OrdinalIgnoreCase) ? "" : " ISK");
-            AddText(lossLabel, brush: new SolidColorBrush(Color.Parse("#E8A0A0")));
-            AddIdentity(new IntelMapHoverHostile { Name = kill.VictimName, CharacterId = kill.VictimCharacterId,
-                CorporationId = kill.VictimCorporationId, AllianceId = kill.VictimAllianceId,
-                ShipTypeId = kill.VictimShipTypeId, ShipDisplayName = kill.VictimShipDisplayName, ShipIconKey = kill.VictimShipIconKey }, kill.VictimMembership, loss: true);
+            {
+                var trimmed = value.Trim();
+                AddText(trimmed.EndsWith("ISK", StringComparison.OrdinalIgnoreCase) ? trimmed : $"{trimmed} ISK", muted: true);
+            }
+            List<(string Text, string? Url)> victim = [(
+                kill.VictimName,
+                kill.VictimCharacterId is > 0 ? $"https://zkillboard.com/character/{kill.VictimCharacterId}/" : null)];
+            List<(string Text, string? Url)> victimShip = string.IsNullOrWhiteSpace(kill.VictimShipDisplayName)
+                || string.Equals(kill.VictimShipDisplayName, "Unknown", StringComparison.OrdinalIgnoreCase)
+                ? [] : [(
+                    kill.VictimShipDisplayName,
+                    kill.VictimShipTypeId is > 0 ? $"https://zkillboard.com/ship/{kill.VictimShipTypeId}/" : null)];
+            AddPersonShipColumns(victim, victimShip, loss: true);
             if (kill.Attackers.Count > 0 || kill.HiddenAttackerCount > 0)
             {
                 Separator();
             }
-            foreach (var attacker in kill.Attackers.Take(3)) AddIdentity(attacker);
+            List<(string Text, string? Url)> attackers = [.. kill.Attackers.Take(3).Select(attacker => (
+                attacker.Name,
+                attacker.CharacterId is > 0 ? $"https://zkillboard.com/character/{attacker.CharacterId}/" : null))];
+            // Attacker ships collapse into counts: three Caracals read as one "3× Caracal" row.
+            List<(string Text, string? Url)> attackerShips = [];
+            foreach (var group in kill.Attackers.Take(3)
+                .Where(attacker => !string.IsNullOrWhiteSpace(attacker.ShipDisplayName)
+                    && !string.Equals(attacker.ShipDisplayName, "Unknown", StringComparison.OrdinalIgnoreCase))
+                .GroupBy(attacker => attacker.ShipDisplayName, StringComparer.OrdinalIgnoreCase))
+            {
+                var lead = group.First();
+                attackerShips.Add((group.Count() > 1 ? $"{group.Count()}× {group.Key}" : group.Key,
+                    lead.ShipTypeId is > 0 ? $"https://zkillboard.com/ship/{lead.ShipTypeId}/" : null));
+            }
+            AddPersonShipColumns(attackers, attackerShips);
             if (kill.HiddenAttackerCount > 0) AddText($"+{kill.HiddenAttackerCount} attackers", muted: true);
         }
         var timeline = intelReports.Select(intel => (intel.TimestampUtc, Id: IntelReportId(intel), Intel: (IntelMapHoverReport?)intel, Kill: (IntelMapHoverKillmail?)null))
             .Concat(killReports.Select(kill => (kill.TimestampUtc, Id: KillReportId(kill), Intel: (IntelMapHoverReport?)null, Kill: (IntelMapHoverKillmail?)kill)))
+            // A clear marker exists for the sectioned style's grey ring only; the card lists live intel,
+            // so a cleared system's card reads exactly as it did before markers existed.
+            .Where(entry => entry.Intel is null || !entry.Intel.IsClear)
             .Where(entry => popupReports is null || popupReports.Contains(entry.Id))
             .OrderByDescending(entry => entry.TimestampUtc).ThenBy(entry => entry.Id, StringComparer.Ordinal);
         foreach (var entry in timeline)
@@ -344,9 +363,6 @@ public sealed partial class MapControl
         ? $"intel:{report.TimestampUtc.Ticks}:{report.ReporterName}:{report.MessageText}" : report.ReportId;
     private static string KillReportId(IntelMapHoverKillmail report) => string.IsNullOrEmpty(report.ReportId)
         ? $"kill:{report.KillmailUrl}:{report.TimestampUtc.Ticks}" : report.ReportId;
-
-    private static string CompactOverlayMessage(string value) =>
-        string.Join(" ", value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     private static MapOverlayRow FlowOverlayParts(IReadOnlyList<(Size Size, Action<DrawingContext, Rect> Draw)> parts, double width)
     {
