@@ -1,5 +1,12 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.36
+- New: a system's hover card now shows who holds it - the alliance or corporation logo sits beside the security status, and hovering the logo names the holder.
+- The map card's last-hour zKillboard count is now a skull and the number (`= 4`); hover it to read "Zkillboard kills last 1hr = 4".
+- Intel hover cards are tidier: each report just shows its age instead of repeating "Intel report", ships are listed by hull name alone ("Thrasher"), and unnamed pilots show as "+5".
+- Fixed: intel hover cards no longer show empty reports or fake "cleared" markers for systems nobody was ever reported in.
+- Fixed: the pilot and ship rows on intel hover cards show the reported names again.
+- Fixed: Configuration opens the Intel page inside its own group, and the Alerts page no longer unfolds Intel.
 ## v0.20.35
 - Fixed: Configuration remembers its size and position again - it reopens where you left it, and it can never open taller than the screen any more.
 - Fixed: reopened popouts (Jabber, Pings, Memory, the map) come back in the stacking order you left them in, instead of Jabber and Pings ending up behind the map.
