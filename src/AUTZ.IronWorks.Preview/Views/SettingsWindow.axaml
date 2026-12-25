@@ -184,10 +184,10 @@
 <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,6"><TextBox x:Name="EveUnsortedFilter" Watermark="filter..." Margin="0,0,6,0" TextChanged="EveUnsortedFilter_Changed"/><Button Grid.Column="1" x:Name="EveUnsortedSortBtn" Content="A&#8594;Z" Padding="8,3" Click="EveUnsortedSort_Click"/></Grid>
 </StackPanel>
 <TextBlock DockPanel.Dock="Bottom" x:Name="EvePoolHint" Text="drag a character here to take it off an account" Foreground="{StaticResource BrushMuted}" IsVisible="False" TextWrapping="Wrap" Margin="0,2,0,2"/>
-<ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel x:Name="EveUnsortedChips"/></ScrollViewer>
+<ScrollViewer x:Name="EvePoolScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel x:Name="EveUnsortedChips"/></ScrollViewer>
 </DockPanel>
 </Border>
-<ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><WrapPanel x:Name="EveAccountCols"/></ScrollViewer>
+<ScrollViewer x:Name="EveAccountScroll" Grid.Column="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><WrapPanel x:Name="EveAccountCols"/></ScrollViewer>
 </Grid>
 <WrapPanel Margin="0,6,0,2"><Button x:Name="EveRefreshBtn" Content="Refresh" Padding="10,4" Click="EveRefresh_Click"/></WrapPanel>
 <SelectableTextBlock x:Name="EveSortStatus" Classes="desc" Text=""/>

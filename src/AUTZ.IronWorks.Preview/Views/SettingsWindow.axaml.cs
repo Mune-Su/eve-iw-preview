@@ -148,7 +148,17 @@ public partial class SettingsWindow : Window
     private readonly List<EveSortZone> _eveSortZones = new();
     private Point _dragFrom;                       // where a chip drag started (distance threshold for a drag)
     private bool _dragMoved;                       // the pointer crossed the threshold: this is a drag, not a click
-    private bool _eveDragging;                     // one drag at a time: no second DoDragDrop from the same press
+    private bool _eveDragging;                     // one drag at a time: no second drag from the same press
+    private long _eveDragCharId;                   // the chip being dragged
+    private Border? _eveDragChip;                  // its visual, for pointer capture and lost-capture cleanup
+    private IPointer? _eveDragPointer;             // the pointer captured by the drag
+    private Border? _eveDragTargetBody;            // the column or pool box currently lit under the pointer
+    private Point _eveDragBoardPoint;              // pointer in EveBoard coordinates, for edge auto-scroll
+    private readonly DispatcherTimer _eveDragScrollTimer = new() { Interval = TimeSpan.FromMilliseconds(20) };
+    private readonly Stopwatch _eveDragScrollWatch = new();
+    private const double EveDragEdgeZone = 44;          // px from the top/bottom where auto-scroll starts
+    private const double EveDragMinScrollSpeed = 90;    // px/s at the edge of the zone
+    private const double EveDragMaxScrollSpeed = 720;   // px/s right at the edge
     private double _eveColWidthSeen;               // the width the account columns were last drawn at: a resize redraws them
     // selection and the copy flow: rings = selected characters, highlights = copy targets, the account heading
     // selected for Remove account. Rings and the account are mutually exclusive so the two Remove buttons
@@ -178,10 +188,6 @@ public partial class SettingsWindow : Window
         public TextBlock Hint = null!;
         public TextBlock Header = null!;
     }
-
-    /// <summary>The drag payload of a sort chip: its character id, carried through the whole drag in-process.
-    /// An application format is named in reverse-DNS form - that is what Avalonia validates.</summary>
-    private static readonly DataFormat<string> EveChipFormat = DataFormat.CreateStringApplicationFormat("com.autzironworks.eveiwpreview.evesortchip");
 
     public SettingsWindow(PreviewManager manager)
     {
@@ -232,13 +238,12 @@ public partial class SettingsWindow : Window
         foreach (var box in FixedHotkeyBoxes()) box.TextChanged += () => OnHotkeyFieldChanged(box);
         PropertyChanged += (_, e) => { if (e.Property == WindowStateProperty) UpdateMemoryTimers(); };
         MemTrack.SizeChanged += (_, _) => UpdateMemoryBar();
-        // the sort board re-flows its account columns whenever the card gets wider or narrower; the pool on
-        // the left is a drop target of its own (dropping there takes a character off its account)
+        // the sort board re-flows its account columns whenever the card gets wider or narrower; both chip
+        // lists scroll while a chip is dragged (edge auto-scroll + the mouse wheel)
         EveBoard.SizeChanged += (_, _) => EveBoardResized();
-        DragDrop.SetAllowDrop(EveUnsortedBox, true);
-        DragDrop.AddDragOverHandler(EveUnsortedBox, (_, e) => EveZoneDragOver(EveUnsortedBox, e));
-        DragDrop.AddDragLeaveHandler(EveUnsortedBox, (_, e) => EveZoneDragLeave(EveUnsortedBox, e));
-        DragDrop.AddDropHandler(EveUnsortedBox, (_, e) => EveZoneDrop(EveUnsortedBox, 0, e));
+        _eveDragScrollTimer.Tick += EveDragScrollTick;
+        EveBoard.AddHandler(PointerWheelChangedEvent, EveBoardWheel, RoutingStrategies.Tunnel);
+        Deactivated += (_, _) => { if (_eveDragging) EveStopDrag(); };
         LoadMemoryControls();
 
         foreach (var pair in _state.ProfileHotkeys) _profileHotkeys[pair.Key] = pair.Value;
@@ -2208,11 +2213,18 @@ public partial class SettingsWindow : Window
     /// from state at the end.</summary>
     private void BuildEveBoard()
     {
+        var poolOffset = EvePoolScroll.Offset;
+        var accountOffset = EveAccountScroll.Offset;
         EveUnsortedChips.Children.Clear();
         EveAccountCols.Children.Clear();
         _eveSortZones.Clear();
         _eveSortChips.Clear();
-        if (_eveFiles.Count == 0) { EvePoolHint.IsVisible = false; return; }
+        if (_eveFiles.Count == 0)
+        {
+            EvePoolHint.IsVisible = false;
+            EveRestoreScrollOffsets(poolOffset, accountOffset);
+            return;
+        }
         _eveColWidthSeen = EveAccountColWidth();
         double colWidth = _eveColWidthSeen;
 
@@ -2263,6 +2275,25 @@ public partial class SettingsWindow : Window
 
         ApplyEveSelectionVisuals();
         UpdateEveToolbar();
+        EveRestoreScrollOffsets(poolOffset, accountOffset);
+    }
+
+    /// <summary>Put both chip lists back where they were scrolled after a board rebuild. The new columns
+    /// are measured after the rebuild returns, so the offsets are applied on the next layout pass (a stale
+    /// request is harmless: the newest rebuild posts last and the offsets are clamped to the new extent).</summary>
+    private void EveRestoreScrollOffsets(Vector poolOffset, Vector accountOffset)
+    {
+        Dispatcher.UIThread.Post(() =>
+        {
+            EvePoolScroll.Offset = EveClampScrollOffset(EvePoolScroll, poolOffset);
+            EveAccountScroll.Offset = EveClampScrollOffset(EveAccountScroll, accountOffset);
+        }, DispatcherPriority.Loaded);
+    }
+
+    private static Vector EveClampScrollOffset(ScrollViewer scroll, Vector offset)
+    {
+        double max = Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height);
+        return new Vector(offset.X, Math.Clamp(offset.Y, 0, max));
     }
 
     /// <summary>One chip added to one account column, tracked for name updates and selection visuals.</summary>
@@ -2274,8 +2305,8 @@ public partial class SettingsWindow : Window
     }
 
     /// <summary>One column of the board: its clickable account heading (click = select that account for Remove
-    /// account), the single list of chips it holds, the empty-state hint, and the drag handlers that light it up
-    /// while a chip hovers and take the drop. The column is added to the board as it is made.</summary>
+    /// account), the single list of chips it holds and the empty-state hint. The column is added to the board
+    /// as it is made; drop hit-testing is done against its border while a chip is dragged.</summary>
     private EveSortZone EveMakeColumn(long accountId, double width)
     {
         string header = _eveAccounts.Any(a => a.AccountId == accountId) ? $"account {accountId}"
@@ -2319,10 +2350,6 @@ public partial class SettingsWindow : Window
             Width = width,                              // fixed so the columns wrap into as many as fit
             Margin = new Thickness(0, 0, 8, 8)
         };
-        DragDrop.SetAllowDrop(body, true);
-        DragDrop.AddDragOverHandler(body, (_, e) => EveZoneDragOver(body, e));
-        DragDrop.AddDragLeaveHandler(body, (_, e) => EveZoneDragLeave(body, e));
-        DragDrop.AddDropHandler(body, (_, e) => EveZoneDrop(body, accountId, e));
         EveAccountCols.Children.Add(body);
         var zone = new EveSortZone { AccountId = accountId, Body = body, Chips = chips, Hint = hint, Header = head };
         _eveSortZones.Add(zone);
@@ -2364,25 +2391,46 @@ public partial class SettingsWindow : Window
                 _dragMoved = false;
             }
         };
-        chip.PointerMoved += async (_, e) =>
+        chip.PointerMoved += (_, e) =>
         {
-            if (_eveDragging || !e.GetCurrentPoint(chip).Properties.IsLeftButtonPressed) return;
+            if (_eveDragging)
+            {
+                if (ReferenceEquals(_eveDragChip, chip))
+                {
+                    EveUpdateDrag(e.GetPosition(EveBoard));
+                    e.Handled = true;
+                }
+                return;
+            }
+            if (!e.GetCurrentPoint(chip).Properties.IsLeftButtonPressed) return;
             var delta = e.GetPosition(chip) - _dragFrom;
             if (Math.Abs(delta.X) < 4 && Math.Abs(delta.Y) < 4) return;   // a click, not a drag
             _dragMoved = true;
             _eveDragging = true;
-            try
-            {
-                var data = new DataTransfer();
-                data.Add(DataTransferItem.Create(EveChipFormat, charId.ToString()));
-                await DragDrop.DoDragDropAsync(e, data, DragDropEffects.Move);
-            }
-            finally { _eveDragging = false; }
+            _eveDragCharId = charId;
+            _eveDragChip = chip;
+            _eveDragPointer = e.Pointer;
+            _eveDragScrollWatch.Restart();
+            EveUpdateDrag(e.GetPosition(EveBoard));
+            if (!_eveDragScrollTimer.IsEnabled) _eveDragScrollTimer.Start();
+            e.Pointer.Capture(chip);
+            e.Handled = true;
         };
         chip.PointerReleased += (_, e) =>
         {
-            if (e.InitialPressMouseButton != MouseButton.Left || _dragMoved || _eveDragging) return;
+            if (e.InitialPressMouseButton != MouseButton.Left) return;
+            if (_eveDragging && ReferenceEquals(_eveDragChip, chip))
+            {
+                EveCompleteDrag(e.GetPosition(EveBoard));
+                e.Handled = true;
+                return;
+            }
+            if (_dragMoved || _eveDragging) return;
             EveChipClicked(charId);
+        };
+        chip.PointerCaptureLost += (_, _) =>
+        {
+            if (_eveDragging && ReferenceEquals(_eveDragChip, chip)) EveStopDrag();
         };
         EveApplyChipVisual(chip, charId);
         return (chip, label);
@@ -2430,36 +2478,130 @@ public partial class SettingsWindow : Window
         zone.Header.Foreground = selected ? IronTheme.Accent : IronTheme.Muted;
     }
 
-    /// <summary>The chip being dragged is ours: allow the move, and light the column up while it hovers.</summary>
-    private void EveZoneDragOver(Border body, DragEventArgs e)
+    /// <summary>Lights the column or pool box under the drag pointer and remembers the pointer position
+    /// for the wheel and edge auto-scroll handlers.</summary>
+    private void EveUpdateDrag(Point boardPoint)
     {
-        bool ours = EveChipId(e.DataTransfer) != 0;
-        e.DragEffects = ours ? DragDropEffects.Move : DragDropEffects.None;
-        if (ours) body.BorderBrush = IronTheme.Accent;
+        _eveDragBoardPoint = boardPoint;
+        var target = EveDropTargetAt(boardPoint);
+        Border? body = target is { } hit ? hit.Body : null;
+        if (ReferenceEquals(body, _eveDragTargetBody)) return;
+        if (_eveDragTargetBody is { } previous) EveResetColumnBorder(previous);
+        _eveDragTargetBody = body;
+        if (body is not null) body.BorderBrush = IronTheme.Accent;
+    }
+
+    /// <summary>Ends a drag and, if the pointer is over a column or the pool, moves the character there -
+    /// at the position it was dropped at, so a chip can be reordered inside its own column too - and saves
+    /// straight away. The board rebuild is posted so the release event finishes on the old tree first.</summary>
+    private void EveCompleteDrag(Point boardPoint)
+    {
+        long charId = _eveDragCharId;
+        var target = EveDropTargetAt(boardPoint);
+        if (target is not { } hit)
+        {
+            EveStopDrag();
+            return;
+        }
+        var at = EveBoard.TranslatePoint(boardPoint, hit.Chips) ?? new Point();
+        int index = EveInsertIndex(hit.Chips, at, charId);
+        EveStopDrag();
+        Dispatcher.UIThread.Post(() => EveMoveChar(charId, hit.AccountId, index));
+    }
+
+    /// <summary>Ends a drag without dropping: stops auto-scroll, unlights the target and releases pointer
+    /// capture. Safe to call when no drag is in progress.</summary>
+    private void EveStopDrag()
+    {
+        _eveDragScrollTimer.Stop();
+        _eveDragScrollWatch.Reset();
+        if (_eveDragTargetBody is { } body)
+        {
+            _eveDragTargetBody = null;
+            EveResetColumnBorder(body);
+        }
+        var pointer = _eveDragPointer;
+        _eveDragPointer = null;
+        _eveDragging = false;
+        _dragMoved = false;
+        _eveDragChip = null;
+        _eveDragCharId = 0;
+        pointer?.Capture(null);
+    }
+
+    /// <summary>The column or pool box under a point in board coordinates, with the account and chip panel
+    /// a drop into it would use.</summary>
+    private (Border Body, long AccountId, Panel Chips)? EveDropTargetAt(Point boardPoint)
+    {
+        if (EveVisualContains(EveUnsortedBox, boardPoint))
+            return (EveUnsortedBox, 0L, EveUnsortedChips);
+        if (!EveVisualContains(EveAccountScroll, boardPoint)) return null;
+        foreach (var zone in _eveSortZones)
+            if (EveVisualContains(zone.Body, boardPoint))
+                return (zone.Body, zone.AccountId, zone.Chips);
+        return null;
+    }
+
+    private bool EveVisualContains(Visual visual, Point boardPoint)
+    {
+        if (visual.TranslatePoint(new Point(0, 0), EveBoard) is not { } topLeft) return false;
+        return new Rect(topLeft, visual.Bounds.Size).Contains(boardPoint);
+    }
+
+    private ScrollViewer? EveScrollUnderPoint(Point boardPoint)
+    {
+        if (EveVisualContains(EvePoolScroll, boardPoint)) return EvePoolScroll;
+        if (EveVisualContains(EveAccountScroll, boardPoint)) return EveAccountScroll;
+        return null;
+    }
+
+    /// <summary>While a chip is dragged, the mouse wheel scrolls whichever chip list is under the pointer
+    /// instead of the settings page.</summary>
+    private void EveBoardWheel(object? sender, PointerWheelEventArgs e)
+    {
+        if (!_eveDragging) return;
+        _eveDragBoardPoint = e.GetPosition(EveBoard);
+        var scroll = EveScrollUnderPoint(_eveDragBoardPoint);
+        if (scroll is null) return;
+        EveScrollBy(scroll, -e.Delta.Y * 48);
+        EveUpdateDrag(_eveDragBoardPoint);
         e.Handled = true;
     }
 
-    /// <summary>Unlight the column - but only when the drag really left it. Moving onto one of its own children
-    /// (a chip) raises a leave too, and that must not switch the highlight off.</summary>
-    private void EveZoneDragLeave(Border body, DragEventArgs e)
+    /// <summary>Auto-scrolls a chip list while the drag pointer rests near its top or bottom edge; the speed
+    /// rises as the pointer gets closer to the edge.</summary>
+    private void EveDragScrollTick(object? sender, EventArgs e)
     {
-        var p = e.GetPosition(body);
-        if (p.X < 0 || p.Y < 0 || p.X > body.Bounds.Width || p.Y > body.Bounds.Height) EveResetColumnBorder(body);
+        if (!_eveDragging)
+        {
+            _eveDragScrollTimer.Stop();
+            return;
+        }
+        double dt = Math.Clamp(_eveDragScrollWatch.Elapsed.TotalSeconds, 0, 0.1);
+        _eveDragScrollWatch.Restart();
+        if (dt <= 0) return;
+        var scroll = EveScrollUnderPoint(_eveDragBoardPoint);
+        if (scroll is null || scroll.TranslatePoint(new Point(0, 0), EveBoard) is not { } topLeft) return;
+        double y = _eveDragBoardPoint.Y - topLeft.Y;
+        double height = scroll.Bounds.Height;
+        double distanceTop = y;
+        double distanceBottom = height - y;
+        double distance = Math.Min(distanceTop, distanceBottom);
+        if (distance >= EveDragEdgeZone) return;
+        double speed = EveDragMinScrollSpeed + (EveDragMaxScrollSpeed - EveDragMinScrollSpeed)
+            * (1 - Math.Clamp(distance / EveDragEdgeZone, 0, 1));
+        if (EveScrollBy(scroll, (distanceTop <= distanceBottom ? -speed : speed) * dt))
+            EveUpdateDrag(_eveDragBoardPoint);
     }
 
-    /// <summary>A chip was dropped here: move that character to this account - at the position it was dropped
-    /// at, so a chip can be reordered inside its own column too - and save straight away. The board rebuild is
-    /// posted so the drop event finishes on the old visual tree first.</summary>
-    private void EveZoneDrop(Border body, long accountId, DragEventArgs e)
+    private static bool EveScrollBy(ScrollViewer scroll, double delta)
     {
-        EveResetColumnBorder(body);
-        long charId = EveChipId(e.DataTransfer);
-        if (charId == 0) return;
-        e.Handled = true;
-        var zone = _eveSortZones.Find(z => z.Body == body);
-        Panel? chips = accountId == 0 ? EveUnsortedChips : zone?.Chips;
-        int index = chips is null ? -1 : EveInsertIndex(chips, e.GetPosition(chips), charId);
-        Dispatcher.UIThread.Post(() => EveMoveChar(charId, accountId, index));
+        double max = Math.Max(0, scroll.Extent.Height - scroll.Viewport.Height);
+        if (max <= 0) return false;
+        double next = Math.Clamp(scroll.Offset.Y + delta, 0, max);
+        if (Math.Abs(next - scroll.Offset.Y) < 0.01) return false;
+        scroll.Offset = new Vector(scroll.Offset.X, next);
+        return true;
     }
 
     /// <summary>Puts a column's border back to what it should be when nothing is dragging over it: accent when
@@ -2492,9 +2634,6 @@ public partial class SettingsWindow : Window
         }
         return index;
     }
-
-    private static long EveChipId(IDataTransfer data) =>
-        long.TryParse(data.TryGetValue(EveChipFormat), out long id) ? id : 0;
 
     /// <summary>Moves a character to another account on the board (0 = back into the unsorted pool), keeps it
     /// at the position it was dropped at inside the column, and writes the sort to disk immediately - the drop
@@ -4126,6 +4265,8 @@ public partial class SettingsWindow : Window
     {
         JabberHub.Instance.Changed -= JabberChanged;
         HotkeyField.RecordingChanged -= OnHotkeyRecording;
+        if (_eveDragging) EveStopDrag();
+        _eveDragScrollTimer.Stop();
         _memTimer.Stop();
         _progTimer.Stop();
         base.OnClosed(e);
