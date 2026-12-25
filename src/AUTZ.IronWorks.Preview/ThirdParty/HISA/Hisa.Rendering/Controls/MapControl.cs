@@ -7811,6 +7811,61 @@ public sealed partial class MapControl : Control
         }
     }
 
+    private static readonly IBrush SkullBoneBrush = new ImmutableSolidColorBrush(Color.Parse("#D9D9D2"));
+    private static readonly IBrush SkullHoleBrush = new ImmutableSolidColorBrush(Color.Parse("#11161E"));
+    private static readonly StreamGeometry SkullGeometry = CreateSkullGeometry();
+    private static readonly StreamGeometry SkullNoseGeometry = CreateSkullNoseGeometry();
+    private static readonly double[] SkullTeethGapXs = [4.24, 5.79, 7.34];
+
+    private static StreamGeometry CreateSkullGeometry()
+    {
+        var geometry = new StreamGeometry();
+        using (var ctx = geometry.Open())
+        {
+            // A 12×12 skull: rounded cranium narrowing into a short jaw.
+            ctx.BeginFigure(new Point(6, 0.75), true);
+            ctx.CubicBezierTo(new Point(3.4, 0.75), new Point(1.1, 2.6), new Point(1.1, 5.2));
+            ctx.CubicBezierTo(new Point(1.1, 6.5), new Point(1.6, 7.4), new Point(2.6, 7.9));
+            ctx.CubicBezierTo(new Point(2.8, 8.8), new Point(2.9, 9.8), new Point(3.2, 10.6));
+            ctx.CubicBezierTo(new Point(3.5, 11.2), new Point(4.3, 11.4), new Point(6, 11.4));
+            ctx.CubicBezierTo(new Point(7.7, 11.4), new Point(8.5, 11.2), new Point(8.8, 10.6));
+            ctx.CubicBezierTo(new Point(9.1, 9.8), new Point(9.2, 8.8), new Point(9.4, 7.9));
+            ctx.CubicBezierTo(new Point(10.4, 7.4), new Point(10.9, 6.5), new Point(10.9, 5.2));
+            ctx.CubicBezierTo(new Point(10.9, 2.6), new Point(8.6, 0.75), new Point(6, 0.75));
+            ctx.EndFigure(true);
+        }
+        return geometry;
+    }
+
+    private static StreamGeometry CreateSkullNoseGeometry()
+    {
+        var geometry = new StreamGeometry();
+        using (var ctx = geometry.Open())
+        {
+            ctx.BeginFigure(new Point(6, 6.7), true);
+            ctx.LineTo(new Point(6.75, 8.3));
+            ctx.QuadraticBezierTo(new Point(6.45, 8.6), new Point(6.0, 8.45));
+            ctx.QuadraticBezierTo(new Point(5.55, 8.6), new Point(5.25, 8.3));
+            ctx.EndFigure(true);
+        }
+        return geometry;
+    }
+
+    private static void DrawSkullIcon(DrawingContext context, Point topLeft, double size)
+    {
+        var scale = size / 12.0;
+        using (context.PushTransform(Matrix.CreateScale(scale, scale) * Matrix.CreateTranslation(topLeft.X, topLeft.Y)))
+        {
+            context.DrawGeometry(SkullBoneBrush, null, SkullGeometry);
+            context.DrawEllipse(SkullHoleBrush, null, new Point(4.15, 5.35), 1.45, 1.65);
+            context.DrawEllipse(SkullHoleBrush, null, new Point(7.85, 5.35), 1.45, 1.65);
+            context.DrawGeometry(SkullHoleBrush, null, SkullNoseGeometry);
+            // Four teeth separated by three dark notches.
+            foreach (var x in SkullTeethGapXs)
+                context.FillRectangle(SkullHoleBrush, new Rect(x, 9.35, 0.42, 2.1), 0.2f);
+        }
+    }
+
     private void DrawOrganizationLogoChip(
         DrawingContext context,
         double x,

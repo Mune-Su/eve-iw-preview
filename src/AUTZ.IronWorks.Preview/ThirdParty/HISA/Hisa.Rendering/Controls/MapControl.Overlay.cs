@@ -60,6 +60,108 @@ public sealed partial class MapControl
             }, MapOverlayLayout.SectionGap);
         }
 
+        // The system heading is one row: name, centred security status, then the sovereignty holder's
+        // logo and the last-hour zKillboard count (skull = N) at the right edge. Everything sits inline
+        // so the card answers "whose space and how hot" on its first line.
+        void AddSystemHeading(MapNode node, string? securityText, SovOwnerInfo? holder, int? hourKills)
+        {
+            Add(width =>
+            {
+                var row = new MapOverlayRow();
+                const double logoSize = MapOverlayLayout.HeadingIconSize;
+                const double skullSize = 12;
+                FormattedText? hourText = null;
+                string? hourTooltip = null;
+                double hourActualWidth = 0, hourReserveWidth = 0;
+                if (hourKills is { } kills)
+                {
+                    hourText = Text($"= {kills}", width, weight: FontWeight.Medium,
+                        size: MapTypography.SecondarySize, lines: 1, brush: OverlayMutedBrush);
+                    hourTooltip = $"Zkillboard kills last 1hr = {kills}";
+                    // Keep enough room for "= 999" so the row never changes width as the count moves.
+                    var reserveText = Text("= 999", width, weight: FontWeight.Medium,
+                        size: MapTypography.SecondarySize, lines: 1, brush: OverlayMutedBrush);
+                    hourActualWidth = skullSize + gap + hourText.Width;
+                    hourReserveWidth = skullSize + gap + reserveText.Width;
+                }
+                var hasHour = hourText is not null;
+                var logoSizeUsed = holder is null ? 0 : logoSize;
+                var logoBudget = holder is null ? 0 : logoSize;
+                var between = holder is not null && hasHour ? MapOverlayLayout.SectionGap : 0;
+                var rightReserveWidth = logoBudget + between + hourReserveWidth;
+                var centerText = string.IsNullOrWhiteSpace(securityText) ? null : Text(securityText, width,
+                    size: MapTypography.HeadingSize, lines: 1,
+                    brush: GetCachedBrush(MapTypography.ReadableColor(GetSecurityColor(node))));
+                var closeSpace = reduced ? 20 : 0;
+                var reserved = closeSpace + (rightReserveWidth > 0
+                    ? rightReserveWidth + MapOverlayLayout.SectionGap : 0);
+                var centerX = centerText is null ? 0 : Math.Max(0, (width - closeSpace - centerText.Width) / 2);
+                if (centerText is not null && rightReserveWidth > 0)
+                    centerX = Math.Min(centerX, Math.Max(0,
+                        width - closeSpace - rightReserveWidth - MapOverlayLayout.SectionGap - centerText.Width));
+                var titleBudget = width - reserved;
+                if (centerText is not null)
+                    titleBudget = Math.Min(titleBudget, Math.Max(0, centerX - MapOverlayLayout.SectionGap));
+                var titleText = Text(node.Name, titleBudget, weight: FontWeight.SemiBold,
+                    size: MapTypography.HeadingSize, lines: 2);
+                var height = Math.Max(titleText.Height, Math.Max(centerText?.Height ?? 0, logoSizeUsed));
+                if (hourText is not null) height = Math.Max(height, Math.Max(skullSize, hourText.Height));
+                if (reduced)
+                {
+                    row.MinimumHeight = 20; // Keep the close target clear of metadata.
+                    height = Math.Max(height, row.MinimumHeight);
+                }
+                var preferredTitle = Text(node.Name, double.PositiveInfinity, weight: FontWeight.SemiBold,
+                    size: MapTypography.HeadingSize);
+                var centerGap = centerText is null ? 0 : centerText.Width + MapOverlayLayout.SectionGap;
+                row.PreferredWidth = preferredTitle.Width + reserved + centerGap;
+                var actualWidth = double.IsFinite(width) ? width : preferredTitle.Width + reserved + centerGap;
+                row.AddText(node.Name, titleText, 0, (height - titleText.Height) / 2, node.Name,
+                    $"https://zkillboard.com/system/{node.Id}/");
+                if (centerText is not null)
+                    row.AddText(securityText!, centerText, centerX, (height - centerText.Height) / 2);
+                var cursor = actualWidth - closeSpace;
+                if (hourText is not null)
+                {
+                    var blockX = cursor - hourActualWidth;
+                    row.Elements.Add(new(new Rect(blockX, 0, hourActualWidth, height),
+                        (context, rect) =>
+                        {
+                            DrawSkullIcon(context,
+                                new Point(rect.X, rect.Y + (rect.Height - skullSize) / 2), skullSize);
+                            context.DrawText(hourText,
+                                new Point(rect.X + skullSize + gap, rect.Y + (rect.Height - hourText.Height) / 2));
+                        }, Tooltip: hourTooltip, Text: $"= {hourKills}"));
+                    cursor -= hourActualWidth;
+                }
+                if (holder is not null)
+                {
+                    var logoX = cursor - (hasHour ? MapOverlayLayout.SectionGap : 0) - logoSize;
+                    var category = holder.Category == "corporation" ? "corporations" : "alliances";
+                    var name = string.IsNullOrWhiteSpace(holder.Ticker) ? holder.Name : $"[{holder.Ticker}] {holder.Name}";
+                    var ticker = string.IsNullOrWhiteSpace(holder.Ticker) ? name : holder.Ticker;
+                    row.Elements.Add(new(new Rect(logoX, (height - logoSize) / 2, logoSize, logoSize),
+                        (context, rect) =>
+                        {
+                            var logo = GetOrganizationLogo(category, holder.OrganizationId);
+                            if (logo is not null)
+                            {
+                                context.DrawImage(logo, new Rect(0, 0, logo.Size.Width, logo.Size.Height), rect);
+                                return;
+                            }
+                            // Fixed slot: until the logo arrives (or if its request fails) a compact
+                            // ticker pill stands in without changing the row layout.
+                            var fallback = MapTypography.Create(ticker, 8, OverlayTextBrush, FontWeight.SemiBold,
+                                Math.Max(1, rect.Width - 2), maxLines: 1);
+                            context.FillRectangle(GetCachedBrush(Color.Parse("#2A3E58")), rect, 3);
+                            context.DrawText(fallback, new Point(rect.X + (rect.Width - fallback.Width) / 2,
+                                rect.Y + (rect.Height - fallback.Height) / 2));
+                        }, Tooltip: $"Sovereignty: {name}", Text: name));
+                }
+                return row;
+            }, 0);
+        }
+
         void AddHeading(string title, string? right = null, IBrush? titleBrush = null, bool system = false,
             OverlayIcon? icon = null, double before = MapOverlayLayout.RowGap, string? url = null, string? center = null,
             IBrush? rightBrush = null)
@@ -184,14 +286,8 @@ public sealed partial class MapControl
             ? RoundSecurityForDisplay(security).ToString("0.0", CultureInfo.InvariantCulture) : null;
         // The last-hour zKillboard count sits at the heading's right edge; it vanishes when no feed is attached.
         var hourKills = ZkillHourCountsByNodeId is { } hourCounts ? hourCounts.GetValueOrDefault(node.Id) : (int?)null;
-        AddHeading(node.Name, hourKills is { } count ? $"1hr zkill = {count}" : null,
-            system: true, before: 0, center: securityText,
-            url: $"https://zkillboard.com/system/{node.Id}/");
-        // The sovereignty holder's chip sits directly under the system name, so the card answers
-        // "whose space is this" first. Systems without player sovereignty (empire, NPC null, J-space)
-        // and the moment before ESI has answered simply have no chip.
-        if (SovOwnersByNodeId?.TryGetValue(node.Id, out var holder) == true && holder is not null)
-            Add(width => MeasureSovOwnerChip(holder, width));
+        var sovOwner = SovOwnersByNodeId?.TryGetValue(node.Id, out var owner) == true ? owner : null;
+        AddSystemHeading(node, securityText, sovOwner, hourKills);
         if (!reduced)
         {
             if (InfoBoxShowStarClass) AddText(GetStarClassDisplayValue(node), muted: true);
@@ -432,33 +528,6 @@ public sealed partial class MapControl
         AddCost(line.Outbound, line.OutboundZone, true);
         AddCost(line.Inbound, line.InboundZone, false);
         return FlowOverlayParts(parts, width);
-    }
-
-    /// <summary>The sovereignty holder as its alliance/corporation logo, with the full name in the
-    /// tooltip. The chip is a fixed square so the card never changes size when the logo arrives;
-    /// until then (or if the logo can't be loaded) a compact ticker pill stands in.</summary>
-    private MapOverlayRow MeasureSovOwnerChip(SovOwnerInfo holder, double width)
-    {
-        const double size = 24;
-        var category = holder.Category == "corporation" ? "corporations" : "alliances";
-        var name = string.IsNullOrWhiteSpace(holder.Ticker) ? holder.Name : $"[{holder.Ticker}] {holder.Name}";
-        var ticker = string.IsNullOrWhiteSpace(holder.Ticker) ? name : holder.Ticker;
-        var row = new MapOverlayRow { PreferredWidth = size };
-        row.Elements.Add(new(new Rect(0, 0, size, size), (context, rect) =>
-        {
-            var logo = GetOrganizationLogo(category, holder.OrganizationId);
-            if (logo is not null)
-            {
-                context.DrawImage(logo, new Rect(0, 0, logo.Size.Width, logo.Size.Height), rect);
-                return;
-            }
-            var text = MapTypography.Create(ticker, 9, OverlayTextBrush, FontWeight.SemiBold,
-                Math.Max(1, rect.Width - 4), maxLines: 1);
-            context.FillRectangle(GetCachedBrush(Color.Parse("#2A3E58")), rect, 3);
-            context.DrawText(text, new Point(rect.X + (rect.Width - text.Width) / 2,
-                rect.Y + (rect.Height - text.Height) / 2));
-        }, Tooltip: $"Sovereignty: {name}", Text: name));
-        return row;
     }
 
     private static MapOverlayRow MeasureWormholeOverlayRow(HubWormholeConnection wh, double width)
