@@ -109,6 +109,9 @@ public sealed class SovUpgradeEntry
     public DateTime? MiningSiteAvailableAtUtc { get; init; }
 }
 
+/// <summary>Who holds sovereignty in a system, resolved from ESI for the hover card's heading chip.</summary>
+public sealed record SovOwnerInfo(long OrganizationId, string Category, string Name, string Ticker);
+
 public sealed class MapSovUpgradeHit
 {
     public required long SolarSystemId { get; init; }

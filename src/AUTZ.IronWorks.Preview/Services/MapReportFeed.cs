@@ -358,6 +358,10 @@ internal sealed class MapReportFeed
             foreach (var report in result[system].OrderByDescending(r => r.TimestampUtc))
             {
                 var hostiles = report.Hostiles.Where(h => ReferenceEquals(newest[h.Name], report)).ToList();
+                // A line with no names in it at all ("ess ^", "rolling the hole it looks like") has nothing
+                // to put on a card, so it never becomes one: the card would read "Intel report" over nothing.
+                if (hostiles.Count == 0 && report.Ships.Count == 0 && report.HiddenHostileCount == 0
+                    && report.HiddenShipCount == 0 && !report.IsClear) continue;
                 if (report.Hostiles.Count > 0 && hostiles.Count == 0) continue;   // every pilot moved on: the sighting is stale
                 if (hostiles.Count == 0 && report.Ships.Count > 0 &&
                     report.Ships.All(s => shownShips.Contains(s.ShipDisplayName ?? string.Empty))) continue;   // a newer report already shows it
@@ -374,10 +378,19 @@ internal sealed class MapReportFeed
             }
             if (kept.Count == 0)
             {
+                var last = result[system];
+                // Nothing readable was ever reported here: the system was never actually reported, so it
+                // simply has no reports, exactly as before clear markers existed - a grey "cleared" band
+                // would be a claim about a system nobody named a pilot or a ship in.
+                if (last.All(r => !r.IsClear && r.Hostiles.Count == 0 && r.Ships.Count == 0
+                        && r.HiddenHostileCount == 0 && r.HiddenShipCount == 0))
+                {
+                    result.Remove(system);
+                    continue;
+                }
                 // Every pilot of this system has been reported elsewhere, so it is exactly as clear as a
                 // "clr". A clear marker takes the system's place (the sectioned style greys it out, the
                 // classic halos ignore it), aged from the newest sighting that just moved on.
-                var last = result[system];
                 result[system] = [new()
                 {
                     ReportId = $"intel:clear:{system}", TimestampUtc = last.Count > 0 ? last[0].TimestampUtc : DateTime.UtcNow,

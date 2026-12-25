@@ -400,6 +400,9 @@ public sealed partial class MapControl : Control
         AvaloniaProperty.Register<MapControl, IReadOnlyDictionary<long, IReadOnlyList<IntelMapHoverKillmail>>?>(nameof(ZkillRecentReportsByNodeId));
     public static readonly StyledProperty<IReadOnlyDictionary<long, int>?> ZkillHourCountsByNodeIdProperty =
         AvaloniaProperty.Register<MapControl, IReadOnlyDictionary<long, int>?>(nameof(ZkillHourCountsByNodeId));
+    /// <summary>Per-system sovereignty holder (public ESI), shown as the hover card's heading chip. Null hides it.</summary>
+    public static readonly StyledProperty<IReadOnlyDictionary<long, SovOwnerInfo>?> SovOwnersByNodeIdProperty =
+        AvaloniaProperty.Register<MapControl, IReadOnlyDictionary<long, SovOwnerInfo>?>(nameof(SovOwnersByNodeId));
     public static readonly StyledProperty<IReadOnlyDictionary<long, int>?> IntelHostileScoresByNodeIdProperty =
         AvaloniaProperty.Register<MapControl, IReadOnlyDictionary<long, int>?>(nameof(IntelHostileScoresByNodeId));
     public static readonly StyledProperty<HostileColorSettings> HostileColorSettingsProperty =
@@ -1157,6 +1160,14 @@ public sealed partial class MapControl : Control
         set => SetValue(ZkillHourCountsByNodeIdProperty, value);
     }
 
+    /// <summary>Per-system sovereignty holder from the public ESI sovereignty map; the hover card
+    /// shows it as a chip under the system name. Null hides it.</summary>
+    public IReadOnlyDictionary<long, SovOwnerInfo>? SovOwnersByNodeId
+    {
+        get => GetValue(SovOwnersByNodeIdProperty);
+        set => SetValue(SovOwnersByNodeIdProperty, value);
+    }
+
     public IReadOnlyDictionary<long, int>? IntelHostileScoresByNodeId
     {
         get => GetValue(IntelHostileScoresByNodeIdProperty);
@@ -1280,6 +1291,7 @@ public sealed partial class MapControl : Control
             IntelRecentReportsByNodeIdProperty,
             ZkillRecentReportsByNodeIdProperty,
             ZkillHourCountsByNodeIdProperty,
+            SovOwnersByNodeIdProperty,
             IntelHostileScoresByNodeIdProperty,
             HostileColorSettingsProperty,
             ShowInfoBoxCharacterPresenceProperty,

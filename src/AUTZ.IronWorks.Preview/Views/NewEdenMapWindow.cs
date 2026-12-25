@@ -40,6 +40,7 @@ internal sealed class NewEdenMapWindow : Window
     private readonly PreviewManager? _manager;
     private readonly MapReportFeed _intelFeed = new();
     private readonly MapReportFeed _killFeed = new();
+    private readonly SovOwnerFeed _sovOwnerFeed = new();
     private readonly CancellationTokenSource _reportLifetime = new();
     private readonly CheckBox _showIntel = new() { Content = "Intel Reports", IsChecked = true, FontSize = 11, Classes = { "compact" } };
     private readonly CheckBox _showKills = new() { Content = "zKillboard", IsChecked = true, FontSize = 11, Classes = { "compact" } };
@@ -58,6 +59,20 @@ internal sealed class NewEdenMapWindow : Window
             _map.ZkillRecentReportsByNodeId = null;
             _map.ZkillHourCountsByNodeId = null;
         }
+        if (_sovOwnerFeed.RefreshDue()) _ = RefreshSovOwnersAsync(_reportLifetime.Token);
+    }
+
+    /// <summary>Who holds sovereignty, for the hover card's heading chip. The saved answer (disk)
+    /// shows immediately; ESI is only asked again when it is stale.</summary>
+    private async Task RefreshSovOwnersAsync(CancellationToken ct)
+    {
+        try
+        {
+            var owners = await _sovOwnerFeed.RefreshAsync(ct);
+            if (!ct.IsCancellationRequested && owners is not null) _map.SovOwnersByNodeId = owners;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+        catch (Exception ex) { Log.Debug("MAP", "Sov owners: " + ex.Message); }
     }
 
     private async Task RefreshIntelReportsAsync(CancellationToken ct)
@@ -246,6 +261,7 @@ internal sealed class NewEdenMapWindow : Window
             }
 
             ReadIntelOverlay();
+            _map.SovOwnersByNodeId = _sovOwnerFeed.Cached();
             LoadLegacyUniverse();
             _characterTimer.Tick += (_, _) => { RefreshCharacters(); CheckIntelOverlay(); RefreshMapReports(); };
             _activeDelay.Tick += (_, _) => ApplyPendingActive();
@@ -261,6 +277,7 @@ internal sealed class NewEdenMapWindow : Window
             _map.IntelRecentReportsByNodeId = null;
             _map.ZkillRecentReportsByNodeId = null;
             _map.ZkillHourCountsByNodeId = null;
+            _map.SovOwnersByNodeId = null;
             _characterTimer.Stop();
             _activeDelay.Stop();
             _zoomTimer.Stop();

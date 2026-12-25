@@ -427,7 +427,9 @@ public partial class SettingsWindow : Window
         if (!force && index == PageIntelSettings_ && !_manager.IntelEnabled) return;   // Disable Intel: the whole Intel menu is off
         bool leavingThumbs = _pageIndex == PageGroups_ && index != PageGroups_;     // the character list is on this page
         _pageIndex = index;
-        string? group = index >= 1 && index <= 4 ? "Switcher" : index == 6 ? "Intel" : null;
+        // Which group to unfold so the page just selected is visible: only the Intel settings page sits
+        // inside a group (Alerts and everything else are on their own), never a hard-coded page number.
+        string? group = index >= 1 && index <= 4 ? "Switcher" : index == PageIntelSettings_ ? "Intel" : null;
         if (group is not null && _navGroups.TryGetValue(group, out var children))
         {
             children.IsVisible = true;

@@ -147,17 +147,20 @@ public sealed partial class MapControl
             var rowCount = Math.Max(left.Count, right.Count);
             for (var i = 0; i < rowCount; i++)
             {
+                // The two cells are picked before the lambda is built: the rows are only measured once the
+                // whole card is laid out, long after this loop has run out, so a lambda reading the loop
+                // variable itself would find rowCount there and match neither list - every row came out empty.
+                var rightItem = i < right.Count ? right[i] : default((string Text, string? Url)?);
+                var leftItem = i < left.Count ? left[i] : default((string Text, string? Url)?);
                 Add(width =>
                 {
                     var row = new MapOverlayRow();
-                    var rightItem = i < right.Count ? right[i] : default((string Text, string? Url)?);
                     var rightText = rightItem is { } ship ? Text(ship.Text, width,
                         muted: string.Equals(ship.Text, "NV", StringComparison.Ordinal),
                         weight: FontWeight.Medium, lines: 1) : null;
                     var inset = loss ? 5 : 0;
                     var leftBudget = Math.Max(40, width - inset - (rightText?.Width ?? 0)
                         - (rightText is null ? 0 : MapOverlayLayout.SectionGap));
-                    var leftItem = i < left.Count ? left[i] : default((string Text, string? Url)?);
                     var leftText = leftItem is { } person ? Text(person.Text, leftBudget,
                         weight: FontWeight.Medium, lines: 1) : null;
                     var height = Math.Max(leftText?.Height ?? 0, rightText?.Height ?? 0);
@@ -183,6 +186,11 @@ public sealed partial class MapControl
         AddHeading(node.Name, hourKills is { } count ? $"1hr zkill = {count}" : null,
             system: true, before: 0, center: securityText,
             url: $"https://zkillboard.com/system/{node.Id}/");
+        // The sovereignty holder's chip sits directly under the system name, so the card answers
+        // "whose space is this" first. Systems without player sovereignty (empire, NPC null, J-space)
+        // and the moment before ESI has answered simply have no chip.
+        if (SovOwnersByNodeId?.TryGetValue(node.Id, out var holder) == true && holder is not null)
+            Add(width => MeasureSovOwnerChip(holder, width));
         if (!reduced)
         {
             if (InfoBoxShowStarClass) AddText(GetStarClassDisplayValue(node), muted: true);
@@ -418,6 +426,26 @@ public sealed partial class MapControl
         AddCost(line.Outbound, line.OutboundZone, true);
         AddCost(line.Inbound, line.InboundZone, false);
         return FlowOverlayParts(parts, width);
+    }
+
+    /// <summary>Who holds the system, as a small pill under the heading: "[TICKER] Name", trimmed to
+    /// the card width with an ellipsis when the name is longer than the row.</summary>
+    private MapOverlayRow MeasureSovOwnerChip(SovOwnerInfo holder, double width)
+    {
+        const double height = 18;
+        var ticker = string.IsNullOrWhiteSpace(holder.Ticker) ? "" : $"[{holder.Ticker}] ";
+        var label = ticker + (string.IsNullOrWhiteSpace(holder.Name) ? holder.Ticker : holder.Name);
+        var text = MapTypography.Create(label, MapTypography.SecondarySize, OverlayTextBrush, FontWeight.Medium,
+            double.IsFinite(width) ? Math.Max(1, width - 12) : double.PositiveInfinity, maxLines: 1);
+        var pillWidth = Math.Min(double.IsFinite(width) ? width : double.PositiveInfinity, text.Width + 12);
+        var row = new MapOverlayRow { PreferredWidth = text.Width + 12 };
+        row.Elements.Add(new(new Rect(0, 0, pillWidth, height), (context, rect) =>
+        {
+            context.FillRectangle(GetCachedBrush(Color.Parse("#2A3E58")), rect, 3);
+            context.DrawText(text, new Point(rect.X + 6, rect.Y + (height - text.Height) / 2));
+        }, Tooltip: holder.Category == "corporation" ? "Sovereignty held by a corporation" : "Sovereignty held by an alliance",
+            Text: label));
+        return row;
     }
 
     private static MapOverlayRow MeasureWormholeOverlayRow(HubWormholeConnection wh, double width)
