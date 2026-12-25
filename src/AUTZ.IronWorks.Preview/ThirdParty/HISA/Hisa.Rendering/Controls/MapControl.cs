@@ -7817,7 +7817,7 @@ public sealed partial class MapControl : Control
         double y,
         double size,
         string category,
-        int organizationId)
+        long organizationId)
     {
         var rect = new Rect(x, y, size, size);
         context.FillRectangle(new ImmutableSolidColorBrush(Color.Parse("#233248")), rect, 3);
@@ -7842,7 +7842,7 @@ public sealed partial class MapControl : Control
         context.DrawImage(logo, src, rect);
     }
 
-    private Bitmap? GetOrganizationLogo(string category, int organizationId)
+    private Bitmap? GetOrganizationLogo(string category, long organizationId)
     {
         if (organizationId <= 0)
         {

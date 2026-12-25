@@ -61,7 +61,8 @@ public sealed partial class MapControl
         }
 
         void AddHeading(string title, string? right = null, IBrush? titleBrush = null, bool system = false,
-            OverlayIcon? icon = null, double before = MapOverlayLayout.RowGap, string? url = null, string? center = null)
+            OverlayIcon? icon = null, double before = MapOverlayLayout.RowGap, string? url = null, string? center = null,
+            IBrush? rightBrush = null)
         {
             Add(width =>
             {
@@ -71,7 +72,7 @@ public sealed partial class MapControl
                 // the last-hour zKillboard count (stable width so the card never jumps as kills come in).
                 var rightText = string.IsNullOrWhiteSpace(right) ? null : Text(right, width,
                     weight: FontWeight.Medium, size: MapTypography.SecondarySize, lines: 1,
-                    brush: system ? OverlayMutedBrush : OverlayAgeBrush);
+                    brush: system ? OverlayMutedBrush : rightBrush ?? OverlayAgeBrush);
                 var rightWidth = rightText?.Width ?? 0;
                 if (rightText is not null)
                     rightWidth = Math.Max(rightWidth, Text(system ? "1hr zkill = 999" : "59m 59s ago", width,
@@ -282,21 +283,26 @@ public sealed partial class MapControl
         var killReports = ZkillRecentReportsByNodeId?.GetValueOrDefault(node.Id) ?? [];
         void AddIntel(IntelMapHoverReport intel)
         {
-            AddHeading("Intel report", FormatRelativeAge(intel.TimestampUtc),
-                GetCachedBrush(MapTypography.ReadableColor(GetIntelHostileColor(intel.HostileCount))));
+            // No "Intel report" label on every entry: the timer alone heads the block, and the
+            // separators between timeline entries mark where one report ends and the next begins.
+            AddHeading("", FormatRelativeAge(intel.TimestampUtc),
+                rightBrush: GetCachedBrush(MapTypography.ReadableColor(GetIntelHostileColor(intel.HostileCount))));
             List<(string Text, string? Url)> people = [.. intel.Hostiles.Take(4).Select(hostile => (
                 hostile.Name,
                 hostile.CharacterId is > 0 ? $"https://zkillboard.com/character/{hostile.CharacterId}/" : null))];
+            // Just the hull name: the "1×"/"2×" prefix is noise on the card.
             List<(string Text, string? Url)> ships = [.. intel.Ships
                 .Where(ship => !string.IsNullOrWhiteSpace(ship.ShipDisplayName)
                     && !string.Equals(ship.ShipDisplayName, "Unknown", StringComparison.OrdinalIgnoreCase))
                 .Select(ship => (
-                    ship.Count > 0 ? $"{ship.Count}× {ship.ShipDisplayName}" : ship.ShipDisplayName,
+                    ship.ShipDisplayName,
                     ship.ShipTypeId is > 0 ? $"https://zkillboard.com/ship/{ship.ShipTypeId}/" : null))];
             AddPersonShipColumns(people, ships);
             var overflow = new List<string>();
             if (intel.HiddenShipCount > 0) overflow.Add($"+{intel.HiddenShipCount} ships");
-            if (intel.HiddenHostileCount > 0) overflow.Add($"+{intel.HiddenHostileCount} others");
+            // "Mune Su +5": the line names one pilot and adds five more it does not name. Just "+5",
+            // exactly as the report wrote it.
+            if (intel.HiddenHostileCount > 0) overflow.Add($"+{intel.HiddenHostileCount}");
             AddText(string.Join(" · ", overflow), muted: true);
         }
         void AddKill(IntelMapHoverKillmail kill)
@@ -428,23 +434,30 @@ public sealed partial class MapControl
         return FlowOverlayParts(parts, width);
     }
 
-    /// <summary>Who holds the system, as a small pill under the heading: "[TICKER] Name", trimmed to
-    /// the card width with an ellipsis when the name is longer than the row.</summary>
+    /// <summary>The sovereignty holder as its alliance/corporation logo, with the full name in the
+    /// tooltip. The chip is a fixed square so the card never changes size when the logo arrives;
+    /// until then (or if the logo can't be loaded) a compact ticker pill stands in.</summary>
     private MapOverlayRow MeasureSovOwnerChip(SovOwnerInfo holder, double width)
     {
-        const double height = 18;
-        var ticker = string.IsNullOrWhiteSpace(holder.Ticker) ? "" : $"[{holder.Ticker}] ";
-        var label = ticker + (string.IsNullOrWhiteSpace(holder.Name) ? holder.Ticker : holder.Name);
-        var text = MapTypography.Create(label, MapTypography.SecondarySize, OverlayTextBrush, FontWeight.Medium,
-            double.IsFinite(width) ? Math.Max(1, width - 12) : double.PositiveInfinity, maxLines: 1);
-        var pillWidth = Math.Min(double.IsFinite(width) ? width : double.PositiveInfinity, text.Width + 12);
-        var row = new MapOverlayRow { PreferredWidth = text.Width + 12 };
-        row.Elements.Add(new(new Rect(0, 0, pillWidth, height), (context, rect) =>
+        const double size = 24;
+        var category = holder.Category == "corporation" ? "corporations" : "alliances";
+        var name = string.IsNullOrWhiteSpace(holder.Ticker) ? holder.Name : $"[{holder.Ticker}] {holder.Name}";
+        var ticker = string.IsNullOrWhiteSpace(holder.Ticker) ? name : holder.Ticker;
+        var row = new MapOverlayRow { PreferredWidth = size };
+        row.Elements.Add(new(new Rect(0, 0, size, size), (context, rect) =>
         {
+            var logo = GetOrganizationLogo(category, holder.OrganizationId);
+            if (logo is not null)
+            {
+                context.DrawImage(logo, new Rect(0, 0, logo.Size.Width, logo.Size.Height), rect);
+                return;
+            }
+            var text = MapTypography.Create(ticker, 9, OverlayTextBrush, FontWeight.SemiBold,
+                Math.Max(1, rect.Width - 4), maxLines: 1);
             context.FillRectangle(GetCachedBrush(Color.Parse("#2A3E58")), rect, 3);
-            context.DrawText(text, new Point(rect.X + 6, rect.Y + (height - text.Height) / 2));
-        }, Tooltip: holder.Category == "corporation" ? "Sovereignty held by a corporation" : "Sovereignty held by an alliance",
-            Text: label));
+            context.DrawText(text, new Point(rect.X + (rect.Width - text.Width) / 2,
+                rect.Y + (rect.Height - text.Height) / 2));
+        }, Tooltip: $"Sovereignty: {name}", Text: name));
         return row;
     }
 
