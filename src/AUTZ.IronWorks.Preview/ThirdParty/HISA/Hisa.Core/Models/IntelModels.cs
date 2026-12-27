@@ -123,6 +123,7 @@ public sealed class IntelMapHoverReport
 
 public sealed class IntelMapHoverKillmail
 {
+    public string? FollowupPodUrl { get; set; }
     public string ReportId { get; init; } = string.Empty;
     public int AttackerCount { get; init; }
     public IReadOnlyList<int> InvolvedShipTypeIds { get; init; } = [];
@@ -166,3 +167,4 @@ public sealed class IntelMapHoverHostile
     public string CorporationTicker { get; init; } = string.Empty;
     public string AllianceTicker { get; init; } = string.Empty;
 }
+

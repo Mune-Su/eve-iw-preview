@@ -431,7 +431,8 @@ public sealed partial class MapControl
             Add(width =>
             {
                 var row = new MapOverlayRow();
-                var ship = Text(kill.VictimShipDisplayName, Math.Max(1, width * 0.43), lines: 1, brush: ShipRoleBrush(kill.VictimShipTypeId));
+                var shipLabel = kill.VictimShipDisplayName + (kill.FollowupPodUrl is null ? "" : " / Capsule");
+                var ship = Text(shipLabel, Math.Max(1, width * 0.43), lines: 1, brush: ShipRoleBrush(kill.VictimShipTypeId));
                 const double iconSize = 15;
                 var id = kill.VictimAllianceId;
                 var x = id is > 0 ? iconSize + 4 : 0;
@@ -451,10 +452,10 @@ public sealed partial class MapControl
                     url: kill.VictimCharacterId is > 0 ? $"https://zkillboard.com/character/{kill.VictimCharacterId}/" : null);
                 if (kill.VictimCharacterId is > 0)
                     row.Elements[^1] = row.Elements[^1] with { HoverTooltip = () => PilotKillTooltip(kill.VictimCharacterId.Value) };
-                row.AddText(kill.VictimShipDisplayName, ship, width - ship.Width, (height - ship.Height) / 2,
+                row.AddText(shipLabel, ship, width - ship.Width, (height - ship.Height) / 2,
                     url: kill.VictimShipTypeId is > 0 ? $"https://zkillboard.com/ship/{kill.VictimShipTypeId}/" : null);
                 if (kill.VictimShipTypeId is int shipId)
-                    row.Elements[^1] = row.Elements[^1] with { HoverTooltip = () => ShipClass(shipId) };
+                    row.Elements[^1] = row.Elements[^1] with { HoverTooltip = () => ShipClass(shipId) + (kill.FollowupPodUrl is null ? "" : " / Capsule") };
                 row.PreferredWidth = x + pilot.Width + ship.Width + 12;
                 return row;
             });
@@ -564,7 +565,8 @@ public sealed partial class MapControl
         var parts = data?.Split('|');
         return parts?.Length == 2 ? KillTooltipData($"https://esi.evetech.net/universe/groups/{parts[1]}/", j => KillString(j, "name")) ?? "Unknown" : "Unknown";
     }
-    private IBrush ShipRoleBrush(int? type) => ShipRoleBrushForClass(ShipClass(type));
+    private static readonly HashSet<int> CynoHullIds = [11172, 11182, 11188, 11192, 11957, 11963, 11965, 11969, 11995, 12013, 12017, 12021, 12729, 12733, 12735, 12743, 32790, 42245, 44993, 97904];
+    private IBrush ShipRoleBrush(int? type) => type is int id && CynoHullIds.Contains(id) ? GetCachedBrush(Color.Parse("#F472B6")) : ShipRoleBrushForClass(ShipClass(type));
     private IBrush ShipRoleBrushForClass(string group) => GetCachedBrush(Color.Parse(group switch
     {
         "Frigate" or "Destroyer" or "Interceptor" or "Interdictor" or "Covert Ops" or "Assault Frigate" or "Stealth Bomber" or "Tactical Destroyer" or "Command Destroyer" => "#38BDF8",
@@ -587,7 +589,7 @@ public sealed partial class MapControl
 
     private void InvolvedShipsTooltip(DrawingContext context, Point anchor, IntelMapHoverKillmail kill)
     {
-        var rows = new List<(string Name, string Group, int Count)>();
+        var rows = new List<(string Name, string Group, int Count, int TypeId)>();
         foreach (var group in kill.InvolvedShipTypeIds.GroupBy(id => id))
         {
             var type = group.Key;
@@ -596,7 +598,7 @@ public sealed partial class MapControl
             var parts = data?.Split('|');
             var name = parts?[0] ?? kill.Attackers.FirstOrDefault(a => a.ShipTypeId == type)?.ShipDisplayName ?? $"Type {type}";
             var category = OfflineShipClasses.Value.GetValueOrDefault(type) ?? (parts?.Length == 2 ? KillTooltipData($"https://esi.evetech.net/universe/groups/{parts[1]}/", j => KillString(j, "name")) : null);
-            rows.Add((name, category ?? "Unknown", group.Count()));
+            rows.Add((name, category ?? "Unknown", group.Count(), type));
         }
         int SizeRank(string group) {
             string[] sizes = ["Titan", "Supercarrier", "Dreadnought", "Carrier", "Force Auxiliary", "Battleship", "Battlecruiser", "Cruiser", "Destroyer", "Frigate"];
@@ -622,7 +624,7 @@ public sealed partial class MapControl
             foreach (var row in group.OrderBy(r => Tier(r.Group)).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
             {
                 string? icon = first && group.Key < icons.Length ? "bracket:" + icons[group.Key] + "_16" : null;
-                display.Add((icon, MapTypography.Create(row.Name + (row.Count > 1 ? $" x{row.Count}" : ""), MapTypography.BodySize, ShipRoleBrushForClass(row.Group), maxWidth: maxWidth, maxLines: 1)));
+                display.Add((icon, MapTypography.Create(row.Name + (row.Count > 1 ? $" x{row.Count}" : ""), MapTypography.BodySize, ShipRoleBrush(row.TypeId), maxWidth: maxWidth, maxLines: 1)));
                 first = false;
             }
         }
@@ -743,5 +745,6 @@ public sealed partial class MapControl
     }
 
 }
+
 
 

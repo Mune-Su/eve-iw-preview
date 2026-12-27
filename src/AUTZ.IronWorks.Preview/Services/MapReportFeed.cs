@@ -19,7 +19,32 @@ internal sealed class MapReportFeed
     private readonly Dictionary<long, (long System, IntelMapHoverKillmail Report)> _kills = new();
     /// <summary>Kills seen in the last hour, kept apart from the recent detail window so the hover
     /// card's heading can show a "1hr zkill" count. Keyed by killmail id so a mail counts once.</summary>
-    private readonly Dictionary<long, (long System, DateTimeOffset Time)> _hourKills = new();
+    private readonly Dictionary<long, (long System, DateTimeOffset Time, int Victim, int Type)> _hourKills = new();
+    private static readonly HashSet<int> PodTypes = [670, 33328];
+    private static readonly HashSet<int> ShuttleTypes = [672, 11129, 11132, 11134, 21097, 21628, 27299, 27301, 27303, 27305, 29266, 29328, 29330, 29332, 29334, 30842, 33513, 34496, 64034];
+    private readonly Dictionary<long, long> _pairedPods = new();
+    private void RefreshPodPairs()
+    {
+        _pairedPods.Clear();
+        foreach (var group in _hourKills.Where(p => p.Value.Victim > 0).GroupBy(p => (p.Value.System, p.Value.Victim)))
+        {
+            long ship = 0;
+            DateTimeOffset shipTime = default;
+            foreach (var entry in group.OrderBy(p => p.Value.Time).ThenBy(p => p.Key))
+            {
+                if (!PodTypes.Contains(entry.Value.Type))
+                {
+                    ship = entry.Value.Type > 0 ? entry.Key : 0;
+                    shipTime = entry.Value.Time;
+                }
+                else if (ship != 0 && entry.Value.Time - shipTime < TimeSpan.FromMinutes(5))
+                {
+                    _pairedPods[entry.Key] = ship;
+                    ship = 0;
+                }
+            }
+        }
+    }
     private long _killsRevision;
     private long _hourKillsRevision;
     private readonly Dictionary<long, DateTimeOffset> _systemKillHistoryUntil = new();
@@ -382,32 +407,12 @@ internal sealed class MapReportFeed
             _startupKillCutoff = DateTime.UtcNow.AddMinutes(-StartupKillLookbackMinutes);
         await RefreshStandingsAsync(ct);
         var cutoff = DateTime.UtcNow.AddMinutes(mapBackfill ? -MapIntelLifetimeMinutes : -15);
-        var expiredKills = _kills.Values.GroupBy(x => x.System).SelectMany(group =>
-        {
-            var ordered = group.OrderByDescending(x => x.Report.TimestampUtc).ToArray();
-            var keep = new HashSet<string>();
-            if (ordered.Length > 0 && ordered[0].Report.TimestampUtc > cutoff)
-            {
-                var previous = ordered[0].Report.TimestampUtc;
-                foreach (var item in ordered)
-                {
-                    if (previous - item.Report.TimestampUtc >= TimeSpan.FromMinutes(mapBackfill ? MapIntelLifetimeMinutes : 15)) break;
-                    keep.Add(item.Report.ReportId);
-                    previous = item.Report.TimestampUtc;
-                }
-            }
-            return _kills.Where(pair => pair.Value.System == group.Key && !keep.Contains(pair.Value.Report.ReportId)).Select(pair => pair.Key);
-        }).ToArray();
-        if (expiredKills.Length > 0)
-        {
-            foreach (var id in expiredKills) _kills.Remove(id);
-            _killsRevision++;
-        }
-        var hourCutoff = DateTime.UtcNow.AddMinutes(-60);
+        var hourCutoff = DateTime.UtcNow.AddMinutes(-65);
         var expiredHourKills = _hourKills.Where(x => x.Value.Time.UtcDateTime < hourCutoff).Select(x => x.Key).ToArray();
         if (expiredHourKills.Length > 0)
         {
             foreach (var id in expiredHourKills) _hourKills.Remove(id);
+            _killsRevision++;
             _hourKillsRevision++;
         }
         if (DateTimeOffset.UtcNow >= _nextKillRequest)
@@ -458,11 +463,35 @@ internal sealed class MapReportFeed
         }
         if (mapBackfill && historySystemId is > 0)
             await LoadSystemKillHistoryAsync(historySystemId.Value, ct);
-        if (_cachedKills is not null && _cachedKillsRevision == _killsRevision)
+        RefreshPodPairs();
+        // Use effective losses for expiry so a suppressed pod never refreshes a report.
+        var visible = _kills.Where(p => !_pairedPods.ContainsKey(p.Key)).ToArray();
+        var deadline = DateTime.UtcNow.AddMinutes(mapBackfill ? -MapIntelLifetimeMinutes : -15);
+        var keep = new HashSet<long>();
+        foreach (var group in visible.GroupBy(p => p.Value.System))
         {
-            return _cachedKills;
+            var previous = DateTime.MaxValue;
+            foreach (var pair in group.OrderByDescending(p => p.Value.Report.TimestampUtc))
+            {
+                var time = pair.Value.Report.TimestampUtc;
+                if (previous == DateTime.MaxValue ? time <= deadline : previous - time >= TimeSpan.FromMinutes(mapBackfill ? MapIntelLifetimeMinutes : 15)) break;
+                keep.Add(pair.Key);
+                previous = time;
+            }
         }
-        _cachedKills = _kills.Values.GroupBy(x => x.System).ToDictionary(g => g.Key,
+        foreach (var id in _kills.Keys.Where(id => !keep.Contains(id)).ToArray())
+        {
+            // Retain suppressed pod details briefly for out-of-order delivery; never render them.
+            if (_pairedPods.ContainsKey(id) && _kills[id].Report.TimestampUtc > deadline) continue;
+            _kills.Remove(id);
+            _killsRevision++;
+        }
+        if (_cachedKills is not null && _cachedKillsRevision == _killsRevision) return _cachedKills;
+        foreach (var pair in _kills) pair.Value.Report.FollowupPodUrl = null;
+        foreach (var pair in _pairedPods)
+            if (_kills.TryGetValue(pair.Value, out var ship) && ship.Report.VictimShipTypeId is int type && ShuttleTypes.Contains(type))
+                ship.Report.FollowupPodUrl = $"https://zkillboard.com/kill/{pair.Key}/";
+        _cachedKills = _kills.Where(p => keep.Contains(p.Key)).Select(p => p.Value).GroupBy(x => x.System).ToDictionary(g => g.Key,
             g => (IReadOnlyList<IntelMapHoverKillmail>)g.Select(x => x.Report).OrderByDescending(x => x.TimestampUtc).ToArray());
         _cachedKillsRevision = _killsRevision;
         return _cachedKills;
@@ -551,11 +580,9 @@ internal sealed class MapReportFeed
     /// include cached system history, startup backfill, and the live feed.</summary>
     internal IReadOnlyDictionary<long, int> HourKillCounts()
     {
-        if (_cachedHourKills is not null && _cachedHourKillsRevision == _hourKillsRevision)
-        {
-            return _cachedHourKills;
-        }
-        var counts = _hourKills.Values.GroupBy(x => x.System).ToDictionary(g => g.Key, g => g.Count());
+        var cutoff = DateTime.UtcNow.AddMinutes(-60);
+        var counts = _hourKills.Where(p => p.Value.Time.UtcDateTime >= cutoff && !_pairedPods.ContainsKey(p.Key)).Select(p => p.Value).GroupBy(x => x.System).ToDictionary(g => g.Key, g => g.Count());
+        if (_cachedHourKills is not null && _cachedHourKills.Count == counts.Count && counts.All(p => _cachedHourKills.TryGetValue(p.Key, out var count) && count == p.Value)) return _cachedHourKills;
         foreach (var systemId in _systemKillHistoryUntil.Keys) counts.TryAdd(systemId, 0);
         _cachedHourKills = counts;
         _cachedHourKillsRevision = _hourKillsRevision;
@@ -574,13 +601,14 @@ internal sealed class MapReportFeed
         if (earliestKill is DateTime earliest && time.UtcDateTime < earliest) return;
         // The hour window feeds the heading's "1hr zkill" count, so it is recorded before the recent
         // detail cutoff below rejects the mail; anything older than an hour belongs to neither window.
-        if (time.UtcDateTime >= DateTime.UtcNow.AddMinutes(-60) && !_hourKills.ContainsKey(id))
+        var victim = Get(mail, "victim");
+        if (time.UtcDateTime >= DateTime.UtcNow.AddMinutes(-65) && !_hourKills.ContainsKey(id))
         {
-            _hourKills[id] = (system, time);
+            _hourKills[id] = (system, time, Int(victim, "character_id"), Int(victim, "ship_type_id"));
+            _killsRevision++;
             _hourKillsRevision++;
         }
         if (_kills.ContainsKey(id) || time.UtcDateTime < cutoff) return;
-        var victim = Get(mail, "victim");
         var attackers = Get(mail, "attackers") is { ValueKind: JsonValueKind.Array } a ? a.EnumerateArray().ToArray() : [];
         var zkb = Get(root, "zkb");
         if (zkb.ValueKind != JsonValueKind.Object) zkb = Get(mail, "zkb");
@@ -624,5 +652,6 @@ internal sealed class MapReportFeed
         _killsRevision++;
     }
 }
+
 
 

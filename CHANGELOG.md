@@ -1,5 +1,8 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.51
+- Group follow-up pod losses with their ship loss; count standalone pods normally.
+- Pink tactical colour for selected cyno-capable hulls.
 ## v0.20.50
 - Validate Intel pilots against zKill and preserve original report expiry. Correct zero danger display.
 ## v0.20.49
@@ -829,6 +832,7 @@ Every version of EVE-IW-Preview, newest first. The app shows the same list under
 
 - AUTZ IronWorks emblem for the exe, tray and windows.
 - Drag the bottom-right corner to resize, colour pickers, and updates that never touch a running app.
+
 
 
 
