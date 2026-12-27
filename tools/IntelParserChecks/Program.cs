@@ -1,0 +1,80 @@
+using AUTZ.IronWorks.Preview.Services;
+
+// From the repo root: dotnet run --project tools/IntelParserChecks
+// The checks use the production parser with deterministic universe, hull and pilot fixtures.
+var ids = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+{
+    ["Connorrr"] = 1, ["DANGERUS4U DEAD"] = 2, ["DANGERUS4U"] = 3,
+    ["Blackshadow007"] = 4, ["Eli Chameleo"] = 5, ["Alexsale"] = 6,
+    ["Mike 187"] = 7, ["F-E-L-I-C-I-A"] = 8, ["3100"] = 9, ["follow"] = 10,
+    ["bubble"] = 11, ["Kill"] = 12, ["Alexsale Connorrr"] = 13, ["88A"] = 14
+};
+static void Check(bool ok, string message)
+{
+    if (!ok) throw new InvalidOperationException(message);
+}
+(IntelSyntax Syntax, IReadOnlyList<IntelSpan> Spans) Parse(string body, string sender = "Reporter")
+{
+    var report = IntelParser.Parse($"[ 2026.12.27 00:00:00 ] {sender} > {body}");
+    var spans = IntelParser.Resolve(report, name => ids.GetValueOrDefault(name));
+    var rebuilt = new System.Text.StringBuilder();
+    int position = 0;
+    foreach (var span in spans)
+    {
+        Check(span.Start >= position && span.Length > 0 && span.End <= body.Length, "Invalid span: " + body);
+        rebuilt.Append(report.Body[position..span.Start]).Append(report.Body[span.Start..span.End]);
+        position = span.End;
+    }
+    rebuilt.Append(report.Body[position..]);
+    Check(rebuilt.ToString() == body && report.Sender == sender, "Changed visible text or sender: " + body);
+    return (report, spans);
+}
+static string[] Text((IntelSyntax Syntax, IReadOnlyList<IntelSpan> Spans) parsed, IntelKind kind) =>
+    parsed.Spans.Where(s => s.Kind == kind).Select(s => parsed.Syntax.Body[s.Start..s.End]).ToArray();
+
+var speed = Parse(" Q-3HS5  Connorrr  3100 m/s ");
+Check(speed.Syntax.System?.Name == "Q-3HS5", "Speed line lost system");
+Check(Text(speed, IntelKind.Speed).SequenceEqual(new[] { "3100 m/s" }), "Speed not preserved");
+Check(Text(speed, IntelKind.Pilot).SequenceEqual(new[] { "Connorrr" }), "Speed became a pilot");
+
+var gate = Parse("C-J6MT 88A-RA gate bubble");
+Check(gate.Syntax.System?.Name == "C-J6MT" && gate.Syntax.StatusText == "88A-RA Gate \u00b7 bubble", "Wrong gate location/status");
+Check(Text(gate, IntelKind.Gate).SequenceEqual(new[] { "88A-RA" }) && Text(gate, IntelKind.Pilot).Length == 0, "Gate or bubble became a pilot");
+var scoped = Parse("Q-3HS5 Connorrr ikitursa 3AE gate");
+Check(scoped.Syntax.System?.Name == "Q-3HS5" && scoped.Spans.Any(s => s.Kind == IntelKind.Gate && s.Name == "3AE-CP"), "Gate shorthand was not disambiguated by adjacency");
+Check(Parse("3AE gate status?").Syntax.System is null, "Gate question became a system sighting");
+Check(Parse("88A gate status?").Syntax.System is null, "Gate-only report inherited a system");
+
+var clear = Parse("8-WYQZ clr.");
+var afterClear = Parse("DANGERUS4U DEAD 88A", "Other sender");
+Check(clear.Syntax.IsClear && !afterClear.Syntax.IsClear && afterClear.Syntax.System?.Name == "88A-RA", "Clear or shorthand misread");
+Check(Text(afterClear, IntelKind.Pilot).SequenceEqual(new[] { "DANGERUS4U DEAD" }), "Full pilot name was split");
+var ambiguous = Parse("Connorrr 3AE");
+Check(ambiguous.Syntax.System is null && Text(ambiguous, IntelKind.System).Length == 0, "Ambiguous system shorthand linked");
+
+var first = Parse("Eli Chameleo X5-0EM", "First sender");
+var second = Parse("stabber", "Second sender");
+var third = Parse("ikiturSa to follow", "Second sender");
+Check(first.Syntax.System?.Name == "X5-0EM" && second.Syntax.System is null && third.Syntax.System is null, "System leaked between log rows");
+Check(Text(second, IntelKind.Ship).SequenceEqual(new[] { "stabber" }) && Text(third, IntelKind.Ship).SequenceEqual(new[] { "ikiturSa" }), "Systemless hull was lost");
+Check(Text(third, IntelKind.Pilot).Length == 0, "Ordinary follow-up words were linked");
+
+const string scan = "https://dscan.info/v/f3be11d843cc";
+const string killUrl = "https://zkillboard.com/kill/123456/";
+var dscan = Parse($"8-WYQZ {scan}  Blackshadow007   DANGERUS4U DEAD Mike 187");
+Check(Text(dscan, IntelKind.Url).SequenceEqual(new[] { scan }), "D-scan URL split");
+Check(Text(dscan, IntelKind.Pilot).SequenceEqual(new[] { "Blackshadow007", "DANGERUS4U DEAD", "Mike 187" }), "Wrong span after URL");
+var twoUrls = Parse($"{scan} Alexsale ({killUrl}), Connorrr");
+Check(Text(twoUrls, IntelKind.Url).SequenceEqual(new[] { scan, killUrl }), "Lost or modified URL destination");
+Check(Text(twoUrls, IntelKind.Pilot).SequenceEqual(new[] { "Alexsale", "Connorrr" }), "Candidate crossed a URL");
+Check(Text(Parse("Q-3HS5 F-E-L-I-C-I-A"), IntelKind.Pilot).SequenceEqual(new[] { "F-E-L-I-C-I-A" }), "Verified hyphenated pilot was treated as a system code");
+
+var count = Parse("78-0R6 +7");
+Check(count.Syntax.ExtraCount == 7 && Text(count, IntelKind.Pilot).Length == 0, "Count became a pilot");
+Check(Parse("78-0R6") is { Syntax: { IsClear: false, HasSighting: false } }, "System-only line became an incident or a clear");
+Check(Parse("Q-3HS5 2x Stabber").Spans.Any(s => s.Kind == IntelKind.Ship && s.Count == 2), "Ship count lost");
+Check(Text(Parse("Kill: Alexsale (Stabber)"), IntelKind.Pilot).SequenceEqual(new[] { "Alexsale" }) &&
+      Text(Parse("Kill: Alexsale (Stabber)"), IntelKind.Ship).Length == 0, "Plain kill text did not link only the pilot");
+Check(Text(Parse($"Kill: Alexsale (Stabber) {killUrl}"), IntelKind.Url).SequenceEqual(new[] { killUrl }), "Explicit killmail URL lost");
+Check(Text(Parse("Q-3HS5 Kill"), IntelKind.Pilot).SequenceEqual(new[] { "Kill" }), "Pilot named Kill was treated as kill text");
+Console.WriteLine("Intel parser regression checks passed.");

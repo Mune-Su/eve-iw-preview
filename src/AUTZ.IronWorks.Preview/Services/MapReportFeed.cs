@@ -2,8 +2,6 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
-using AUTZ.IronWorks.Preview.Views;
 using Hisa.Core.Models;
 
 namespace AUTZ.IronWorks.Preview.Services;
@@ -15,10 +13,6 @@ internal sealed class MapReportFeed
     private static readonly HttpClient Http = new(new HttpClientHandler { AutomaticDecompression = DecompressionMethods.All })
     { Timeout = TimeSpan.FromSeconds(10) };
     static MapReportFeed() => Http.DefaultRequestHeaders.UserAgent.ParseAdd("EVE-IW-Preview (https://github.com/Mune-Su)");
-    // Kept apart so a name that is both a hull and a character can show the hull: the badge is the ship.
-    private readonly Dictionary<string, int> _shipEntities = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, int> _charEntities = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _lookedUp = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<int, (string Name, string Icon, bool Ship)> _types = new();
     private readonly Dictionary<int, (string Name, int Category)> _groups = new();
     private readonly Dictionary<int, string> _names = new();
@@ -39,8 +33,6 @@ internal sealed class MapReportFeed
     private DateTime _intelCacheValidUntil;
     private long _sequence;
     private DateTimeOffset _nextKillRequest;
-    private static readonly Regex Token = new(@"[\p{L}\p{N}][\p{L}\p{N}'._-]*", RegexOptions.Compiled);
-    private static readonly Regex Clear = new(@"^(?:clr|clear|all clear)[\s.!]*$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
     private static readonly (string Match, string Icon)[] Brackets =
     [
         ("supercarrier", "superCarrier"), ("force auxiliary", "forceAuxiliary"), ("dreadnought", "dreadnought"),
@@ -245,127 +237,53 @@ internal sealed class MapReportFeed
             return _intelCache;
         }
 
-        var active = new Dictionary<long, List<(IntelLogRow Row, string Body, bool Clear)>>();
-        long? lastSystem = null;
+        var active = new Dictionary<long, List<IntelLogRow>>();
         DateTime nextExpiry = DateTime.MaxValue;
         foreach (var row in rows.Where(r => r.Time.ToUniversalTime() >= cutoff).OrderBy(r => r.Time).ThenBy(r => r.Serial))
         {
             var rowExpiry = row.Time.ToUniversalTime().AddMinutes(10);
             if (rowExpiry < nextExpiry) nextExpiry = rowExpiry;
-            var body = Regex.Replace(IntelWindow.Body(row.Line), @"https?://\S+", " ", RegexOptions.IgnoreCase);
-            var tokens = Token.Matches(body).Cast<Match>().ToArray();
-            var system = tokens.FirstOrDefault(t => UniverseData.SystemsByName.ContainsKey(t.Value));
-            long nodeId;
-            string rest;
-            if (system is not null && UniverseData.SystemsByName.TryGetValue(system.Value, out var node))
+            var report = row.Syntax;
+            if (report.System is not { } location || report.IsQuestion) continue;
+            long nodeId = location.Id;
+            if (report.IsClear)
             {
-                nodeId = node.Id;
-                lastSystem = node.Id;
-                rest = body.Remove(system.Index, system.Length).Trim(' ', '*', ':', ',', '-');
-            }
-            else if (lastSystem is not null)
-            {
-                // A follow-up with no system name ("2x caracal") belongs to the system just reported.
-                nodeId = lastSystem.Value;
-                rest = body.Trim(' ', '*', ':', ',', '-');
-            }
-            else continue;
-            if (Clear.IsMatch(rest))
-            {
-                // "clr" clears the system completely: everything reported for it so far is dropped. The clear
-                // stays behind as a marker report instead of vanishing, so the sectioned ring style can grey
-                // the system out for the rest of the window; the classic halos ignore markers and draw
-                // nothing at all, exactly as before. The next real report starts a fresh list (see below).
-                if (active.Remove(nodeId)) active[nodeId] = [(row, "", true)];
+                if (active.Remove(nodeId)) active[nodeId] = [row];
                 continue;
             }
-            if (rest.Length == 0 || rest.EndsWith('?')) continue;
-            if (!active.TryGetValue(nodeId, out var reports) || reports.All(x => x.Clear)) active[nodeId] = reports = new();
-            reports.Add((row, rest, false));
+            if (!report.HasSighting) continue;
+            if (!active.TryGetValue(nodeId, out var reports) || reports.All(r => r.Syntax.IsClear))
+                active[nodeId] = reports = new();
+            reports.Add(row);
             if (reports.Count > 8) reports.RemoveAt(0);
         }
-        var candidates = active.Values.SelectMany(x => x).OrderByDescending(x => x.Row.Time)
-            .SelectMany(x => IntelWindow.Candidates(x.Body).Concat(Token.Matches(x.Body).Cast<Match>().Select(t => t.Value)))
-            .Distinct(StringComparer.OrdinalIgnoreCase).Where(x => !_lookedUp.Contains(x)).Take(100).ToArray();
-        bool lookupFailed = false;
-        if (candidates.Length > 0)
-        {
-            try
-            {
-                using var doc = await Post("universe/ids/", candidates, ct);
-                // ESI also returns fuzzy matches; only names we actually asked about may become entries.
-                var wanted = new HashSet<string>(candidates, StringComparer.OrdinalIgnoreCase);
-                foreach (var (key, map) in new[] { ("inventory_types", _shipEntities), ("characters", _charEntities) })
-                    if (Get(doc.RootElement, key) is { ValueKind: JsonValueKind.Array } values)
-                        foreach (var v in values.EnumerateArray())
-                            if (Int(v, "id") > 0 && Text(v, "name") is { Length: > 0 } name && wanted.Contains(name))
-                                map[name] = Int(v, "id");
-                foreach (var name in candidates) _lookedUp.Add(name);
-            }
-            catch (HttpRequestException) { lookupFailed = true; }
-        }
+        bool lookupFailed = !await IntelPilotLookup.PrepareAsync(active.Values.SelectMany(r => r)
+            .OrderByDescending(r => r.Time).Select(r => r.Syntax), ct);
         var result = new Dictionary<long, IReadOnlyList<IntelMapHoverReport>>();
         foreach (var (system, reports) in active)
         {
             var items = new List<IntelMapHoverReport>();
-            foreach (var (row, body, clear) in reports.AsEnumerable().Reverse())
+            foreach (var row in reports.AsEnumerable().Reverse())
             {
-                var ships = new List<IntelMapHoverShip>();
-                var pilots = new List<IntelMapHoverHostile>();
-                var remaining = body;
-                IEnumerable<string> names = clear ? [] : IntelWindow.Candidates(body)
-                    .Concat(Token.Matches(body).Cast<Match>().Select(t => t.Value))
-                    .Distinct(StringComparer.OrdinalIgnoreCase).OrderByDescending(x => x.Length);
-                // "2x frigates" is two hulls. The match runs against a copy where earlier names were
-                // blanked out in place, so digits ahead of the match are still where they were written.
-                static int Multiplier(string text, int index)
+                var syntax = row.Syntax;
+                var entities = IntelPilotLookup.Resolve(syntax);
+                var ships = entities.Where(s => s.Kind == IntelKind.Ship).Select(s => new IntelMapHoverShip
                 {
-                    var lead = Regex.Match(text[..index], @"(\d+)\s*[x×]\s*$");
-                    return lead.Success && int.TryParse(lead.Groups[1].Value, out int n) && n > 0 ? n : 1;
-                }
-                foreach (var name in names)
+                    ShipDisplayName = s.Name!, ShipIconKey = Bracket(s.Group ?? ""), ShipTypeId = s.Id, Count = s.Count
+                }).ToList();
+                var pilots = entities.Where(s => s.Kind == IntelKind.Pilot &&
+                    !string.Equals(s.Name, syntax.Sender, StringComparison.OrdinalIgnoreCase))
+                    .DistinctBy(s => s.Id).Select(s => new IntelMapHoverHostile
+                    {
+                        Name = syntax.Body[s.Start..s.End], CharacterId = s.Id
+                    }).ToList();
+                items.Add(new()
                 {
-                    var match = Regex.Match(remaining, $@"(?<![\w'-]){Regex.Escape(name)}(?![\w'-])", RegexOptions.IgnoreCase);
-                    if (!match.Success) continue;
-                    bool used = false;
-                    // A hull beats a character of the same name ("2x caracal" is the ship): show the real ship.
-                    if (_shipEntities.TryGetValue(name, out var shipId))
-                    {
-                        var type = await Type(shipId, ct);
-                        if (type.Ship)
-                        {
-                            ships.Add(new() { ShipDisplayName = type.Name, ShipIconKey = type.Icon, ShipTypeId = shipId, Count = Multiplier(remaining, match.Index) });
-                            used = true;
-                        }
-                    }
-                    if (!used && _charEntities.TryGetValue(name, out var charId) &&
-                        !name.Equals(IntelWindow.Sender(row.Line), StringComparison.OrdinalIgnoreCase))
-                    {
-                        pilots.Add(new() { Name = match.Value, CharacterId = charId });
-                        used = true;
-                    }
-                    // A name ESI does not know in English (a report in another language) still shows its hull.
-                    if (!used && ShipNames.TryGet(name, out var localId, out var english, out var group))
-                    {
-                        ships.Add(new() { ShipDisplayName = english, ShipIconKey = Bracket(group), ShipTypeId = localId, Count = Multiplier(remaining, match.Index) });
-                        used = true;
-                    }
-                    if (!used)
-                    {
-                        var singular = Brackets.Any(b => b.Match.Equals(name, StringComparison.OrdinalIgnoreCase)) ? name : name.EndsWith("s", StringComparison.OrdinalIgnoreCase) ? name[..^1] : name;
-                        if (!Brackets.Any(b => b.Match.Equals(singular, StringComparison.OrdinalIgnoreCase))) continue;
-                        ships.Add(new() { ShipDisplayName = match.Value, ShipIconKey = Bracket(singular), Count = Multiplier(remaining, match.Index) });
-                    }
-                    remaining = remaining.Remove(match.Index, match.Length).Insert(match.Index, new string(' ', match.Length));
-                }
-                // "Eden Smith- Gottem +6" means the reporter plus six more the line did not name: they count
-                // toward the sectioned ring's weight even though they never become pilot rows.
-                var extra = Regex.Match(body, @"\+(\d+)");
-                items.Add(new() { ReportId = $"intel:{row.Serial}", TimestampUtc = row.Time.ToUniversalTime(),
-                    ReporterName = IntelWindow.Sender(row.Line), MessageText = clear ? "clear" : IntelWindow.Body(row.Line),
-                    IsClear = clear, HiddenHostileCount = extra.Success && int.TryParse(extra.Groups[1].Value, out int hidden)
-                        && hidden > 0 ? hidden : 0,
-                    Ships = ships, Hostiles = pilots, HostileCount = pilots.Count });
+                    ReportId = $"intel:{row.Serial}", TimestampUtc = row.Time.ToUniversalTime(),
+                    ReporterName = syntax.Sender, MessageText = syntax.IsClear ? "clear" : syntax.Body,
+                    IsClear = syntax.IsClear, HiddenHostileCount = syntax.ExtraCount, StatusText = syntax.StatusText,
+                    Ships = ships, Hostiles = pilots, HostileCount = pilots.Count
+                });
             }
             result[system] = items;
         }
@@ -375,29 +293,28 @@ internal sealed class MapReportFeed
         // the whole line goes with them, ships included, so the old system reads as completely clear, exactly
         // like a "clr". A report a newer one for the same system already fully shows is dropped as well: the
         // same sighting reported twenty times reads once, aged from the most recent report.
-        var newest = new Dictionary<string, IntelMapHoverReport>(StringComparer.OrdinalIgnoreCase);
+        var newest = new Dictionary<int, IntelMapHoverReport>();
         foreach (var report in result.Values.SelectMany(x => x).OrderByDescending(r => r.TimestampUtc))
             foreach (var hostile in report.Hostiles)
-                if (!newest.ContainsKey(hostile.Name)) newest[hostile.Name] = report;
+                if (hostile.CharacterId is int id) newest.TryAdd(id, report);
         foreach (var system in result.Keys.ToArray())
         {
             var kept = new List<IntelMapHoverReport>();
             var shownShips = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var report in result[system].OrderByDescending(r => r.TimestampUtc))
             {
-                var hostiles = report.Hostiles.Where(h => ReferenceEquals(newest[h.Name], report)).ToList();
-                // A line with no names in it at all ("ess ^", "rolling the hole it looks like") has nothing
-                // to put on a card, so it never becomes one: the card would read "Intel report" over nothing.
+                var hostiles = report.Hostiles.Where(h => h.CharacterId is not int id || ReferenceEquals(newest[id], report)).ToList();
+                // Keep typed status reports even without a pilot. Unresolved prose alone is not a sighting.
                 if (hostiles.Count == 0 && report.Ships.Count == 0 && report.HiddenHostileCount == 0
-                    && report.HiddenShipCount == 0 && !report.IsClear) continue;
-                if (report.Hostiles.Count > 0 && hostiles.Count == 0) continue;   // every pilot moved on: the sighting is stale
-                if (hostiles.Count == 0 && report.Ships.Count > 0 &&
+                    && report.HiddenShipCount == 0 && report.StatusText.Length == 0 && !report.IsClear) continue;
+                if (report.Hostiles.Count > 0 && hostiles.Count == 0 && report.StatusText.Length == 0) continue;   // every pilot moved on: the sighting is stale
+                if (hostiles.Count == 0 && report.StatusText.Length == 0 && report.Ships.Count > 0 &&
                     report.Ships.All(s => shownShips.Contains(s.ShipDisplayName ?? string.Empty))) continue;   // a newer report already shows it
                 if (hostiles.Count == report.Hostiles.Count) kept.Add(report);
                 else kept.Add(new()
                 {
                     ReportId = report.ReportId, TimestampUtc = report.TimestampUtc, ReporterName = report.ReporterName,
-                    MessageText = report.MessageText, IsClear = report.IsClear, Ships = report.Ships,
+                    MessageText = report.MessageText, StatusText = report.StatusText, IsClear = report.IsClear, Ships = report.Ships,
                     HiddenShipCount = report.HiddenShipCount, Hostiles = hostiles, HiddenHostileCount = report.HiddenHostileCount,
                     HostileCount = hostiles.Count
                 });
@@ -411,7 +328,7 @@ internal sealed class MapReportFeed
                 // simply has no reports, exactly as before clear markers existed - a grey "cleared" band
                 // would be a claim about a system nobody named a pilot or a ship in.
                 if (last.All(r => !r.IsClear && r.Hostiles.Count == 0 && r.Ships.Count == 0
-                        && r.HiddenHostileCount == 0 && r.HiddenShipCount == 0))
+                        && r.HiddenHostileCount == 0 && r.HiddenShipCount == 0 && r.StatusText.Length == 0))
                 {
                     result.Remove(system);
                     continue;

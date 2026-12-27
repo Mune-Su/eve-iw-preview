@@ -144,6 +144,7 @@ internal sealed class NewEdenMapWindow : Window
     private string _activeCharacter = "";
     private string _activeSystem = "";
     private string _pendingActiveCharacter = "";
+    private const double DefaultSystemFocusZoomPercent = 70;
     private bool _needsFit = true;
     private List<MapLink> _bridges = new();
     private object? _bridgeSource;
@@ -592,8 +593,7 @@ internal sealed class NewEdenMapWindow : Window
             (!string.Equals(previousCharacter, _activeCharacter, StringComparison.OrdinalIgnoreCase) ||
              !string.Equals(previousSystem, _activeSystem, StringComparison.OrdinalIgnoreCase)))
         {
-            var (min, max) = _map.GetZoomRange();
-            var target = min * Math.Pow(max / min, 0.60);
+            var target = ZoomAtSlider(DefaultSystemFocusZoomPercent);
             var succeeded = _map.FocusOnNodeWithZoom(nodeId, target);
             var viewport = _map.GetViewportState();
             Log.Debug("MAP-FOCUS", $"focus result: active='{_activeCharacter}' system='{_activeSystem}' nodeId={nodeId} succeeded={succeeded} zoom={viewport.Zoom:0.###} panX={viewport.PanOffsetX:0.###} panY={viewport.PanOffsetY:0.###}");

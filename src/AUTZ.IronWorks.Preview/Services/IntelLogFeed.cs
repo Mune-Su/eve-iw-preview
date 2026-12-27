@@ -5,7 +5,11 @@ using AUTZ.IronWorks.Preview.Views;
 
 namespace AUTZ.IronWorks.Preview.Services;
 
-internal sealed record IntelLogRow(long Serial, string Channel, string Line, DateTime Time);
+internal sealed record IntelLogRow(long Serial, string Channel, string Line, DateTime Time)
+{
+    private IntelSyntax? _syntax;
+    internal IntelSyntax Syntax => LazyInitializer.EnsureInitialized(ref _syntax, () => IntelParser.Parse(Line));
+}
 
 internal sealed class IntelLogFeed
 {
@@ -70,13 +74,13 @@ internal sealed class IntelLogFeed
                     Path.GetFileNameWithoutExtension(file.Name).StartsWith(c + "_", StringComparison.OrdinalIgnoreCase));
                 foreach (string raw in complete.Split('\n'))
                 {
-                    string line = raw.Trim().TrimStart('\uFEFF');
+                    string line = raw.TrimEnd('\r').TrimStart('\uFEFF');
                     if (!IntelWindow.LogTime.IsMatch(line) || !line.Contains('>')) continue;
                     // The channel MOTD names real systems ("PR-8CA - 1st Taj Mahgoon"), so reading it as
                     // intel lights a ring on a system nobody reported, every time a client logs in.
                     if (IntelWindow.Sender(line) == "EVE System") continue;
                     // The same report can be written into several clients' channel logs.
-                    string key = channel.ToLowerInvariant() + "|" + line;
+                    string key = channel.ToLowerInvariant() + "|" + line.Trim();
                     if (!_seen.Add(key)) continue;
                     _seenOrder.Enqueue(key);
                     while (_seenOrder.Count > 10000) _seen.Remove(_seenOrder.Dequeue());

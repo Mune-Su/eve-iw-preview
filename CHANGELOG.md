@@ -1,5 +1,10 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.37
+- The map focuses on your active system at 70% zoom and places system names below their dots.
+- System names take priority over optional details when space is tight.
+- Intel links stay aligned after D-scan URLs, and systemless lines no longer inherit the previous system.
+- Gate destinations and bubble statuses stay with the reported system. Plain killmail text only links the pilot.
 ## v0.20.36
 - New: a system's hover card now shows who holds it - the alliance or corporation logo sits beside the security status, and hovering the logo names the holder.
 - The map card's last-hour zKillboard count is now a skull and the number (`= 4`); hover it to read "Zkillboard kills last 1hr = 4".

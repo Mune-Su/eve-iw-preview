@@ -394,6 +394,7 @@ public sealed partial class MapControl
                     ship.ShipDisplayName,
                     ship.ShipTypeId is > 0 ? $"https://zkillboard.com/ship/{ship.ShipTypeId}/" : null))];
             AddPersonShipColumns(people, ships);
+            if (intel.StatusText.Length > 0) AddText(intel.StatusText, muted: true);
             var overflow = new List<string>();
             if (intel.HiddenShipCount > 0) overflow.Add($"+{intel.HiddenShipCount} ships");
             // "Mune Su +5": the line names one pilot and adds five more it does not name. Just "+5",

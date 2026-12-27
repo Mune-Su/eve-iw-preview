@@ -64,7 +64,6 @@ public sealed class PreviewManager : IDisposable
     private readonly Dictionary<string, DateTime> _lastNotified = new();
     private IntelLogFeed? _intelFeed;                 // the same chat channels the scanner reads
     private long _intelSerial;                         // rows already looked at by the alert
-    private string _lastIntelSystem = "";             // the system of the last report: a system-less "clr" clears this one
     private MapReportFeed? _killFeed;                 // zKillboard kills for the killmail alert (only while it is on)
     private bool _killPolling;                        // one kill poll at a time
     private bool _killBaseline;                       // false until the kills already on the board have been recorded as history
@@ -2524,21 +2523,16 @@ public sealed class PreviewManager : IDisposable
 
     private void HandleIntel(IntelLogRow row)
     {
-        string body = IntelWindow.Body(row.Line);
-        string? system = IntelWindow.FindSystem(body);
-
-        // "clr" (with or without its system) makes the system quiet again: it never alerts, and the next
-        // report for it is allowed straight away instead of sitting out the cooldown.
-        string tail = body.TrimEnd('*', ' ').Trim();
-        if (tail.EndsWith("clr", StringComparison.OrdinalIgnoreCase))
+        var report = row.Syntax;
+        string body = report.Body;
+        string? system = report.System?.Name;
+        if (string.IsNullOrWhiteSpace(system) || report.IsQuestion) return;
+        if (report.IsClear)
         {
-            string clear = system ?? _lastIntelSystem;
-            if (clear.Length > 0 && _lastNotified.Remove("intel|" + clear.ToLowerInvariant()))
-                Log.Debug("INTEL", $"'{clear}' cleared: its intel cooldown restarts");
+            if (_lastNotified.Remove("intel|" + system.ToLowerInvariant()))
+                Log.Debug("INTEL", $"'{system}' cleared: its intel cooldown restarts");
             return;
         }
-        if (string.IsNullOrWhiteSpace(system)) return;      // a follow-up without a system says nothing about distance
-        _lastIntelSystem = system;
 
         int max = Math.Clamp(_settings.IntelAlertMaxJumps, 0, 25);
         var (best, near) = NearestTo(system, max);

@@ -113,6 +113,7 @@ public sealed class IntelMapHoverReport
     /// <summary>A "clr" line, or a system whose pilots have all been reported elsewhere. Only the sectioned
     /// ring style draws it (as the grey "cleared" band); the classic halos and the hover card ignore it.</summary>
     public bool IsClear { get; init; }
+    public string StatusText { get; init; } = string.Empty;
     public required IReadOnlyList<IntelMapHoverShip> Ships { get; init; }
     public int HiddenShipCount { get; init; }
     public required IReadOnlyList<IntelMapHoverHostile> Hostiles { get; init; }
