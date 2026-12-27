@@ -62,7 +62,6 @@ public sealed partial class MapControl
         }
 
         var viewport = new Rect(Bounds.Size);
-        bool sectioned = SectionedIntelRings;
         var now = ReportOverlayUtcNow();
         double breath = EnableIntelRingAnimations ? 0.5 + 0.5 * Math.Sin(_linkAnimationPhase * Math.PI * 2) : 0.5;
         _markerSystemsSeen.Clear();
@@ -124,41 +123,12 @@ public sealed partial class MapControl
             // struck by someone blue to you (nested outside the red), white = explicit clear. The
             // sectioned style replaces the halos with one tight band - see DrawSectionedRing.
             double outerRadius;
-            if (sectioned)
-            {
-                if (!DrawSectionedRing(context, point, id, intel, kills, hostileIntel, clearedOnly, agedIntel, breath, out outerRadius)) return;
-            }
-            else
-            {
-                bool danger = freshIntel || redKill;
-                if (!danger && !blueKill && !clearedOnly && !agedIntel) return;
-                // Strong, screen-space halos remain visible at low map zoom.
-                // They breathe on the shared animation phase (~3.3 s per cycle) so an active report
-                // reads as live; with ring animations off they hold the neutral midpoint.
-                void Ring(double radius, Color color)
-                {
-                    double r = radius * (0.94 + 0.12 * breath);
-                    byte soft = QuantizeMarkerAlpha((byte)(45 * (0.5 + breath)));
-                    byte mid = QuantizeMarkerAlpha((byte)(95 * (0.5 + breath)));
-                    byte core = QuantizeMarkerAlpha((byte)(160 + 95 * breath));
-                    context.DrawEllipse(null, _penCache.Get(Color.FromArgb(soft, color.R, color.G, color.B), 16), point, r, r);
-                    context.DrawEllipse(null, _penCache.Get(Color.FromArgb(mid, color.R, color.G, color.B), 10), point, r, r);
-                    context.DrawEllipse(null, _penCache.Get(Color.FromArgb(core, color.R, color.G, color.B), 4.5), point, r, r);
-                }
-                // The halo hugs the dot: rings are sized from the node's own screen radius, so they sit against
-                // the edge at every zoom instead of floating ~9 px out from a fixed distance.
-                double inner = GetMapNodeRadius(id == SelectedNodeId, id == _hoveredNodeId) + 6;
-                if (danger && blueKill) { Ring(inner, ReportRingRed); Ring(inner + 12, ReportRingBlue); outerRadius = inner + 12; }
-                else if (danger) { Ring(inner, ReportRingRed); outerRadius = inner; }
-                else if (blueKill) { Ring(inner, ReportRingBlue); outerRadius = inner; }
-                else { Ring(inner, ReportRingWhite); outerRadius = inner; }     // explicit clear
-            }
+            if (!DrawSectionedRing(context, point, id, intel, kills, hostileIntel, clearedOnly, agedIntel, breath, out outerRadius)) return;
             double hit = outerRadius + 12;
             _reportMarkerHits.Add((new Rect(point.X - hit, point.Y - hit, hit * 2, hit * 2), id, hasKills));
             // No ship/NV badge on a white, ageing ring: the badge would read as "still hot". The age on the
             // hover card explains the ring instead. The sectioned style never shows badges - hovering the
             // band opens the card, which lists the pilots and ships.
-            if (!sectioned && hasIntel && !agedIntel) _markerChips.Add((point, intel!, outerRadius, id));
         }
     }
 
@@ -332,4 +302,5 @@ public sealed partial class MapControl
         return layout;
     }
 }
+
 

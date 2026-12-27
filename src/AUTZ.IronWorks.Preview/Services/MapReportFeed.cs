@@ -301,8 +301,51 @@ internal sealed class MapReportFeed
                 active[nodeId] = reports = new();
             reports.Add(row);
         }
-        bool lookupFailed = !await IntelPilotLookup.PrepareAsync(active.Values.SelectMany(r => r)
-            .OrderByDescending(r => r.Time).Select(r => r.Syntax), ct);
+        bool lookupFailed = !await IntelPilotLookup.PrepareAsync(rows.OrderByDescending(r => r.Time).Select(r => r.Syntax), ct);
+        static bool WithinTen(int from, int to)
+        {
+            var seen = new HashSet<int> { from };
+            var frontier = new List<int> { from };
+            for (int depth = 0; depth <= 10; depth++)
+            {
+                if (frontier.Contains(to)) return true;
+                var next = new List<int>();
+                foreach (int id in frontier)
+                    if (UniverseData.SystemsById.TryGetValue(id, out var system))
+                        foreach (int gate in system.Gates)
+                            if (UniverseData.Gates.TryGetValue(gate, out int dest) && seen.Add(dest)) next.Add(dest);
+                frontier = next;
+            }
+            return false;
+        }
+        // Rebuild pilot hull associations chronologically from the retained intel log.
+        var remembered = new Dictionary<int, (int System, IntelMapHoverShip Ship)>();
+        var inferred = new Dictionary<long, List<IntelMapHoverShip>>();
+        foreach (var row in rows.OrderBy(r => r.Time).ThenBy(r => r.Serial))
+        {
+            var syntax = row.Syntax;
+            if (syntax.System is not { } location || syntax.IsClear || syntax.IsQuestion) continue;
+            var entities = IntelPilotLookup.Resolve(syntax);
+            var pilots = entities.Where(e => e.Kind == IntelKind.Pilot && e.Id > 0 && !string.Equals(e.Name, syntax.Sender, StringComparison.OrdinalIgnoreCase)).DistinctBy(e => e.Id).ToArray();
+            var hulls = entities.Where(e => e.Kind == IntelKind.Ship).ToArray();
+            if (pilots.Length != 1) continue;
+            int pilot = pilots[0].Id;
+            if (hulls.Length == 1 && hulls[0].Count == 1)
+            {
+                var h = hulls[0];
+                remembered[pilot] = (location.Id, new IntelMapHoverShip { ShipDisplayName = h.Name!, ShipIconKey = Bracket(h.Group ?? ""), ShipTypeId = h.Id, Count = 1 });
+            }
+            else if (hulls.Length == 0 && remembered.TryGetValue(pilot, out var previous))
+            {
+                if (WithinTen(previous.System, location.Id))
+                {
+                    remembered[pilot] = (location.Id, previous.Ship);
+                    inferred[row.Serial] = new() { previous.Ship };
+                }
+                else remembered.Remove(pilot);
+            }
+            else remembered.Remove(pilot);
+        }
         var result = new Dictionary<long, IReadOnlyList<IntelMapHoverReport>>();
         foreach (var (system, reports) in active)
         {
@@ -322,6 +365,7 @@ internal sealed class MapReportFeed
                     {
                         Name = syntax.Body[s.Start..s.End], CharacterId = s.Id
                     }).ToList();
+                if (ships.Count == 0 && inferred.TryGetValue(row.Serial, out var linked)) ships.AddRange(linked);
                 if (!syntax.HasMapContent(pilots.Count, ships.Count)) continue;
                 items.Add(new()
                 {
@@ -652,6 +696,7 @@ internal sealed class MapReportFeed
         _killsRevision++;
     }
 }
+
 
 
 

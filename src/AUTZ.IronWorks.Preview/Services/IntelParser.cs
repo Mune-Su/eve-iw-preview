@@ -32,7 +32,7 @@ internal static class IntelParser
     private static readonly Regex Speed = new(@"(?<![\w.])\d[\d,]*(?:\.\d+)?\s*(?:km|m)\s*/\s*s\b", IgnoreCase);
     private static readonly Regex Extra = new(@"(?<![\w+])\+\s*(?<count>\d+)\b");
     private static readonly Regex HullCount = new(@"(?<!\w)(?<count>\d+)\s*[x\u00d7]\s*$", IgnoreCase);
-    private static readonly Regex Status = new(@"\b(?:all\s+clear|clr|clear|bubbles?|bubbled|ess|no\s+visual|nv|spike|camp(?:ed)?)\b", IgnoreCase);
+    private static readonly Regex Status = new(@"\b(?:all\s+clear|clr|clear|bubbles?|bubbled|ess|spike|camp(?:ed)?)\b", IgnoreCase);
     private static readonly Regex GateAfter = new(@"^\s*\*?\s+gates?\b", IgnoreCase);
     private static readonly Regex KillLine = new(@"^\s*kill\s*:\s*(?<pilot>[^()]+?)\s*\([^()]+\)\s*", IgnoreCase);
     private static readonly Regex CodePrefix = new(@"^(?=[a-z0-9]*\d)[a-z0-9]{3,5}$", IgnoreCase);
@@ -252,3 +252,4 @@ internal static class IntelParser
         return spans.OrderBy(s => s.Start).ToArray();
     }
 }
+
