@@ -33,7 +33,7 @@ internal sealed class MapReportFeed
     private long _intelCacheFirstSerial;
     private long _intelCacheLastSerial;
     private DateTime _intelCacheValidUntil;
-    private const int MapIntelLifetimeMinutes = 10;
+    private const int MapIntelLifetimeMinutes = 5;
     private const int StartupKillLookbackMinutes = 15;
     private const int StartupKillSequenceLimit = 500;
     private const int StartupKillBatchSize = 16;
@@ -379,7 +379,7 @@ internal sealed class MapReportFeed
             _startupKillCutoff = DateTime.UtcNow.AddMinutes(-StartupKillLookbackMinutes);
         await RefreshStandingsAsync(ct);
         var cutoff = DateTime.UtcNow.AddMinutes(mapBackfill ? -MapIntelLifetimeMinutes : -15);
-        var expiredKills = _kills.Where(x => x.Value.Report.TimestampUtc < cutoff).Select(x => x.Key).ToArray();
+        var expiredKills = _kills.Where(x => x.Value.Report.TimestampUtc <= cutoff).Select(x => x.Key).ToArray();
         if (expiredKills.Length > 0)
         {
             foreach (var id in expiredKills) _kills.Remove(id);

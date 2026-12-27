@@ -454,6 +454,7 @@ public sealed partial class MapControl
             // so a cleared system's card reads exactly as it did before markers existed.
             .Where(entry => entry.Intel is null || !entry.Intel.IsClear)
             .Where(entry => popupReports is null || popupReports.Contains(entry.Id))
+            .Where(entry => ReportOverlayUtcNow() - entry.TimestampUtc < IntelFreshAge)
             .OrderByDescending(entry => entry.TimestampUtc).ThenBy(entry => entry.Id, StringComparer.Ordinal);
         foreach (var entry in timeline)
         {

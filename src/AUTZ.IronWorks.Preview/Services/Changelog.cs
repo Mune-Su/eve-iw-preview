@@ -13,6 +13,7 @@ internal static class Changelog
 {
     public static readonly ChangelogEntry[] Entries =  
       {
+        new("0.20.47", "Map report expiry", new[] { "Map intel and zKill reports expire with their five-minute rings; the skull retains its rolling 60-minute count." }),
         new("0.20.46", "Attacker ship icons", new[] { "Attacker ship tooltips use existing EVE ship class icons in aligned columns instead of placeholder diamonds." }),
         new("0.20.43", "Map intel refinements", new[] { "Updated pilot candidate matching and compact zKill labels.", "Map ages show minutes; attacker hulls are grouped by quantity." }),
         new("0.20.42", "Compact map killmail cards", new[] { "Compact zKillboard map cards with floating ship, pilot, and alliance tooltips.", "Map panels grow to ten visible rows, then scroll beneath the fixed heading.", "Map rings expire five minutes after the original report. Clear turns the intel ring white for the remaining time. The skull still counts 60 minutes." }),

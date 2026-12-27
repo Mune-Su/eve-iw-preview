@@ -1,5 +1,7 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.47
+- Map intel and zKill reports expire with their five-minute rings; the skull retains its rolling 60-minute count.
 ## v0.20.46
 - Attacker ship tooltips use existing EVE ship class icons in aligned columns instead of placeholder diamonds.
 ## v0.20.43
