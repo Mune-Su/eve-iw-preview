@@ -1,3 +1,4 @@
+using Hisa.Rendering;
 using System.Collections.Concurrent;
 using System.Net.Http;
 using System.Text;
@@ -17,7 +18,7 @@ internal static class IntelPilotLookup
     static IntelPilotLookup() => Http.DefaultRequestHeaders.UserAgent.ParseAdd("EVE-IW-Preview (https://github.com/Mune-Su)");
 
     internal static IReadOnlyList<IntelSpan> Resolve(IntelSyntax syntax) =>
-        IntelParser.Resolve(syntax, candidate => Ids.TryGetValue(candidate, out int id) ? id : 0);
+        IntelParser.Resolve(syntax, candidate => Ids.TryGetValue(candidate, out int id) && PilotZkillStats.Status(id) == 200 ? id : 0);
 
     internal static async Task<bool> PrepareAsync(IEnumerable<IntelSyntax> reports, CancellationToken ct = default)
     {
@@ -48,7 +49,9 @@ internal static class IntelPilotLookup
                 }
                 while (CacheOrder.Count > CacheLimit) Ids.TryRemove(CacheOrder.Dequeue(), out _);
             }
-            return true;
+            var ids = names.Select(n => Ids.GetValueOrDefault(n)).Where(id => id > 0).Distinct().ToArray();
+            foreach (var id in ids) PilotZkillStats.Request(id);
+            return ids.All(id => PilotZkillStats.Status(id) != 0);
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or OperationCanceledException)
         {
@@ -59,3 +62,4 @@ internal static class IntelPilotLookup
         finally { Gate.Release(); }
     }
 }
+

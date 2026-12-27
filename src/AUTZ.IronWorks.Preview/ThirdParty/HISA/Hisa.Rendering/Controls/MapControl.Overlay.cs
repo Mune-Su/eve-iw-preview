@@ -580,12 +580,8 @@ public sealed partial class MapControl
     {
         var sec = KillTooltipData($"https://esi.evetech.net/characters/{id}/", j =>
             KillStat(j, "security_status")?.ToString("0.00", CultureInfo.InvariantCulture));
-        var danger = KillTooltipData($"https://zkillboard.com/api/stats/characterID/{id}/", j =>
-        {
-            var score = KillStat(j, "dangerRatio") ?? KillStat(j, "danger_ratio");
-            if (score is null && (KillStat(j, "snuggly") ?? KillStat(j, "snugglyRatio")) is double snuggly && snuggly >= 0 && snuggly <= 100) score = 100 - snuggly;
-            return score is >= 0 and <= 100 ? $"{score:0}%" : null;
-        });
+        PilotZkillStats.Request(id);
+        var danger = PilotZkillStats.Danger(id);
         return $"Sec status: {sec ?? "Unavailable"}\nDanger: {danger ?? "Unavailable"}";
     }
 
@@ -747,4 +743,5 @@ public sealed partial class MapControl
     }
 
 }
+
 

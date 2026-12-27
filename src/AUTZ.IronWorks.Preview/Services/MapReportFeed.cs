@@ -34,6 +34,7 @@ internal sealed class MapReportFeed
     private long _intelCacheLastSerial;
     private DateTime _intelCacheValidUntil;
     private const int MapIntelLifetimeMinutes = 5;
+    private long _intelStatsRevision = -1;
     private const int StartupKillLookbackMinutes = 15;
     private const int StartupKillSequenceLimit = 500;
     private const int StartupKillBatchSize = 16;
@@ -241,7 +242,7 @@ internal sealed class MapReportFeed
             _intelCacheRowCount == rowCount &&
             _intelCacheFirstSerial == firstSerial &&
             _intelCacheLastSerial == lastSerial &&
-            utcNow < _intelCacheValidUntil)
+            utcNow < _intelCacheValidUntil && _intelStatsRevision == Hisa.Rendering.PilotZkillStats.Revision)
         {
             return _intelCache;
         }
@@ -284,6 +285,7 @@ internal sealed class MapReportFeed
             foreach (var row in reports.AsEnumerable().Reverse())
             {
                 var syntax = row.Syntax;
+                if (row.Time.ToUniversalTime().AddMinutes(MapIntelLifetimeMinutes) <= DateTime.UtcNow) continue;
                 var entities = IntelPilotLookup.Resolve(syntax);
                 var ships = entities.Where(s => s.Kind == IntelKind.Ship).Select(s => new IntelMapHoverShip
                 {
@@ -365,6 +367,7 @@ internal sealed class MapReportFeed
         }
         if (!lookupFailed)
         {
+            _intelStatsRevision = Hisa.Rendering.PilotZkillStats.Revision;
             _intelCache = result;
             _intelCacheRowCount = rowCount;
             _intelCacheFirstSerial = firstSerial;
@@ -621,4 +624,5 @@ internal sealed class MapReportFeed
         _killsRevision++;
     }
 }
+
 

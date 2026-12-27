@@ -25,6 +25,8 @@ internal sealed class IntelWindow : Window
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
     };
     private bool _polling;
+    private readonly List<IntelLogRow> _visibleRows = new();
+    private long _statsRevision = -1;
     public IntelWindow(AppSettings? settings = null)
     {
         Title = "Intel Scanner"; Width = 850; Height = 650;
@@ -110,17 +112,27 @@ internal sealed class IntelWindow : Window
         try
         {
             var rows = _logFeed.Read().Where(row => row.Serial > _lastSerial).ToArray();
-            if (rows.Length == 0) return;
-            _lastSerial = rows[^1].Serial;
+            if (rows.Length > 0) _lastSerial = rows[^1].Serial;
             // The scanner is a live window: only the last 30 minutes (EVE time) ever appear, so an
             // afternoon opening never replays the morning's lines.
             var pending = rows.Where(row => row.Time >= DateTime.UtcNow.AddMinutes(-30))
                 .OrderBy(row => row.Time).ThenBy(row => row.Serial).TakeLast(FeedLimit).ToArray();
-            if (pending.Length == 0) return;
-            await IntelPilotLookup.PrepareAsync(pending.Select(row => row.Syntax));
+            _visibleRows.AddRange(pending);
+            if (_visibleRows.Count > FeedLimit) _visibleRows.RemoveRange(0, _visibleRows.Count - FeedLimit);
+            await IntelPilotLookup.PrepareAsync(_visibleRows.Where(row => row.Time >= DateTime.UtcNow.AddMinutes(-30)).Select(row => row.Syntax));
+            long revision = Hisa.Rendering.PilotZkillStats.Revision;
+            if (pending.Length == 0 && revision == _statsRevision) return;
             bool followLatest = _feedRows.Children.Count == 0 ||
                 _feed.Offset.Y >= _feed.Extent.Height - _feed.Viewport.Height - 8;
-            foreach (var item in pending) InsertEntry(item);
+            if (revision != _statsRevision)
+            {
+                var offset = _feed.Offset;
+                _feedRows.Children.Clear();
+                foreach (var item in _visibleRows) InsertEntry(item);
+                if (!followLatest) Dispatcher.UIThread.Post(() => _feed.Offset = offset, DispatcherPriority.Loaded);
+                _statsRevision = revision;
+            }
+            else foreach (var item in pending) InsertEntry(item);
             if (followLatest)
                 Dispatcher.UIThread.Post(new Action(() => _feed.ScrollToEnd()), DispatcherPriority.Loaded);
             Log.Debug("INTEL", "new unique chat lines=" + pending.Length);
@@ -132,3 +144,4 @@ internal sealed class IntelWindow : Window
         finally { _polling = false; }
     }
 }
+

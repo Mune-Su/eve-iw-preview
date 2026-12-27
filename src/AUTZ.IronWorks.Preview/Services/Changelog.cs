@@ -13,6 +13,7 @@ internal static class Changelog
 {
     public static readonly ChangelogEntry[] Entries =  
       {
+        new("0.20.50", "Intel pilot validation", new[] { "Validate Intel pilots against zKill and preserve original report expiry. Correct zero danger display." }),
         new("0.20.49", "Intel map details", new[] { "Pilot details, tactical ship colours and class tooltips; grouped zKill reports." }),
         new("0.20.47", "Map report expiry", new[] { "Map intel and zKill reports expire with their five-minute rings; the skull retains its rolling 60-minute count." }),
         new("0.20.46", "Attacker ship icons", new[] { "Attacker ship tooltips use existing EVE ship class icons in aligned columns instead of placeholder diamonds." }),
@@ -621,5 +622,6 @@ internal static class Changelog
         })
     };
 }
+
 
 
