@@ -1,3 +1,6 @@
+using System.Net.Http;
+using System.Text.Json;
+using System.Threading.Tasks;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Media;
@@ -399,50 +402,51 @@ public sealed partial class MapControl
         void AddKill(IntelMapHoverKillmail kill)
         {
             var count = kill.AttackerCount > 0 ? kill.AttackerCount : kill.Attackers.Count + kill.HiddenAttackerCount;
-            var value = kill.IskLostLabel.Replace("ISK Lost: ", "", StringComparison.OrdinalIgnoreCase);
-            var source = kill.IsNpcLoss ? "NPC loss"
-                : kill.IsPlayerFinalBlow ? "Player kill" : "Cause unconfirmed";
-            AddHeading($"zKillboard · {source} · {count} involved", FormatRelativeAge(kill.TimestampUtc), icon: new((context, rect) =>
+            Add(width =>
             {
-                if (KillmailIcon.Value is { } bitmap) DrawBitmap(context, bitmap, rect.TopLeft, MapOverlayLayout.HeadingIconSize);
-            }, string.IsNullOrWhiteSpace(kill.KillmailUrl) ? null : kill.KillmailUrl, "Open killmail",
-                Width: MapOverlayLayout.HeadingIconSize, Height: MapOverlayLayout.HeadingIconSize));
-            // The victim row carries the ship, so this line keeps only the ISK figure.
-            if (!string.IsNullOrWhiteSpace(value))
+                var row = new MapOverlayRow();
+                var elapsed = ReportOverlayUtcNow() - kill.TimestampUtc;
+                var seconds = Math.Max(0, (int)elapsed.TotalSeconds);
+                var age = seconds >= 60 ? $"{seconds / 60}min {seconds % 60}s ago" : $"{seconds}s ago";
+                var time = Text(age, Math.Max(1, width * 0.46), muted: true, lines: 1);
+                var label = $"{count} involved";
+                var involved = Text(label, Math.Max(1, width - time.Width - 6), lines: 1);
+                row.AddText(label, involved, url: kill.KillmailUrl);
+                row.Elements[0] = row.Elements[0] with { HoverTooltip = () => InvolvedShipsTooltip(kill) };
+                row.AddText(age, time, width - time.Width);
+                row.PreferredWidth = involved.Width + time.Width + 14;
+                return row;
+            });
+            Add(width =>
             {
-                var trimmed = value.Trim();
-                AddText(trimmed.EndsWith("ISK", StringComparison.OrdinalIgnoreCase) ? trimmed : $"{trimmed} ISK", muted: true);
-            }
-            List<(string Text, string? Url)> victim = [(
-                kill.VictimName,
-                kill.VictimCharacterId is > 0 ? $"https://zkillboard.com/character/{kill.VictimCharacterId}/" : null)];
-            List<(string Text, string? Url)> victimShip = string.IsNullOrWhiteSpace(kill.VictimShipDisplayName)
-                || string.Equals(kill.VictimShipDisplayName, "Unknown", StringComparison.OrdinalIgnoreCase)
-                ? [] : [(
-                    kill.VictimShipDisplayName,
-                    kill.VictimShipTypeId is > 0 ? $"https://zkillboard.com/ship/{kill.VictimShipTypeId}/" : null)];
-            AddPersonShipColumns(victim, victimShip, loss: true);
-            if (kill.Attackers.Count > 0 || kill.HiddenAttackerCount > 0)
-            {
-                Separator();
-            }
-            List<(string Text, string? Url)> attackers = [.. kill.Attackers.Take(3).Select(attacker => (
-                attacker.Name,
-                attacker.CharacterId is > 0 ? $"https://zkillboard.com/character/{attacker.CharacterId}/" : null))];
-            // Attacker ships collapse into counts: three Caracals read as one "3× Caracal" row.
-            List<(string Text, string? Url)> attackerShips = [];
-            foreach (var group in kill.Attackers.Take(3)
-                .Where(attacker => !string.IsNullOrWhiteSpace(attacker.ShipDisplayName)
-                    && !string.Equals(attacker.ShipDisplayName, "Unknown", StringComparison.OrdinalIgnoreCase))
-                .GroupBy(attacker => attacker.ShipDisplayName, StringComparer.OrdinalIgnoreCase))
-            {
-                var lead = group.First();
-                attackerShips.Add((group.Count() > 1 ? $"{group.Count()}× {group.Key}" : group.Key,
-                    lead.ShipTypeId is > 0 ? $"https://zkillboard.com/ship/{lead.ShipTypeId}/" : null));
-            }
-            AddPersonShipColumns(attackers, attackerShips);
-            if (kill.HiddenAttackerCount > 0) AddText($"+{kill.HiddenAttackerCount} attackers", muted: true);
+                var row = new MapOverlayRow();
+                var ship = Text(kill.VictimShipDisplayName, Math.Max(1, width * 0.43), lines: 1);
+                const double iconSize = 15;
+                var id = kill.VictimAllianceId;
+                var x = id is > 0 ? iconSize + 4 : 0;
+                var pilot = Text(kill.VictimName, Math.Max(1, width - ship.Width - x - 6), lines: 1);
+                var height = Math.Max(Math.Max(pilot.Height, ship.Height), x > 0 ? iconSize : 0);
+                if (id is > 0)
+                {
+                    var alliance = id.Value;
+                    row.Elements.Add(new(new Rect(0, (height - iconSize) / 2, iconSize, iconSize), (ctx, rect) =>
+                    {
+                        if (GetOrganizationLogo("alliances", alliance) is { } logo) DrawBitmap(ctx, logo, rect.TopLeft, iconSize);
+                        else ctx.DrawText(Text("A", iconSize, muted: true, lines: 1), rect.TopLeft);
+                    }, Url: $"https://zkillboard.com/alliance/{alliance}/", HoverTooltip: () =>
+                        KillTooltipData($"https://esi.evetech.net/alliances/{alliance}/", j => KillString(j, "name")) ?? "Alliance unavailable"));
+                }
+                row.AddText(kill.VictimName, pilot, x, (height - pilot.Height) / 2,
+                    url: kill.VictimCharacterId is > 0 ? $"https://zkillboard.com/character/{kill.VictimCharacterId}/" : null);
+                if (kill.VictimCharacterId is > 0)
+                    row.Elements[^1] = row.Elements[^1] with { HoverTooltip = () => PilotKillTooltip(kill.VictimCharacterId.Value) };
+                row.AddText(kill.VictimShipDisplayName, ship, width - ship.Width, (height - ship.Height) / 2,
+                    url: kill.VictimShipTypeId is > 0 ? $"https://zkillboard.com/ship/{kill.VictimShipTypeId}/" : null);
+                row.PreferredWidth = x + pilot.Width + ship.Width + 12;
+                return row;
+            });
         }
+
         var timeline = intelReports.Select(intel => (intel.TimestampUtc, Id: IntelReportId(intel), Intel: (IntelMapHoverReport?)intel, Kill: (IntelMapHoverKillmail?)null))
             .Concat(killReports.Select(kill => (kill.TimestampUtc, Id: KillReportId(kill), Intel: (IntelMapHoverReport?)null, Kill: (IntelMapHoverKillmail?)kill)))
             // A clear marker exists for the sectioned style's grey ring only; the card lists live intel,
@@ -462,6 +466,89 @@ public sealed partial class MapControl
         var layout = MapOverlayLayout.Measure(rows, maxWidth, minimumWidth);
         _overlayLayouts[cacheKey] = layout;
         return layout;
+    }
+
+    // Only hover requests these fields. Completed values and in-flight requests are shared across cards.
+    private static readonly HttpClient KillTooltipHttp = new() { Timeout = TimeSpan.FromSeconds(8) };
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string,
+        (DateTime Expires, Lazy<Task<string?>> Value)> KillTooltipCache = new();
+    private static readonly System.Threading.SemaphoreSlim KillTooltipGate = new(3);
+    private static readonly System.Threading.SemaphoreSlim KillStatsGate = new(1);
+
+    private string? KillTooltipData(string url, Func<JsonElement, string?> read)
+    {
+        var now = DateTime.UtcNow;
+        if (KillTooltipCache.Count > 512)
+            foreach (var pair in KillTooltipCache.Where(p => p.Value.Expires <= now))
+                KillTooltipCache.TryRemove(pair.Key, out _);
+        var entry = KillTooltipCache.GetOrAdd(url, _ => NewEntry());
+        if (entry.Expires <= now)
+        {
+            KillTooltipCache.TryUpdate(url, NewEntry(), entry);
+            entry = KillTooltipCache[url];
+        }
+        var task = entry.Value.Value;
+        return task.IsCompletedSuccessfully ? task.Result : null;
+
+        (DateTime, Lazy<Task<string?>>) NewEntry() =>
+            (now.AddMinutes(15), new Lazy<Task<string?>>(() => FetchKillTooltipData(url, read)));
+    }
+
+    private static async Task<string?> FetchKillTooltipData(string url, Func<JsonElement, string?> read)
+    {
+        bool stats = url.StartsWith("https://zkillboard.com/", StringComparison.Ordinal);
+        var gate = stats ? KillStatsGate : KillTooltipGate;
+        await gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            request.Headers.UserAgent.ParseAdd("EVE-IW-Preview (https://github.com/Mune-Su)");
+            using var response = await KillTooltipHttp.SendAsync(request).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode) return null;
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
+            return read(doc.RootElement);
+        }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or JsonException) { return null; }
+        finally
+        {
+            if (stats) await Task.Delay(1100).ConfigureAwait(false);
+            gate.Release();
+        }
+    }
+
+    private static string? KillString(JsonElement value, string field) =>
+        value.ValueKind == JsonValueKind.Object && value.TryGetProperty(field, out var fieldValue)
+            && fieldValue.ValueKind == JsonValueKind.String ? fieldValue.GetString() : null;
+
+    private static double? KillStat(JsonElement value, string field) =>
+        value.ValueKind == JsonValueKind.Object && value.TryGetProperty(field, out var stat)
+            && stat.ValueKind == JsonValueKind.Number && stat.TryGetDouble(out double number) ? number : null;
+
+    private string PilotKillTooltip(int id)
+    {
+        var sec = KillTooltipData($"https://esi.evetech.net/characters/{id}/", j =>
+            KillStat(j, "security_status")?.ToString("0.00", CultureInfo.InvariantCulture));
+        var danger = KillTooltipData($"https://zkillboard.com/api/stats/characterID/{id}/", j =>
+        {
+            var score = KillStat(j, "dangerRatio");
+            return score is >= 0 and <= 100 ? $"{score:0}%" : null;
+        });
+        return $"Sec status: {sec ?? "Unavailable"}\nDanger: {danger ?? "Unavailable"}";
+    }
+
+    private string InvolvedShipsTooltip(IntelMapHoverKillmail kill)
+    {
+        var names = new List<string>();
+        foreach (var type in kill.InvolvedShipTypeIds)
+        {
+            var name = kill.VictimShipTypeId == type ? kill.VictimShipDisplayName
+                : kill.Attackers.FirstOrDefault(a => a.ShipTypeId == type)?.ShipDisplayName;
+            if (string.IsNullOrWhiteSpace(name) || name == "Unknown" || name.StartsWith("Type ", StringComparison.Ordinal))
+                name = KillTooltipData($"https://esi.evetech.net/universe/types/{type}/", j => KillString(j, "name"));
+            names.Add(name ?? $"Type {type}");
+        }
+        if (names.Count == 0) names.Add(kill.VictimShipDisplayName);
+        return "Ships involved\n" + string.Join(", ", names.Distinct(StringComparer.OrdinalIgnoreCase));
     }
 
     private static string IntelReportId(IntelMapHoverReport report) => string.IsNullOrEmpty(report.ReportId)

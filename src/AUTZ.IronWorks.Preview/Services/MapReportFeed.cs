@@ -247,6 +247,7 @@ internal sealed class MapReportFeed
         }
 
         var active = new Dictionary<long, List<IntelLogRow>>();
+        var clearStarts = new Dictionary<long, DateTime>();
         DateTime nextExpiry = DateTime.MaxValue;
         foreach (var row in rows.Where(r => r.Time.ToUniversalTime() >= cutoff).OrderBy(r => r.Time).ThenBy(r => r.Serial))
         {
@@ -257,7 +258,16 @@ internal sealed class MapReportFeed
             long nodeId = location.Id;
             if (report.IsClear)
             {
-                if (active.Remove(nodeId)) active[nodeId] = [row];
+                if (active.TryGetValue(nodeId, out var pending) && pending.Count > 0 && !pending[^1].Syntax.IsClear)
+                {
+                    var started = pending[^1].Time.ToUniversalTime();
+                    if (row.Time.ToUniversalTime() - started < TimeSpan.FromMinutes(5))
+                    {
+                        clearStarts[nodeId] = started;
+                        active[nodeId] = [row];
+                    }
+                    else active.Remove(nodeId);
+                }
                 continue;
             }
             if (!report.HasSighting) continue;
@@ -288,12 +298,11 @@ internal sealed class MapReportFeed
                 if (!syntax.HasMapContent(pilots.Count, ships.Count)) continue;
                 items.Add(new()
                 {
-                    ReportId = $"intel:{row.Serial}", TimestampUtc = row.Time.ToUniversalTime(),
+                    ReportId = $"intel:{row.Serial}", TimestampUtc = syntax.IsClear ? clearStarts[system] : row.Time.ToUniversalTime(),
                     ReporterName = syntax.Sender, MessageText = syntax.IsClear ? "clear" : syntax.Body,
                     IsClear = syntax.IsClear, HiddenHostileCount = syntax.ExtraCount, StatusText = syntax.StatusText,
                     Ships = ships, Hostiles = pilots, HostileCount = pilots.Count
                 });
-                if (items.Count == 8) break;
             }
             if (items.Count > 0) result[system] = items;
         }
@@ -436,7 +445,7 @@ internal sealed class MapReportFeed
             return _cachedKills;
         }
         _cachedKills = _kills.Values.GroupBy(x => x.System).ToDictionary(g => g.Key,
-            g => (IReadOnlyList<IntelMapHoverKillmail>)g.Select(x => x.Report).OrderByDescending(x => x.TimestampUtc).Take(8).ToArray());
+            g => (IReadOnlyList<IntelMapHoverKillmail>)g.Select(x => x.Report).OrderByDescending(x => x.TimestampUtc).ToArray());
         _cachedKillsRevision = _killsRevision;
         return _cachedKills;
     }
@@ -585,15 +594,15 @@ internal sealed class MapReportFeed
             var typeId = Int(attacker, "ship_type_id");
             var type = await Type(typeId, ct);
             identities.Add(new() { Name = Pilot(character, npc || Int(attacker, "faction_id") > 0 ? "NPC" : "Unknown attacker"),
-                CharacterId = Optional(character), ShipTypeId = Optional(typeId), ShipDisplayName = type.Name, ShipIconKey = type.Icon });
+                CharacterId = Optional(character), AllianceId = Optional(Int(attacker, "alliance_id")), ShipTypeId = Optional(typeId), ShipDisplayName = type.Name, ShipIconKey = type.Icon });
         }
         _kills[id] = (system, new() { ReportId = $"kill:{id}", TimestampUtc = time.UtcDateTime,
             MessageText = "", KillmailUrl = $"https://zkillboard.com/kill/{id}/", VictimName = Pilot(Int(victim, "character_id"), "Unknown victim"),
-            VictimCharacterId = Optional(Int(victim, "character_id")), VictimMembership = "", VictimShipTypeId = Optional(victimTypeId),
+            VictimCharacterId = Optional(Int(victim, "character_id")), VictimMembership = "", VictimAllianceId = Optional(Int(victim, "alliance_id")), VictimShipTypeId = Optional(victimTypeId),
             VictimShipDisplayName = victimType.Name, VictimShipIconKey = victimType.Icon, IsNpcLoss = npc,
             IsPlayerFinalBlow = attackers.Any(x => Flag(x, "final_blow") && Int(x, "character_id") > 0),
             IsBlueKill = blue,
-            Attackers = identities, AttackerCount = attackers.Length, HiddenAttackerCount = attackers.Length - identities.Count, IskLostLabel = "" });
+            Attackers = identities, InvolvedShipTypeIds = attackers.Select(a => Int(a, "ship_type_id")).Append(victimTypeId).Where(t => t > 0).Distinct().ToArray(), AttackerCount = attackers.Length, HiddenAttackerCount = attackers.Length - identities.Count, IskLostLabel = "" });
         _killsRevision++;
     }
 }

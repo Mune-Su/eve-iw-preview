@@ -22,7 +22,7 @@ public sealed partial class MapControl
     private static readonly Color ReportRingWhite = Color.Parse("#FFFFFF");
     private static readonly IBrush ShipChipBackground = new ImmutableSolidColorBrush(Color.FromArgb(220, 12, 18, 28));
     private static readonly Pen ShipChipBorderPen = new(new ImmutableSolidColorBrush(Color.Parse("#36506A")), 1);
-    /// <summary>An intel ring reads red for this long, then white for the same again until the feed drops it at ten minutes.</summary>
+    /// <summary>Intel and kill rings expire five minutes after the sighting or kill. An explicit clear uses the remaining time.</summary>
     private static readonly TimeSpan IntelFreshAge = TimeSpan.FromMinutes(5);
 
     private sealed class ShipChipLayout
@@ -90,9 +90,11 @@ public sealed partial class MapControl
             if (!_nodeIndexById.TryGetValue(id, out int index) || index >= _screenPositions.Length) return;
             var point = _screenPositions[index];
             if (!viewport.Contains(point)) return;
-            var intel = intelDictionary?.GetValueOrDefault(id);
-            var kills = killDictionary?.GetValueOrDefault(id);
-            bool hasIntel = intel is { Count: > 0 };
+            var rawIntel = intelDictionary?.GetValueOrDefault(id);
+            var intel = rawIntel?.Where(report => now - report.TimestampUtc < IntelFreshAge &&
+                (!report.IsClear || !report.ReportId.StartsWith("intel:clear:", StringComparison.Ordinal))).ToArray();
+            var kills = killDictionary?.GetValueOrDefault(id)?.Where(kill => now - kill.TimestampUtc < IntelFreshAge).ToArray();
+            bool hasIntel = intel is { Length: > 0 };
             bool hostileIntel = false;
             bool freshIntel = false;
             if (hasIntel)
@@ -104,14 +106,9 @@ public sealed partial class MapControl
                     if (now - report.TimestampUtc < IntelFreshAge) freshIntel = true;
                 }
             }
-            // The classic halos ignore clear markers: only cleared reports mean no classic ring.
-            if (!sectioned && hasIntel && !hostileIntel)
-            {
-                hasIntel = false;
-            }
-            bool clearedOnly = sectioned && hasIntel && !hostileIntel;
+            bool clearedOnly = hasIntel && !hostileIntel;
             bool agedIntel = hostileIntel && !freshIntel;
-            bool hasKills = kills is { Count: > 0 };
+            bool hasKills = kills is { Length: > 0 };
             bool blueKill = false;
             bool redKill = false;
             if (hasKills)
@@ -123,7 +120,7 @@ public sealed partial class MapControl
                 }
             }
             // Ring meaning (classic): red = hostile (a fresh intel report, a neut kill or an NPC kill), blue = a kill
-            // struck by someone blue to you (nested outside the red), white = intel past its first five minutes. The
+            // struck by someone blue to you (nested outside the red), white = explicit clear. The
             // sectioned style replaces the halos with one tight band - see DrawSectionedRing.
             double outerRadius;
             if (sectioned)
@@ -153,7 +150,7 @@ public sealed partial class MapControl
                 if (danger && blueKill) { Ring(inner, ReportRingRed); Ring(inner + 12, ReportRingBlue); outerRadius = inner + 12; }
                 else if (danger) { Ring(inner, ReportRingRed); outerRadius = inner; }
                 else if (blueKill) { Ring(inner, ReportRingBlue); outerRadius = inner; }
-                else { Ring(inner, ReportRingWhite); outerRadius = inner; }     // intel past its first five minutes
+                else { Ring(inner, ReportRingWhite); outerRadius = inner; }     // explicit clear
             }
             double hit = outerRadius + 12;
             _reportMarkerHits.Add((new Rect(point.X - hit, point.Y - hit, hit * 2, hit * 2), id, hasKills));
@@ -204,7 +201,7 @@ public sealed partial class MapControl
         double radius = inner + swell / 2;
         if (grey)
         {
-            Band(radius, swell, 0xA8, 0xB4, 0xC4, 1.0, 0, Math.PI * 2);
+            Band(radius, swell, 0xFF, 0xFF, 0xFF, 1.0, 0, Math.PI * 2);
             return true;
         }
         // Red fills the whole band first and the blue share lays over it, so the pie reads red+blue only.

@@ -7,7 +7,7 @@ namespace Hisa.Rendering;
 // at the final content width, so wrapping and optional icons cannot leave phantom space.
 internal sealed record MapOverlayElement(Rect Bounds, Action<DrawingContext, Rect> Draw,
     string? Url = null, string? Tooltip = null, string? Text = null,
-    string? ReportId = null, FormattedText? MarqueeText = null, string? Role = null);
+    string? ReportId = null, FormattedText? MarqueeText = null, string? Role = null, Func<string>? HoverTooltip = null);
 
 internal sealed class MapOverlayRow
 {
@@ -35,8 +35,19 @@ internal sealed class MapOverlayLayout
     internal const double ViewportInset = 8;
     internal List<MapOverlayElement> Elements { get; } = [];
     internal List<Rect> Rows { get; } = [];
+    private List<Rect> ContentRows { get; } = [];
     internal Dictionary<string, Rect> Reports { get; } = new(StringComparer.Ordinal);
     internal Size Size { get; private set; }
+    internal double HeaderBottom => Rows.Count > 0 ? Rows[0].Bottom : Padding;
+    internal double ReportViewportHeight
+    {
+        get
+        {
+            const int maxVisibleRows = 10;
+            if (ContentRows.Count <= maxVisibleRows) return Size.Height;
+            return ContentRows[maxVisibleRows - 1].Bottom + Padding;
+        }
+    }
 
     internal static MapOverlayLayout Measure(IReadOnlyList<(Func<double, MapOverlayRow> Measure, double Gap)> definitions,
         double maxWidth, double minimumWidth = MinWidth)
@@ -51,7 +62,10 @@ internal sealed class MapOverlayLayout
             var row = definition.Measure(width);
             if (row.Elements.Count == 0) continue;
             if (layout.Rows.Count > 0) y += definition.Gap;
-            layout.Rows.Add(new Rect(Padding, y, width, row.Height));
+            var rowBounds = new Rect(Padding, y, width, row.Height);
+            if (layout.Rows.Count > 0 && row.Elements.Any(e => e.Role != "separator"))
+                layout.ContentRows.Add(rowBounds);
+            layout.Rows.Add(rowBounds);
             foreach (var element in row.Elements)
             {
                 var positioned = element with { Bounds = element.Bounds.Translate(new Vector(Padding, y)) };

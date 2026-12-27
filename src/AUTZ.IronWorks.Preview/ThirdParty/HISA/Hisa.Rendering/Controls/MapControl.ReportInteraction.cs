@@ -232,7 +232,7 @@ public sealed partial class MapControl
         }
         // The hover card follows the pointer, so it keeps the spot its system's dot gives it; the pinned
         // card (click a system) is pushed clear of it instead of the two landing on top of each other.
-        static Size ManualSize(MapOverlayLayout layout) => new(layout.Size.Width, Math.Min(480, layout.Size.Height));
+        static Size ManualSize(MapOverlayLayout layout) => new(layout.Size.Width, layout.ReportViewportHeight);
         var hoverSpecs = manualSpecs.Where(s => s.Node.Id == _hoveredNodeId).ToArray();
         var pinSpecs = manualSpecs.Where(s => s.Node.Id != _hoveredNodeId).ToArray();
         var hoverRect = hoverSpecs.Length > 0 ? MapOverlayLayout.Place(hoverSpecs[0].Anchor, ManualSize(hoverSpecs[0].Layout), Bounds.Size) : default;
@@ -261,7 +261,7 @@ public sealed partial class MapControl
         var obstacles = manual.Select(m => m.Bounds).ToList();
         foreach (var entry in automatic)
         {
-            var size = new Size(entry.Layout.Size.Width, Math.Min(320, entry.Layout.Size.Height));
+            var size = new Size(entry.Layout.Size.Width, entry.Layout.ReportViewportHeight);
             var rect = PushApart(MapOverlayLayout.Place(entry.Anchor, size, Bounds.Size), obstacles, Bounds.Size);
             obstacles.Add(rect);
             placed.Add((entry.Node, entry.Anchor, entry.Layout, rect, entry.Sequence));
@@ -364,9 +364,13 @@ public sealed partial class MapControl
         {
             foreach (var element in layout.Elements)
             {
-                var bounds = element.Bounds.Translate(new Vector(rect.X, rect.Y - scroll));
-                var visible = bounds.Intersect(clip);
+                var header = element.Bounds.Bottom <= layout.HeaderBottom + 0.01;
+                var bodyTop = Math.Min(clip.Bottom, rect.Y + layout.HeaderBottom);
+                var elementClip = header ? clip : new Rect(clip.X, bodyTop, clip.Width, clip.Bottom - bodyTop);
+                var bounds = element.Bounds.Translate(new Vector(rect.X, rect.Y - (header ? 0 : scroll)));
+                var visible = bounds.Intersect(elementClip);
                 if (visible.Width <= 0 || visible.Height <= 0) continue;
+                using var elementClipState = context.PushClip(elementClip);
                 if (element.MarqueeText is { } text && element.ReportId is { } id)
                 {
                     var maxOffset = Math.Max(0, text.Width - bounds.Width);
@@ -396,13 +400,16 @@ public sealed partial class MapControl
                 }
                 else element.Draw(context, bounds);
                 if (element.Url is not null) _intelOverlayLinks.Add((visible, element.Url, node.Id));
-                if (visible.Contains(_lastPointerPosition)) tooltip = element.Tooltip;
+                if (visible.Contains(_lastPointerPosition)) tooltip = element.HoverTooltip?.Invoke() ?? element.Tooltip;
             }
         }
         if (maximum > 0)
         {
-            var track = new Rect(rect.Right - MapOverlayLayout.Padding, rect.Top + MapOverlayLayout.Padding, 3, rect.Height - MapOverlayLayout.Padding * 2);
-            var height = Math.Max(12, track.Height * rect.Height / layout.Size.Height);
+            var bodyTop = Math.Min(clip.Bottom, rect.Y + layout.HeaderBottom);
+            var bodyHeight = clip.Bottom - bodyTop;
+            if (bodyHeight <= 0) return;
+            var track = new Rect(rect.Right - MapOverlayLayout.Padding, bodyTop, 3, bodyHeight);
+            var height = Math.Clamp(bodyHeight * bodyHeight / (bodyHeight + maximum), Math.Min(12, bodyHeight), bodyHeight);
             var thumb = new Rect(track.X, track.Y + (track.Height - height) * scroll / maximum, 3, height);
             context.FillRectangle(OverlayMutedBrush, thumb, 1);
             _overlayScrollBars.Add(new(node.Id, null, track, thumb, maximum));

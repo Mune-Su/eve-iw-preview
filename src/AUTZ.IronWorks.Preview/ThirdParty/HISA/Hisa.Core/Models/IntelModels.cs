@@ -125,6 +125,7 @@ public sealed class IntelMapHoverKillmail
 {
     public string ReportId { get; init; } = string.Empty;
     public int AttackerCount { get; init; }
+    public IReadOnlyList<int> InvolvedShipTypeIds { get; init; } = [];
     public required DateTime TimestampUtc { get; init; }
     public required string MessageText { get; init; }
     public required string KillmailUrl { get; init; }

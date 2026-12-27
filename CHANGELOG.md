@@ -1,5 +1,9 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.42
+- Compact zKillboard map cards with floating ship, pilot, and alliance tooltips.
+- Map panels grow to ten visible rows, then scroll beneath the fixed heading.
+- Map rings expire five minutes after the original report. Clear turns the intel ring white for the remaining time. The skull still counts 60 minutes.
 ## v0.20.41
 - Fixed zKillboard killmail parsing for the live feed and startup backfill.
 - The map skull counts the last 60 minutes for the hovered system, combining history and live kills without duplicates.
