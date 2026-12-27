@@ -1,5 +1,7 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.49
+- Intel pilot details, tactical ship colours and class tooltips; grouped zKill reports.
 ## v0.20.47
 - Map intel and zKill reports expire with their five-minute rings; the skull retains its rolling 60-minute count.
 ## v0.20.46
@@ -825,4 +827,5 @@ Every version of EVE-IW-Preview, newest first. The app shows the same list under
 
 - AUTZ IronWorks emblem for the exe, tray and windows.
 - Drag the bottom-right corner to resize, colour pickers, and updates that never touch a running app.
+
 

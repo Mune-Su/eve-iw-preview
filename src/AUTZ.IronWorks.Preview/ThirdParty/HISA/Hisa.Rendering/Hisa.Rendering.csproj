@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Hisa.Core\Hisa.Core.csproj" />
+    <EmbeddedResource Include="../../../Assets/Ships/shipnames.json" LogicalName="IWShipNames.json" />
     <InternalsVisibleTo Include="Hisa.Rendering.Tests" />
   </ItemGroup>
 
@@ -18,3 +19,4 @@
   </PropertyGroup>
 
 </Project>
+

@@ -93,7 +93,8 @@ public sealed partial class MapControl
             var rawIntel = intelDictionary?.GetValueOrDefault(id);
             var intel = rawIntel?.Where(report => now - report.TimestampUtc < IntelFreshAge &&
                 (!report.IsClear || !report.ReportId.StartsWith("intel:clear:", StringComparison.Ordinal))).ToArray();
-            var kills = killDictionary?.GetValueOrDefault(id)?.Where(kill => now - kill.TimestampUtc < IntelFreshAge).ToArray();
+            var systemKills = killDictionary?.GetValueOrDefault(id);
+            var kills = systemKills is { Count: > 0 } && now - systemKills[0].TimestampUtc < IntelFreshAge ? systemKills.ToArray() : null;
             bool hasIntel = intel is { Length: > 0 };
             bool hostileIntel = false;
             bool freshIntel = false;
@@ -331,3 +332,4 @@ public sealed partial class MapControl
         return layout;
     }
 }
+

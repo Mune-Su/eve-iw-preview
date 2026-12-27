@@ -379,7 +379,22 @@ internal sealed class MapReportFeed
             _startupKillCutoff = DateTime.UtcNow.AddMinutes(-StartupKillLookbackMinutes);
         await RefreshStandingsAsync(ct);
         var cutoff = DateTime.UtcNow.AddMinutes(mapBackfill ? -MapIntelLifetimeMinutes : -15);
-        var expiredKills = _kills.Where(x => x.Value.Report.TimestampUtc <= cutoff).Select(x => x.Key).ToArray();
+        var expiredKills = _kills.Values.GroupBy(x => x.System).SelectMany(group =>
+        {
+            var ordered = group.OrderByDescending(x => x.Report.TimestampUtc).ToArray();
+            var keep = new HashSet<string>();
+            if (ordered.Length > 0 && ordered[0].Report.TimestampUtc > cutoff)
+            {
+                var previous = ordered[0].Report.TimestampUtc;
+                foreach (var item in ordered)
+                {
+                    if (previous - item.Report.TimestampUtc >= TimeSpan.FromMinutes(mapBackfill ? MapIntelLifetimeMinutes : 15)) break;
+                    keep.Add(item.Report.ReportId);
+                    previous = item.Report.TimestampUtc;
+                }
+            }
+            return _kills.Where(pair => pair.Value.System == group.Key && !keep.Contains(pair.Value.Report.ReportId)).Select(pair => pair.Key);
+        }).ToArray();
         if (expiredKills.Length > 0)
         {
             foreach (var id in expiredKills) _kills.Remove(id);
@@ -606,3 +621,4 @@ internal sealed class MapReportFeed
         _killsRevision++;
     }
 }
+

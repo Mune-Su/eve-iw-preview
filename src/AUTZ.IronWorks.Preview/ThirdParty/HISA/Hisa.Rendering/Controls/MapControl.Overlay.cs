@@ -258,20 +258,30 @@ public sealed partial class MapControl
                 {
                     var row = new MapOverlayRow();
                     var rightText = rightItem is { } ship ? Text(ship.Text, width,
-                        weight: FontWeight.Medium, lines: 1) : null;
+                        weight: FontWeight.Medium, lines: 1, brush: ShipRoleBrush(LinkId(ship.Url, "ship"))) : null;
                     var inset = loss ? 5 : 0;
                     var leftBudget = Math.Max(40, width - inset - (rightText?.Width ?? 0)
                         - (rightText is null ? 0 : MapOverlayLayout.SectionGap));
                     var leftText = leftItem is { } person ? Text(person.Text, leftBudget,
-                        weight: FontWeight.Medium, lines: 1) : null;
+                        weight: FontWeight.Medium, lines: 1, brush: LinkId(person.Url, "ship") is int leftShipId ? ShipRoleBrush(leftShipId) : OverlayTextBrush) : null;
                     var height = Math.Max(leftText?.Height ?? 0, rightText?.Height ?? 0);
                     row.PreferredWidth = inset + (leftText?.Width ?? 0) +
                         (rightText is null ? 0 : MapOverlayLayout.SectionGap + rightText.Width);
                     if (leftText is not null && leftItem is { } pilot)
+                    {
                         row.AddText(pilot.Text, leftText, inset, (height - leftText.Height) / 2, pilot.Text, pilot.Url);
+                        if (LinkId(pilot.Url, "character") is int pid)
+                            row.Elements[^1] = row.Elements[^1] with { HoverTooltip = () => PilotKillTooltip(pid) };
+                        else if (LinkId(pilot.Url, "ship") is int sid)
+                            row.Elements[^1] = row.Elements[^1] with { HoverTooltip = () => ShipClass(sid) };
+                    }
                     if (rightText is not null && rightItem is { } vessel)
+                    {
                         row.AddText(vessel.Text, rightText, width - rightText.Width,
                             (height - rightText.Height) / 2, vessel.Text, vessel.Url);
+                        if (LinkId(vessel.Url, "ship") is int sid)
+                            row.Elements[^1] = row.Elements[^1] with { HoverTooltip = () => ShipClass(sid) };
+                    }
                     if (loss)
                         row.Elements.Add(new(new Rect(0, 0, 2, height), (context, rect) =>
                             context.FillRectangle(new SolidColorBrush(Color.Parse("#C77878")), rect), Role: "loss-accent"));
@@ -400,7 +410,7 @@ public sealed partial class MapControl
             if (intel.HiddenHostileCount > 0) overflow.Add($"+{intel.HiddenHostileCount}");
             AddText(string.Join(" · ", overflow), muted: true);
         }
-        void AddKill(IntelMapHoverKillmail kill)
+        void AddKill(IntelMapHoverKillmail kill, bool showAge)
         {
             var count = kill.AttackerCount > 0 ? kill.AttackerCount : kill.Attackers.Count + kill.HiddenAttackerCount;
             Add(width =>
@@ -408,7 +418,7 @@ public sealed partial class MapControl
                 var row = new MapOverlayRow();
                 var elapsed = ReportOverlayUtcNow() - kill.TimestampUtc;
                 var seconds = Math.Max(0, (int)elapsed.TotalSeconds);
-                var age = $"{seconds / 60}m";
+                var age = showAge ? $"{seconds / 60}m" : "";
                 var time = Text(age, Math.Max(1, width * 0.46), muted: true, lines: 1);
                 var label = $"zKill · {(kill.IsNpcLoss ? "PVE" : "PVP")} · {count} {(count == 1 ? "pilot" : "pilots")}";
                 var involved = Text(label, Math.Max(1, width - time.Width - 6), lines: 1);
@@ -421,7 +431,7 @@ public sealed partial class MapControl
             Add(width =>
             {
                 var row = new MapOverlayRow();
-                var ship = Text(kill.VictimShipDisplayName, Math.Max(1, width * 0.43), lines: 1);
+                var ship = Text(kill.VictimShipDisplayName, Math.Max(1, width * 0.43), lines: 1, brush: ShipRoleBrush(kill.VictimShipTypeId));
                 const double iconSize = 15;
                 var id = kill.VictimAllianceId;
                 var x = id is > 0 ? iconSize + 4 : 0;
@@ -443,13 +453,15 @@ public sealed partial class MapControl
                     row.Elements[^1] = row.Elements[^1] with { HoverTooltip = () => PilotKillTooltip(kill.VictimCharacterId.Value) };
                 row.AddText(kill.VictimShipDisplayName, ship, width - ship.Width, (height - ship.Height) / 2,
                     url: kill.VictimShipTypeId is > 0 ? $"https://zkillboard.com/ship/{kill.VictimShipTypeId}/" : null);
+                if (kill.VictimShipTypeId is int shipId)
+                    row.Elements[^1] = row.Elements[^1] with { HoverTooltip = () => ShipClass(shipId) };
                 row.PreferredWidth = x + pilot.Width + ship.Width + 12;
                 return row;
             });
         }
 
         var timeline = intelReports.Select(intel => (intel.TimestampUtc, Id: IntelReportId(intel), Intel: (IntelMapHoverReport?)intel, Kill: (IntelMapHoverKillmail?)null))
-            .Concat(killReports.Select(kill => (kill.TimestampUtc, Id: KillReportId(kill), Intel: (IntelMapHoverReport?)null, Kill: (IntelMapHoverKillmail?)kill)))
+            .Concat(killReports.Take(1).Select(kill => (kill.TimestampUtc, Id: KillReportId(kill), Intel: (IntelMapHoverReport?)null, Kill: (IntelMapHoverKillmail?)kill)))
             // A clear marker exists for the sectioned style's grey ring only; the card lists live intel,
             // so a cleared system's card reads exactly as it did before markers existed.
             .Where(entry => entry.Intel is null || !entry.Intel.IsClear)
@@ -461,7 +473,8 @@ public sealed partial class MapControl
             currentReportId = entry.Id;
             Separator();
             if (entry.Intel is not null) AddIntel(entry.Intel);
-            if (entry.Kill is not null) AddKill(entry.Kill);
+            if (entry.Kill is not null)
+                foreach (var kill in killReports) AddKill(kill, ReferenceEquals(kill, entry.Kill));
         }
         currentReportId = null;
 
@@ -526,13 +539,51 @@ public sealed partial class MapControl
         value.ValueKind == JsonValueKind.Object && value.TryGetProperty(field, out var stat)
             && stat.ValueKind == JsonValueKind.Number && stat.TryGetDouble(out double number) ? number : null;
 
+    private static int? LinkId(string? url, string kind)
+    {
+        var prefix = $"https://zkillboard.com/{kind}/";
+        return url != null && url.StartsWith(prefix, StringComparison.Ordinal) && int.TryParse(url[prefix.Length..].TrimEnd('/'), out int id) ? id : null;
+    }
+    private static readonly Lazy<Dictionary<int, string>> OfflineShipClasses = new(() =>
+    {
+        var result = new Dictionary<int, string>();
+        using var stream = typeof(MapControl).Assembly.GetManifestResourceStream("IWShipNames.json");
+        if (stream is null) return result;
+        using var doc = JsonDocument.Parse(stream);
+        var groups = doc.RootElement.GetProperty("groups").EnumerateArray().Select(g => g.GetString() ?? "Unknown").ToArray();
+        foreach (var row in doc.RootElement.GetProperty("types").EnumerateObject())
+            if (int.TryParse(row.Name, out int id) && row.Value[1].TryGetInt32(out int index) && index >= 0 && index < groups.Length)
+                result[id] = groups[index];
+        return result;
+    });
+    private string ShipClass(int? type)
+    {
+        if (type is not int id) return "Unknown";
+        if (OfflineShipClasses.Value.TryGetValue(id, out var group)) return group;
+        var data = KillTooltipData($"https://esi.evetech.net/universe/types/{id}/", j => (KillString(j, "name") ?? "") + "|" + (KillStat(j, "group_id") ?? 0));
+        var parts = data?.Split('|');
+        return parts?.Length == 2 ? KillTooltipData($"https://esi.evetech.net/universe/groups/{parts[1]}/", j => KillString(j, "name")) ?? "Unknown" : "Unknown";
+    }
+    private IBrush ShipRoleBrush(int? type) => ShipRoleBrushForClass(ShipClass(type));
+    private IBrush ShipRoleBrushForClass(string group) => GetCachedBrush(Color.Parse(group switch
+    {
+        "Frigate" or "Destroyer" or "Interceptor" or "Interdictor" or "Covert Ops" or "Assault Frigate" or "Stealth Bomber" or "Tactical Destroyer" or "Command Destroyer" => "#38BDF8",
+        "Logistics" or "Logistics Frigate" or "Force Auxiliary" => "#2DD4BF",
+        "Force Recon Ship" or "Combat Recon Ship" or "Electronic Attack Ship" or "Heavy Interdiction Cruiser" => "#C084FC",
+        "Cruiser" or "Heavy Assault Cruiser" or "Strategic Cruiser" or "Combat Battlecruiser" or "Attack Battlecruiser" or "Command Ship" or "Flag Cruiser" => "#FACC15",
+        "Battleship" or "Black Ops" or "Marauder" => "#FB923C",
+        "Dreadnought" or "Lancer Dreadnought" or "Carrier" or "Supercarrier" or "Titan" or "Command Carrier" => "#F87171",
+        _ => "#94A3B8"
+    }));
+
     private string PilotKillTooltip(int id)
     {
         var sec = KillTooltipData($"https://esi.evetech.net/characters/{id}/", j =>
             KillStat(j, "security_status")?.ToString("0.00", CultureInfo.InvariantCulture));
         var danger = KillTooltipData($"https://zkillboard.com/api/stats/characterID/{id}/", j =>
         {
-            var score = KillStat(j, "dangerRatio");
+            var score = KillStat(j, "dangerRatio") ?? KillStat(j, "danger_ratio");
+            if (score is null && (KillStat(j, "snuggly") ?? KillStat(j, "snugglyRatio")) is double snuggly && snuggly >= 0 && snuggly <= 100) score = 100 - snuggly;
             return score is >= 0 and <= 100 ? $"{score:0}%" : null;
         });
         return $"Sec status: {sec ?? "Unavailable"}\nDanger: {danger ?? "Unavailable"}";
@@ -548,7 +599,7 @@ public sealed partial class MapControl
                 (KillString(j, "name") ?? $"Type {type}") + "|" + (KillStat(j, "group_id") ?? 0));
             var parts = data?.Split('|');
             var name = parts?[0] ?? kill.Attackers.FirstOrDefault(a => a.ShipTypeId == type)?.ShipDisplayName ?? $"Type {type}";
-            var category = parts?.Length == 2 ? KillTooltipData($"https://esi.evetech.net/universe/groups/{parts[1]}/", j => KillString(j, "name")) : null;
+            var category = OfflineShipClasses.Value.GetValueOrDefault(type) ?? (parts?.Length == 2 ? KillTooltipData($"https://esi.evetech.net/universe/groups/{parts[1]}/", j => KillString(j, "name")) : null);
             rows.Add((name, category ?? "Unknown", group.Count()));
         }
         int SizeRank(string group) {
@@ -575,7 +626,7 @@ public sealed partial class MapControl
             foreach (var row in group.OrderBy(r => Tier(r.Group)).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
             {
                 string? icon = first && group.Key < icons.Length ? "bracket:" + icons[group.Key] + "_16" : null;
-                display.Add((icon, MapTypography.Create(row.Name + (row.Count > 1 ? $" x{row.Count}" : ""), MapTypography.BodySize, Brushes.White, maxWidth: maxWidth, maxLines: 1)));
+                display.Add((icon, MapTypography.Create(row.Name + (row.Count > 1 ? $" x{row.Count}" : ""), MapTypography.BodySize, ShipRoleBrushForClass(row.Group), maxWidth: maxWidth, maxLines: 1)));
                 first = false;
             }
         }
@@ -696,3 +747,4 @@ public sealed partial class MapControl
     }
 
 }
+
