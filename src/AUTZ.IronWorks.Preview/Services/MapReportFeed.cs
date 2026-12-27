@@ -602,7 +602,7 @@ internal sealed class MapReportFeed
             VictimShipDisplayName = victimType.Name, VictimShipIconKey = victimType.Icon, IsNpcLoss = npc,
             IsPlayerFinalBlow = attackers.Any(x => Flag(x, "final_blow") && Int(x, "character_id") > 0),
             IsBlueKill = blue,
-            Attackers = identities, InvolvedShipTypeIds = attackers.Select(a => Int(a, "ship_type_id")).Append(victimTypeId).Where(t => t > 0).Distinct().ToArray(), AttackerCount = attackers.Length, HiddenAttackerCount = attackers.Length - identities.Count, IskLostLabel = "" });
+            Attackers = identities, InvolvedShipTypeIds = attackers.Select(a => Int(a, "ship_type_id")).Where(t => t > 0).ToArray(), AttackerCount = attackers.Length, HiddenAttackerCount = attackers.Length - identities.Count, IskLostLabel = "" });
         _killsRevision++;
     }
 }

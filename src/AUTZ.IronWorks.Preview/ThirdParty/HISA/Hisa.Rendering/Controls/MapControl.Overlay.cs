@@ -378,7 +378,7 @@ public sealed partial class MapControl
         {
             // No "Intel report" label on every entry: the timer alone heads the block, and the
             // separators between timeline entries mark where one report ends and the next begins.
-            AddHeading("", FormatRelativeAge(intel.TimestampUtc),
+            AddHeading("", $"{Math.Max(0, (int)(ReportOverlayUtcNow() - intel.TimestampUtc).TotalMinutes)}m",
                 rightBrush: GetCachedBrush(MapTypography.ReadableColor(GetIntelHostileColor(intel.HostileCount))));
             List<(string Text, string? Url)> people = [.. intel.Hostiles.Select(hostile => (
                 hostile.Name,
@@ -407,9 +407,9 @@ public sealed partial class MapControl
                 var row = new MapOverlayRow();
                 var elapsed = ReportOverlayUtcNow() - kill.TimestampUtc;
                 var seconds = Math.Max(0, (int)elapsed.TotalSeconds);
-                var age = seconds >= 60 ? $"{seconds / 60}min {seconds % 60}s ago" : $"{seconds}s ago";
+                var age = $"{seconds / 60}m";
                 var time = Text(age, Math.Max(1, width * 0.46), muted: true, lines: 1);
-                var label = $"{count} involved";
+                var label = $"zKill · {(kill.IsNpcLoss ? "PVE" : "PVP")} · {count} {(count == 1 ? "pilot" : "pilots")}";
                 var involved = Text(label, Math.Max(1, width - time.Width - 6), lines: 1);
                 row.AddText(label, involved, url: kill.KillmailUrl);
                 row.Elements[0] = row.Elements[0] with { HoverTooltip = () => InvolvedShipsTooltip(kill) };
@@ -538,17 +538,39 @@ public sealed partial class MapControl
 
     private string InvolvedShipsTooltip(IntelMapHoverKillmail kill)
     {
-        var names = new List<string>();
-        foreach (var type in kill.InvolvedShipTypeIds)
+        var rows = new List<(string Name, string Group, int Count)>();
+        foreach (var group in kill.InvolvedShipTypeIds.GroupBy(id => id))
         {
-            var name = kill.VictimShipTypeId == type ? kill.VictimShipDisplayName
-                : kill.Attackers.FirstOrDefault(a => a.ShipTypeId == type)?.ShipDisplayName;
-            if (string.IsNullOrWhiteSpace(name) || name == "Unknown" || name.StartsWith("Type ", StringComparison.Ordinal))
-                name = KillTooltipData($"https://esi.evetech.net/universe/types/{type}/", j => KillString(j, "name"));
-            names.Add(name ?? $"Type {type}");
+            var type = group.Key;
+            var data = KillTooltipData($"https://esi.evetech.net/universe/types/{type}/", j =>
+                (KillString(j, "name") ?? $"Type {type}") + "|" + (KillStat(j, "group_id") ?? 0));
+            var parts = data?.Split('|');
+            var name = parts?[0] ?? kill.Attackers.FirstOrDefault(a => a.ShipTypeId == type)?.ShipDisplayName ?? $"Type {type}";
+            var category = parts?.Length == 2 ? KillTooltipData($"https://esi.evetech.net/universe/groups/{parts[1]}/", j => KillString(j, "name")) : null;
+            rows.Add((name, category ?? "Unknown", group.Count()));
         }
-        if (names.Count == 0) names.Add(kill.VictimShipDisplayName);
-        return "Ships involved\n" + string.Join(", ", names.Distinct(StringComparer.OrdinalIgnoreCase));
+        int SizeRank(string group) {
+            string[] sizes = ["Titan", "Supercarrier", "Dreadnought", "Carrier", "Force Auxiliary", "Battleship", "Battlecruiser", "Cruiser", "Destroyer", "Frigate"];
+            if (group.Contains("Marauder") || group.Contains("Black Ops")) return 5;
+            if (group.Contains("Command Ship")) return 6;
+            if (group.Contains("Interdictor")) return 8;
+            if (group.Contains("Interceptor") || group.Contains("Covert Ops") || group.Contains("Assault Frigate")) return 9;
+            for (int i=0;i<sizes.Length;i++) if (group.Contains(sizes[i], StringComparison.OrdinalIgnoreCase)) return i;
+            return sizes.Length;
+        }
+        int Tier(string group) => group.Contains("Strategic") || group.Contains("Tactical") ? 0 : group.Contains("Assault") || group.Contains("Interceptor") || group.Contains("Interdictor") || group.Contains("Marauder") || group.Contains("Heavy") || group.Contains("Recon") || group.Contains("Black Ops") ? 1 : 3;
+        if (kill.IsNpcLoss) return string.Join("\n", rows.Select(r => r.Name + (r.Count > 1 ? $" x{r.Count}" : "")));
+        var lines = new List<string> { "Attacker ships" };
+        foreach (var group in rows.GroupBy(r => SizeRank(r.Group)).OrderBy(g => g.Key))
+        {
+            bool first = true;
+            foreach (var row in group.OrderBy(r => Tier(r.Group)).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                lines.Add((first ? "◆  " : "    ") + row.Name + (row.Count > 1 ? $" x{row.Count}" : ""));
+                first = false;
+            }
+        }
+        return string.Join("\n", lines);
     }
 
     private static string IntelReportId(IntelMapHoverReport report) => string.IsNullOrEmpty(report.ReportId)

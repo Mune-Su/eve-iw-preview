@@ -1,5 +1,8 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.43
+- Updated pilot candidate matching and compact zKill labels.
+- Map ages show minutes; attacker hulls are grouped by quantity.
 ## v0.20.42
 - Compact zKillboard map cards with floating ship, pilot, and alliance tooltips.
 - Map panels grow to ten visible rows, then scroll beneath the fixed heading.
