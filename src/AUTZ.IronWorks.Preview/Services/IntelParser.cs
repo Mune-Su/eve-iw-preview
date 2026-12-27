@@ -164,6 +164,27 @@ internal static class IntelParser
                 break;
             }
         }
+        // A system plus a single name field (optionally with a parenthesised hull) is
+        // a structured sighting. In that field, ESI's exact case is the authority.
+        var nameField = body.ToCharArray();
+        bool hasSingleSystem = primary is not null && spans.Count(s => s.Kind == IntelKind.System) == 1;
+        if (hasSingleSystem)
+        {
+            foreach (var entity in spans)
+            {
+                if (entity.Kind == IntelKind.System)
+                {
+                    Array.Fill(nameField, ' ', entity.Start, entity.Length);
+                    if (entity.End < nameField.Length && nameField[entity.End] == '*') nameField[entity.End] = ' ';
+                }
+                else if (entity.Kind == IntelKind.Ship && entity.Start > 0 && entity.End < body.Length &&
+                    body[entity.Start - 1] == '(' && body[entity.End] == ')')
+                    Array.Fill(nameField, ' ', entity.Start - 1, entity.Length + 2);
+            }
+        }
+        int fieldStart = 0, fieldEnd = nameField.Length;
+        while (fieldStart < fieldEnd && char.IsWhiteSpace(nameField[fieldStart])) fieldStart++;
+        while (fieldEnd > fieldStart && char.IsWhiteSpace(nameField[fieldEnd - 1])) fieldEnd--;
         for (int i = 0; i < words.Length; i++)
         {
             foreach (var span in Groups(body, words, i))
@@ -174,10 +195,8 @@ internal static class IntelParser
                 var parts = span.Name!.Split(' ');
                 if (span.Name.Length is < 3 or > 37 || parts.Any(w => StopWords.Contains(w) || w.Contains('.')) ||
                     !span.Name.Any(char.IsLetter)) continue;
-                // Exact ESI casing alone does not distinguish ordinary lowercase words from pilots.
-                // For unstructured text require name-like casing before doing a pilot lookup.
-                // Explicit kill text has its own anchored pilot field above.
-                if (parts.Any(word => word.FirstOrDefault(char.IsLetter) is var letter &&
+                bool structuredName = hasSingleSystem && span.Start == fieldStart && span.End == fieldEnd;
+                if (!structuredName && parts.Any(word => word.FirstOrDefault(char.IsLetter) is var letter &&
                     letter != '\0' && char.IsLower(letter))) continue;
                 // "2x" is report syntax even if that exact character name exists.
                 if (parts.Any(w => Regex.IsMatch(w, @"^\d+[xX]$"))) continue;

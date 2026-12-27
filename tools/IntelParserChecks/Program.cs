@@ -9,7 +9,7 @@ var ids = new Dictionary<string, int>(StringComparer.Ordinal)
     ["Mike 187"] = 7, ["F-E-L-I-C-I-A"] = 8, ["3100"] = 9, ["follow"] = 10,
     ["bubble"] = 11, ["Kill"] = 12, ["Alexsale Connorrr"] = 13, ["88A"] = 14, ["Drauger"] = 15, ["Raiden Rattlehead"] = 16, ["vaga"] = 17, ["male"] = 18, ["msh"] = 19,
     ["gang"] = 20, ["just filamented out"] = 21, ["low sec"] = 22, ["outrider"] = 23, ["think"] = 24,
-    ["Millen Oriki"] = 25
+    ["Millen Oriki"] = 25, ["walleater"] = 26
 };
 static void Check(bool ok, string message)
 {
@@ -104,4 +104,15 @@ Check(chatterWithPilot.Syntax.StatusText.Length == 0 && chatterWithPilot.Syntax.
     "Feed-only commentary entered the map or removed a confirmed sighting");
 Check(!Parse("78-0R6 no visual").Syntax.HasMapContent(0, 0), "An NV-only line created a map entry");
 Check(Parse("78-0R6 clr").Syntax.IsClear, "Clear stopped updating map state");
+foreach (string body in new[] { "Q-3HS5 walleater", "walleater Q-3HS5",
+    "walleater (Stabber Fleet Issue) Q-3HS5" })
+{
+    var exactLowercase = Parse(body);
+    Check(Text(exactLowercase, IntelKind.Pilot).SequenceEqual(new[] { "walleater" }) &&
+        exactLowercase.Syntax.HasMapContent(1, 0), "An exact lowercase pilot in a name field was missed");
+}
+Check(Text(Parse("Q-3HS5 Walleater"), IntelKind.Pilot).Length == 0, "Incorrect pilot case was accepted");
+Check(Text(Parse("Q-3HS5 drauger"), IntelKind.Pilot).Length == 0, "Lowercase drauger matched Drauger");
+Check(Text(Parse("walleater (Stabber Fleet Issue) Q-3HS5"), IntelKind.Ship)
+    .SequenceEqual(new[] { "Stabber Fleet Issue" }), "Multi-word hull was split");
 Console.WriteLine("Intel parser regression checks passed.");

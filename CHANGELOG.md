@@ -1,5 +1,9 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.40
+- The map checks zKillboard for kills from up to 15 minutes before opening.
+- Exact-case lowercase pilot names are recognised in structured sightings.
+- Map hover cards show all reported pilots instead of stopping at four.
 ## v0.20.39
 - Intel Scanner preserves the full message; the map shows verified pilots, ships, resolved gates and supported report details only.
 - Pilot links require exact capitalisation, and gate-only chatter does not create a sighting.

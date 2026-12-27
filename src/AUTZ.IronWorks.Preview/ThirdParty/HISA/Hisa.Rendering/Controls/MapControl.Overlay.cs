@@ -377,7 +377,7 @@ public sealed partial class MapControl
             // separators between timeline entries mark where one report ends and the next begins.
             AddHeading("", FormatRelativeAge(intel.TimestampUtc),
                 rightBrush: GetCachedBrush(MapTypography.ReadableColor(GetIntelHostileColor(intel.HostileCount))));
-            List<(string Text, string? Url)> people = [.. intel.Hostiles.Take(4).Select(hostile => (
+            List<(string Text, string? Url)> people = [.. intel.Hostiles.Select(hostile => (
                 hostile.Name,
                 hostile.CharacterId is > 0 ? $"https://zkillboard.com/character/{hostile.CharacterId}/" : null))];
             // Just the hull name: the "1×"/"2×" prefix is noise on the card.

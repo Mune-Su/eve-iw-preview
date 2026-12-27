@@ -13,6 +13,7 @@ internal static class Changelog
 {
     public static readonly ChangelogEntry[] Entries =  
       {
+        new("0.20.40", "Recent kills and map intel", new[] { "The map checks zKillboard for kills from up to 15 minutes before opening.", "Exact-case lowercase pilot names are recognised in structured sightings.", "Map hover cards show all reported pilots instead of stopping at four." }),
         new("0.20.39", "Structured map intel", new[] { "Intel Scanner preserves the full message; the map shows verified pilots, ships, resolved gates and supported report details only.", "Pilot links require exact capitalisation, and gate-only chatter does not create a sighting.", "Removed inferred NV from map hover cards and ship badges." }),
         new("0.20.38", "Intel Scanner display fix", new[] { "Fixed: Intel Scanner shows the feed again instead of opening to a black screen." }),
         new("0.20.37", "Clearer map labels and intel links", new[] { "The map focuses on your active system at 70% zoom and places system names below their dots.", "System names take priority over optional details when space is tight.", "Intel links stay aligned after D-scan URLs, and systemless lines no longer inherit the previous system.", "Gate destinations and bubble statuses stay with the reported system. Plain killmail text only links the pilot." }),

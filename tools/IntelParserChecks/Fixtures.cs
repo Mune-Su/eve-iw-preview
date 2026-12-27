@@ -21,6 +21,7 @@ internal static class ShipNames
         (id, english, group) = name.ToLowerInvariant() switch
         {
             "stabber" => (522, "Stabber", "Cruiser"),
+            "stabber fleet issue" => (10002, "Stabber Fleet Issue", "Cruiser"),
             "ikitursa" => (10001, "Ikitursa", "Heavy Assault Cruiser"),
             _ => (0, "", "")
         };

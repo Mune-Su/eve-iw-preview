@@ -31,7 +31,13 @@ internal sealed class MapReportFeed
     private long _intelCacheFirstSerial;
     private long _intelCacheLastSerial;
     private DateTime _intelCacheValidUntil;
+    private const int StartupKillLookbackMinutes = 15;
+    private const int StartupKillSequenceLimit = 500;
+    private const int StartupKillBatchSize = 16;
     private long _sequence;
+    private long _startupKillSequence;
+    private int _startupKillsRemaining;
+    private DateTime _startupKillCutoff;
     private DateTimeOffset _nextKillRequest;
     private static readonly (string Match, string Icon)[] Brackets =
     [
@@ -357,6 +363,8 @@ internal sealed class MapReportFeed
     }
     public async Task<IReadOnlyDictionary<long, IReadOnlyList<IntelMapHoverKillmail>>> KillsAsync(CancellationToken ct)
     {
+        if (_startupKillCutoff == default)
+            _startupKillCutoff = DateTime.UtcNow.AddMinutes(-StartupKillLookbackMinutes);
         await RefreshStandingsAsync(ct);
         var cutoff = DateTime.UtcNow.AddMinutes(-15);
         var expiredKills = _kills.Where(x => x.Value.Report.TimestampUtc < cutoff).Select(x => x.Key).ToArray();
@@ -382,7 +390,13 @@ internal sealed class MapReportFeed
                     using var pointer = await Json(R2z2 + "sequence.json", ct);
                     _sequence = Long(pointer.RootElement, "sequence");
                     if (_sequence == 0) _sequence = Long(pointer.RootElement, "sequence_id");
+                    if (_sequence > 0)
+                    {
+                        _startupKillSequence = _sequence - 1;
+                        _startupKillsRemaining = StartupKillSequenceLimit;
+                    }
                 }
+                var liveRateLimited = false;
                 for (int i = 0; i < 12 && _sequence > 0; i++)
                 {
                     using var response = await Http.GetAsync($"{R2z2}{_sequence}.json", ct);
@@ -395,6 +409,7 @@ internal sealed class MapReportFeed
                     {
                         var retry = response.Headers.RetryAfter;
                         _nextKillRequest = retry?.Date ?? DateTimeOffset.UtcNow.Add(retry?.Delta ?? TimeSpan.FromSeconds(30));
+                        liveRateLimited = true;
                         break;
                     }
                     response.EnsureSuccessStatusCode();
@@ -403,8 +418,13 @@ internal sealed class MapReportFeed
                     _sequence++;
                     await Task.Delay(150, ct);
                 }
+                if (!liveRateLimited) await BackfillStartupKillsAsync(ct);
             }
             catch (HttpRequestException) { _nextKillRequest = DateTimeOffset.UtcNow.AddSeconds(30); }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                _nextKillRequest = DateTimeOffset.UtcNow.AddSeconds(30);
+            }
         }
         if (_cachedKills is not null && _cachedKillsRevision == _killsRevision)
         {
@@ -416,8 +436,37 @@ internal sealed class MapReportFeed
         return _cachedKills;
     }
 
+    private async Task BackfillStartupKillsAsync(CancellationToken ct)
+    {
+        // Walk the retained sequence backwards without moving the live cursor. Killmail timestamps
+        // are not in strict sequence order (late submissions), so one old mail is not a stop signal.
+        for (var i = 0; i < StartupKillBatchSize && _startupKillSequence > 0 && _startupKillsRemaining > 0; i++)
+        {
+            using var response = await Http.GetAsync($"{R2z2}{_startupKillSequence}.json", ct);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                // Do not repeatedly ask for an unavailable historical file.
+                _startupKillsRemaining = 0;
+                break;
+            }
+            if ((int)response.StatusCode == 429)
+            {
+                var retry = response.Headers.RetryAfter;
+                _nextKillRequest = retry?.Date ?? DateTimeOffset.UtcNow.Add(retry?.Delta ?? TimeSpan.FromSeconds(30));
+                break;
+            }
+            response.EnsureSuccessStatusCode();
+            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+            var detailCutoff = DateTime.UtcNow.AddMinutes(-15);
+            await AddKill(doc.RootElement, detailCutoff, ct, _startupKillCutoff);
+            _startupKillSequence--;
+            _startupKillsRemaining--;
+            await Task.Delay(150, ct);
+        }
+    }
+
     /// <summary>Killmails per system over the last hour, for the hover card's "1hr zkill" heading. Counts
-    /// accumulate from feed start, so the first hour after opening the map can read lower than a full one.</summary>
+    /// include recent startup backfill and live feed data, not a full hour of historical coverage.</summary>
     internal IReadOnlyDictionary<long, int> HourKillCounts()
     {
         if (_cachedHourKills is not null && _cachedHourKillsRevision == _hourKillsRevision)
@@ -428,7 +477,7 @@ internal sealed class MapReportFeed
         _cachedHourKillsRevision = _hourKillsRevision;
         return _cachedHourKills;
     }
-    private async Task AddKill(JsonElement root, DateTime cutoff, CancellationToken ct)
+    private async Task AddKill(JsonElement root, DateTime cutoff, CancellationToken ct, DateTime? earliestKill = null)
     {
         var mail = Get(root, "killmail");
         if (mail.ValueKind != JsonValueKind.Object) mail = root;
@@ -436,6 +485,7 @@ internal sealed class MapReportFeed
         if (id <= 0) id = Long(root, "killmail_id");
         var system = Int(mail, "solar_system_id");
         if (id <= 0 || system <= 0 || !DateTimeOffset.TryParse(Text(mail, "killmail_time"), out var time)) return;
+        if (earliestKill is DateTime earliest && time.UtcDateTime < earliest) return;
         // The hour window feeds the heading's "1hr zkill" count, so it is recorded before the fifteen-minute
         // ring cutoff below rejects the mail; anything older than an hour belongs to neither window.
         if (time.UtcDateTime >= DateTime.UtcNow.AddMinutes(-60) && !_hourKills.ContainsKey(id))
