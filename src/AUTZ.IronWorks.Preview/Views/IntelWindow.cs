@@ -30,6 +30,12 @@ internal sealed class IntelWindow : Window
         Title = "Intel Scanner"; Width = 850; Height = 650;
         Background = IronTheme.Get("BrushBg", Brushes.Black); Foreground = IronTheme.Text;
         _logFeed = IntelLogFeed.For(settings ?? ProfileStore.LoadActive().Settings);
+        var root = new DockPanel { Margin = new Thickness(12) };
+        _feed.Background = IronTheme.Get("BrushInput", Brushes.Black);
+        _feed.Content = _feedRows;
+        root.Children.Add(_feed); Content = root;
+        Loaded += (_, _) => { if (Tag as string != "iron-chrome") { Tag = "iron-chrome"; IronWindowChrome.Attach(this, "Intel Scanner"); } };
+        PopoutLayout.Track("Intel", this);
         _timer.Tick += async (_, _) => await Poll();
         Loaded += (_, _) => { _ = Poll(); _timer.Start(); };
         Closed += (_, _) => _timer.Stop();

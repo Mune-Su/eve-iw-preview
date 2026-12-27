@@ -1,5 +1,7 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.38
+- Fixed: Intel Scanner shows the feed again instead of opening to a black screen.
 ## v0.20.37
 - The map focuses on your active system at 70% zoom and places system names below their dots.
 - System names take priority over optional details when space is tight.
