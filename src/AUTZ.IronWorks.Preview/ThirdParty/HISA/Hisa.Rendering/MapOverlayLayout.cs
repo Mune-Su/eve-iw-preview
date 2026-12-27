@@ -7,7 +7,7 @@ namespace Hisa.Rendering;
 // at the final content width, so wrapping and optional icons cannot leave phantom space.
 internal sealed record MapOverlayElement(Rect Bounds, Action<DrawingContext, Rect> Draw,
     string? Url = null, string? Tooltip = null, string? Text = null,
-    string? ReportId = null, FormattedText? MarqueeText = null, string? Role = null, Func<string>? HoverTooltip = null);
+    string? ReportId = null, FormattedText? MarqueeText = null, string? Role = null, Func<string>? HoverTooltip = null, Action<DrawingContext, Point>? DrawHoverTooltip = null);
 
 internal sealed class MapOverlayRow
 {

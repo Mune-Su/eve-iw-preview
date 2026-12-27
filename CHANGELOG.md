@@ -1,5 +1,7 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.46
+- Attacker ship tooltips use existing EVE ship class icons in aligned columns instead of placeholder diamonds.
 ## v0.20.43
 - Updated pilot candidate matching and compact zKill labels.
 - Map ages show minutes; attacker hulls are grouped by quantity.

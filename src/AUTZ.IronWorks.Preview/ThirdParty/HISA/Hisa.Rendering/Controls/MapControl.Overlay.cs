@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using Hisa.Core;
 using Hisa.Core.Models;
 
@@ -412,7 +413,7 @@ public sealed partial class MapControl
                 var label = $"zKill · {(kill.IsNpcLoss ? "PVE" : "PVP")} · {count} {(count == 1 ? "pilot" : "pilots")}";
                 var involved = Text(label, Math.Max(1, width - time.Width - 6), lines: 1);
                 row.AddText(label, involved, url: kill.KillmailUrl);
-                row.Elements[0] = row.Elements[0] with { HoverTooltip = () => InvolvedShipsTooltip(kill) };
+                row.Elements[0] = row.Elements[0] with { DrawHoverTooltip = (ctx, point) => InvolvedShipsTooltip(ctx, point, kill) };
                 row.AddText(age, time, width - time.Width);
                 row.PreferredWidth = involved.Width + time.Width + 14;
                 return row;
@@ -536,7 +537,7 @@ public sealed partial class MapControl
         return $"Sec status: {sec ?? "Unavailable"}\nDanger: {danger ?? "Unavailable"}";
     }
 
-    private string InvolvedShipsTooltip(IntelMapHoverKillmail kill)
+    private void InvolvedShipsTooltip(DrawingContext context, Point anchor, IntelMapHoverKillmail kill)
     {
         var rows = new List<(string Name, string Group, int Count)>();
         foreach (var group in kill.InvolvedShipTypeIds.GroupBy(id => id))
@@ -559,18 +560,42 @@ public sealed partial class MapControl
             return sizes.Length;
         }
         int Tier(string group) => group.Contains("Strategic") || group.Contains("Tactical") ? 0 : group.Contains("Assault") || group.Contains("Interceptor") || group.Contains("Interdictor") || group.Contains("Marauder") || group.Contains("Heavy") || group.Contains("Recon") || group.Contains("Black Ops") ? 1 : 3;
-        if (kill.IsNpcLoss) return string.Join("\n", rows.Select(r => r.Name + (r.Count > 1 ? $" x{r.Count}" : "")));
-        var lines = new List<string> { "Attacker ships" };
+        if (kill.IsNpcLoss)
+        {
+            DrawCompactTooltip(context, anchor, string.Join("\n", rows.Select(r => r.Name + (r.Count > 1 ? $" x{r.Count}" : ""))));
+            return;
+        }
+        string[] icons = ["titan", "supercarrier", "dreadnought", "carrier", "forceAuxiliary", "battleship", "battleCruiser", "cruiser", "destroyer", "frigate"];
+        var display = new List<(string? Icon, FormattedText Text)>();
+        var maxWidth = Math.Max(1, Bounds.Width - 52);
         foreach (var group in rows.GroupBy(r => SizeRank(r.Group)).OrderBy(g => g.Key))
         {
             bool first = true;
             foreach (var row in group.OrderBy(r => Tier(r.Group)).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
             {
-                lines.Add((first ? "◆  " : "    ") + row.Name + (row.Count > 1 ? $" x{row.Count}" : ""));
+                string? icon = first && group.Key < icons.Length ? "bracket:" + icons[group.Key] + "_16" : null;
+                display.Add((icon, MapTypography.Create(row.Name + (row.Count > 1 ? $" x{row.Count}" : ""), MapTypography.BodySize, Brushes.White, maxWidth: maxWidth, maxLines: 1)));
                 first = false;
             }
         }
-        return string.Join("\n", lines);
+        var heading = MapTypography.Create("Attacker ships", MapTypography.BodySize, Brushes.White);
+        const double pad = 6, column = 22, rowHeight = 18, iconSize = 16;
+        var width = Math.Max(heading.Width, display.Select(r => r.Text.Width + column).DefaultIfEmpty(0).Max()) + pad * 2;
+        var height = heading.Height + 5 + display.Count * rowHeight + pad * 2;
+        var rect = MapOverlayLayout.Place(anchor, new Size(width, height), Bounds.Size);
+        context.FillRectangle(new ImmutableSolidColorBrush(Color.Parse("#D6111A28")), rect, 4);
+        context.DrawRectangle(new Pen(new ImmutableSolidColorBrush(Color.Parse("#55739A")), 1), rect, 4);
+        using var clip = context.PushClip(rect);
+        var x = rect.X + pad;
+        var y = rect.Y + pad;
+        context.DrawText(heading, new Point(x, y));
+        y += heading.Height + 5;
+        foreach (var row in display)
+        {
+            if (row.Icon is not null) DrawIntelIcon(context, row.Icon, new Point(x, y + 1), iconSize);
+            context.DrawText(row.Text, new Point(x + column, y + (rowHeight - row.Text.Height) / 2));
+            y += rowHeight;
+        }
     }
 
     private static string IntelReportId(IntelMapHoverReport report) => string.IsNullOrEmpty(report.ReportId)

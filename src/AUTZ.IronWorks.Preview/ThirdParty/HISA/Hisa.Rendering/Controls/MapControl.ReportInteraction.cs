@@ -360,6 +360,7 @@ public sealed partial class MapControl
         context.DrawRectangle(HoverOverlayBorderPen, rect, 4);
         var clip = rect.Deflate(new Thickness(MapOverlayLayout.Padding));
         string? tooltip = null;
+        Action<DrawingContext, Point>? drawTooltip = null;
         using (context.PushClip(clip))
         {
             foreach (var element in layout.Elements)
@@ -400,7 +401,11 @@ public sealed partial class MapControl
                 }
                 else element.Draw(context, bounds);
                 if (element.Url is not null) _intelOverlayLinks.Add((visible, element.Url, node.Id));
-                if (visible.Contains(_lastPointerPosition)) tooltip = element.HoverTooltip?.Invoke() ?? element.Tooltip;
+                if (visible.Contains(_lastPointerPosition))
+                {
+                    drawTooltip = element.DrawHoverTooltip;
+                    tooltip = element.HoverTooltip?.Invoke() ?? element.Tooltip;
+                }
             }
         }
         if (maximum > 0)
@@ -414,7 +419,8 @@ public sealed partial class MapControl
             context.FillRectangle(OverlayMutedBrush, thumb, 1);
             _overlayScrollBars.Add(new(node.Id, null, track, thumb, maximum));
         }
-        if (!string.IsNullOrWhiteSpace(tooltip)) DrawCompactTooltip(context, _lastPointerPosition, tooltip);
+        if (drawTooltip is not null) drawTooltip(context, _lastPointerPosition);
+        else if (!string.IsNullOrWhiteSpace(tooltip)) DrawCompactTooltip(context, _lastPointerPosition, tooltip);
         if (automatic)
         {
             var close = PopupCloseBounds(rect);
