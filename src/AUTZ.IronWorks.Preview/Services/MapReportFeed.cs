@@ -17,11 +17,13 @@ internal sealed class MapReportFeed
     private readonly Dictionary<int, (string Name, int Category)> _groups = new();
     private readonly Dictionary<int, string> _names = new();
     private readonly Dictionary<long, (long System, IntelMapHoverKillmail Report)> _kills = new();
-    /// <summary>Kills seen in the last hour, kept apart from the fifteen-minute ring window so the hover
+    /// <summary>Kills seen in the last hour, kept apart from the recent detail window so the hover
     /// card's heading can show a "1hr zkill" count. Keyed by killmail id so a mail counts once.</summary>
     private readonly Dictionary<long, (long System, DateTimeOffset Time)> _hourKills = new();
     private long _killsRevision;
     private long _hourKillsRevision;
+    private readonly Dictionary<long, DateTimeOffset> _systemKillHistoryUntil = new();
+    private DateTimeOffset _nextHistoryRequest;
     private IReadOnlyDictionary<long, IReadOnlyList<IntelMapHoverKillmail>>? _cachedKills;
     private long _cachedKillsRevision = -1;
     private IReadOnlyDictionary<long, int>? _cachedHourKills;
@@ -31,6 +33,7 @@ internal sealed class MapReportFeed
     private long _intelCacheFirstSerial;
     private long _intelCacheLastSerial;
     private DateTime _intelCacheValidUntil;
+    private const int MapIntelLifetimeMinutes = 10;
     private const int StartupKillLookbackMinutes = 15;
     private const int StartupKillSequenceLimit = 500;
     private const int StartupKillBatchSize = 16;
@@ -230,7 +233,7 @@ internal sealed class MapReportFeed
     {
         // Intel rings last ten minutes in total: red for the first five, white for the next five (see MapControl).
         var utcNow = DateTime.UtcNow;
-        var cutoff = utcNow.AddMinutes(-10);
+        var cutoff = utcNow.AddMinutes(-MapIntelLifetimeMinutes);
         int rowCount = rows.Length;
         long firstSerial = rowCount > 0 ? rows[0].Serial : 0;
         long lastSerial = rowCount > 0 ? rows[rowCount - 1].Serial : 0;
@@ -247,7 +250,7 @@ internal sealed class MapReportFeed
         DateTime nextExpiry = DateTime.MaxValue;
         foreach (var row in rows.Where(r => r.Time.ToUniversalTime() >= cutoff).OrderBy(r => r.Time).ThenBy(r => r.Serial))
         {
-            var rowExpiry = row.Time.ToUniversalTime().AddMinutes(10);
+            var rowExpiry = row.Time.ToUniversalTime().AddMinutes(MapIntelLifetimeMinutes);
             if (rowExpiry < nextExpiry) nextExpiry = rowExpiry;
             var report = row.Syntax;
             if (report.System is not { } location || report.IsQuestion) continue;
@@ -361,12 +364,12 @@ internal sealed class MapReportFeed
         }
         return result;
     }
-    public async Task<IReadOnlyDictionary<long, IReadOnlyList<IntelMapHoverKillmail>>> KillsAsync(CancellationToken ct)
+    public async Task<IReadOnlyDictionary<long, IReadOnlyList<IntelMapHoverKillmail>>>KillsAsync(CancellationToken ct, bool mapBackfill = false, long? historySystemId = null)
     {
         if (_startupKillCutoff == default)
             _startupKillCutoff = DateTime.UtcNow.AddMinutes(-StartupKillLookbackMinutes);
         await RefreshStandingsAsync(ct);
-        var cutoff = DateTime.UtcNow.AddMinutes(-15);
+        var cutoff = DateTime.UtcNow.AddMinutes(mapBackfill ? -MapIntelLifetimeMinutes : -15);
         var expiredKills = _kills.Where(x => x.Value.Report.TimestampUtc < cutoff).Select(x => x.Key).ToArray();
         if (expiredKills.Length > 0)
         {
@@ -390,7 +393,7 @@ internal sealed class MapReportFeed
                     using var pointer = await Json(R2z2 + "sequence.json", ct);
                     _sequence = Long(pointer.RootElement, "sequence");
                     if (_sequence == 0) _sequence = Long(pointer.RootElement, "sequence_id");
-                    if (_sequence > 0)
+                    if (_sequence > 0 && mapBackfill)
                     {
                         _startupKillSequence = _sequence - 1;
                         _startupKillsRemaining = StartupKillSequenceLimit;
@@ -426,6 +429,8 @@ internal sealed class MapReportFeed
                 _nextKillRequest = DateTimeOffset.UtcNow.AddSeconds(30);
             }
         }
+        if (mapBackfill && historySystemId is > 0)
+            await LoadSystemKillHistoryAsync(historySystemId.Value, ct);
         if (_cachedKills is not null && _cachedKillsRevision == _killsRevision)
         {
             return _cachedKills;
@@ -457,7 +462,7 @@ internal sealed class MapReportFeed
             }
             response.EnsureSuccessStatusCode();
             using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-            var detailCutoff = DateTime.UtcNow.AddMinutes(-15);
+            var detailCutoff = DateTime.UtcNow.AddMinutes(-MapIntelLifetimeMinutes);
             await AddKill(doc.RootElement, detailCutoff, ct, _startupKillCutoff);
             _startupKillSequence--;
             _startupKillsRemaining--;
@@ -465,29 +470,83 @@ internal sealed class MapReportFeed
         }
     }
 
+    private async Task LoadSystemKillHistoryAsync(long systemId, CancellationToken ct)
+    {
+        var now = DateTimeOffset.UtcNow;
+        if (now < _nextHistoryRequest ||
+            (_systemKillHistoryUntil.TryGetValue(systemId, out var until) && now < until)) return;
+        _nextHistoryRequest = now.AddSeconds(2);
+        var cutoff = now.UtcDateTime.AddHours(-1);
+        try
+        {
+            // Fetch only the system shown in the map hover card. Both endpoints
+            // go through AddKill, so a live/backfill overlap cannot double count.
+            for (var page = 1; ; page++)
+            {
+                var pageSuffix = page == 1 ? "" : $"page/{page}/";
+                using var request = new HttpRequestMessage(HttpMethod.Get,
+                    $"https://zkillboard.com/api/solarSystemID/{systemId}/pastSeconds/3600/{pageSuffix}");
+                using var response = await Http.SendAsync(request, ct);
+                if ((int)response.StatusCode == 429)
+                {
+                    var retry = response.Headers.RetryAfter;
+                    _nextHistoryRequest = retry?.Date ?? DateTimeOffset.UtcNow.Add(retry?.Delta ?? TimeSpan.FromSeconds(30));
+                    return;
+                }
+                response.EnsureSuccessStatusCode();
+                using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
+                if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                {
+                    _nextHistoryRequest = DateTimeOffset.UtcNow.AddMinutes(1);
+                    return;
+                }
+                foreach (var mail in doc.RootElement.EnumerateArray())
+                {
+                    if (Int(mail, "solar_system_id") == systemId)
+                        await AddKill(mail, DateTime.UtcNow.AddMinutes(-MapIntelLifetimeMinutes), ct, cutoff);
+                }
+                if (doc.RootElement.GetArrayLength() < 200) break;
+                // Limit one hover's request volume, without discarding kills already received.
+                if (page >= 5) break;
+                await Task.Delay(TimeSpan.FromSeconds(2), ct);
+            }
+            _systemKillHistoryUntil[systemId] = DateTimeOffset.UtcNow.AddHours(1);
+            _hourKillsRevision++;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException ||
+            (ex is OperationCanceledException && !ct.IsCancellationRequested))
+        {
+            _nextHistoryRequest = DateTimeOffset.UtcNow.AddMinutes(1);
+        }
+    }
+
     /// <summary>Killmails per system over the last hour, for the hover card's "1hr zkill" heading. Counts
-    /// include recent startup backfill and live feed data, not a full hour of historical coverage.</summary>
+    /// include cached system history, startup backfill, and the live feed.</summary>
     internal IReadOnlyDictionary<long, int> HourKillCounts()
     {
         if (_cachedHourKills is not null && _cachedHourKillsRevision == _hourKillsRevision)
         {
             return _cachedHourKills;
         }
-        _cachedHourKills = _hourKills.Values.GroupBy(x => x.System).ToDictionary(g => g.Key, g => g.Count());
+        var counts = _hourKills.Values.GroupBy(x => x.System).ToDictionary(g => g.Key, g => g.Count());
+        foreach (var systemId in _systemKillHistoryUntil.Keys) counts.TryAdd(systemId, 0);
+        _cachedHourKills = counts;
         _cachedHourKillsRevision = _hourKillsRevision;
         return _cachedHourKills;
     }
     private async Task AddKill(JsonElement root, DateTime cutoff, CancellationToken ct, DateTime? earliestKill = null)
     {
-        var mail = Get(root, "killmail");
+        // R2Z2 wraps the ESI killmail in "esi"; metadata such as "zkb" stays on the root.
+        var mail = Get(root, "esi");
+        if (mail.ValueKind != JsonValueKind.Object) mail = Get(root, "killmail");
         if (mail.ValueKind != JsonValueKind.Object) mail = root;
         var id = Long(mail, "killmail_id");
         if (id <= 0) id = Long(root, "killmail_id");
         var system = Int(mail, "solar_system_id");
         if (id <= 0 || system <= 0 || !DateTimeOffset.TryParse(Text(mail, "killmail_time"), out var time)) return;
         if (earliestKill is DateTime earliest && time.UtcDateTime < earliest) return;
-        // The hour window feeds the heading's "1hr zkill" count, so it is recorded before the fifteen-minute
-        // ring cutoff below rejects the mail; anything older than an hour belongs to neither window.
+        // The hour window feeds the heading's "1hr zkill" count, so it is recorded before the recent
+        // detail cutoff below rejects the mail; anything older than an hour belongs to neither window.
         if (time.UtcDateTime >= DateTime.UtcNow.AddMinutes(-60) && !_hourKills.ContainsKey(id))
         {
             _hourKills[id] = (system, time);

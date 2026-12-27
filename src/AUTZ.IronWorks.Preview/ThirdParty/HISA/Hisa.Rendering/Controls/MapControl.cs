@@ -420,6 +420,7 @@ public sealed partial class MapControl : Control
     private double _zoom = 1.0;
     private Point _lastPointerPosition;
     private long? _hoveredNodeId;
+    public long? HoveredNodeId => _hoveredNodeId;
     private int? _hoveredRegionId;
     private int? _selectedRegionId;
     private long? _searchHighlightedNodeId;

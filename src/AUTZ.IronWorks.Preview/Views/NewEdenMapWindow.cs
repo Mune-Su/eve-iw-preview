@@ -107,7 +107,7 @@ internal sealed class NewEdenMapWindow : Window
         try
         {
             MapReportFeed.SetSelfCharacters(_characters.Keys);   // blue = my own corp and alliance
-            var reports = await _killFeed.KillsAsync(ct);
+            var reports = await _killFeed.KillsAsync(ct, mapBackfill: true, historySystemId: _map.HoveredNodeId);
             if (!ct.IsCancellationRequested && _showKills.IsChecked == true)
             {
                 // KillsAsync and HourKillCounts return the same dictionary instance until the feed

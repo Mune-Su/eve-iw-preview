@@ -279,7 +279,7 @@ public sealed partial class MapControl
         var securityText = InfoBoxShowSecurityStatus && node.Security is { } security
             ? RoundSecurityForDisplay(security).ToString("0.0", CultureInfo.InvariantCulture) : null;
         // The last-hour zKillboard count sits at the heading's right edge; it vanishes when no feed is attached.
-        var hourKills = ZkillHourCountsByNodeId is { } hourCounts ? hourCounts.GetValueOrDefault(node.Id) : (int?)null;
+        var hourKills = ZkillHourCountsByNodeId is { } hourCounts && hourCounts.TryGetValue(node.Id, out var count) ? count : (int?)null;
         var sovOwner = SovOwnersByNodeId?.TryGetValue(node.Id, out var owner) == true ? owner : null;
         AddSystemHeading(node, securityText, sovOwner, hourKills);
         if (!reduced)

@@ -1,5 +1,9 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.41
+- Fixed zKillboard killmail parsing for the live feed and startup backfill.
+- The map skull counts the last 60 minutes for the hovered system, combining history and live kills without duplicates.
+- Individual zKillboard reports and rings use the same 10-minute window as map intel. Intel Scanner is unchanged.
 ## v0.20.40
 - The map checks zKillboard for kills from up to 15 minutes before opening.
 - Exact-case lowercase pilot names are recognised in structured sightings.
