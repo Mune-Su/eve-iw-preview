@@ -11,7 +11,7 @@ internal static class IntelPilotLookup
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(10) };
     private static readonly SemaphoreSlim Gate = new(1);
     // No category from the legacy ID cache is trusted. Only exact pilot matches are stored here.
-    private static readonly ConcurrentDictionary<string, int> Ids = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ConcurrentDictionary<string, int> Ids = new(StringComparer.Ordinal);
     private static readonly Queue<string> CacheOrder = new();
 
     static IntelPilotLookup() => Http.DefaultRequestHeaders.UserAgent.ParseAdd("EVE-IW-Preview (https://github.com/Mune-Su)");
@@ -22,7 +22,7 @@ internal static class IntelPilotLookup
     internal static async Task<bool> PrepareAsync(IEnumerable<IntelSyntax> reports, CancellationToken ct = default)
     {
         var names = reports.SelectMany(r => r.PilotCandidates).Select(s => s.Name!)
-            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            .Distinct(StringComparer.Ordinal).ToArray();
         if (names.Length == 0) return true;
         await Gate.WaitAsync(ct).ConfigureAwait(false);
         try
@@ -35,7 +35,7 @@ internal static class IntelPilotLookup
                 response.EnsureSuccessStatusCode();
                 using var stream = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
                 using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct).ConfigureAwait(false);
-                var matches = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+                var matches = new Dictionary<string, int>(StringComparer.Ordinal);
                 if (doc.RootElement.TryGetProperty("characters", out var chars) && chars.ValueKind == JsonValueKind.Array)
                     foreach (var character in chars.EnumerateArray())
                         if (character.TryGetProperty("name", out var name) && name.GetString() is { Length: > 0 } exact &&

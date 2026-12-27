@@ -30,7 +30,6 @@ public sealed partial class MapControl
         public IReadOnlyList<IntelMapHoverReport> Intel = null!;
         public (string Icon, int Count)[] Classes = null!;
         public FormattedText[] Labels = null!;
-        public FormattedText?[] NvSlots = null!;
         public double Width;
         public int LastFrame;
     }
@@ -252,9 +251,7 @@ public sealed partial class MapControl
         Point On(double r, double angle) => new(point.X + Math.Cos(angle) * r, point.Y + Math.Sin(angle) * r);
     }
 
-    /// <summary>One chip per intel system: a bracket icon per named hull class with how many
-    /// reports named it, or "N× NV" (no vision) with the distinct hostile-pilot count when no
-    /// hull was called out.</summary>
+    /// <summary>One chip per intel system with counts and bracket icons for named hull classes.</summary>
     private void DrawShipChip(DrawingContext context, Rect viewport, (Point Point, IReadOnlyList<IntelMapHoverReport> Intel, double OuterRadius, long Id) chip)
     {
         var (point, intel, outerRadius, id) = chip;
@@ -267,8 +264,6 @@ public sealed partial class MapControl
         const double textGap = 2;
         var classes = layout.Classes;
         var labels = layout.Labels;
-        var nvSlots = layout.NvSlots;
-        double SlotWidth(int i) => nvSlots[i]?.Width ?? iconSize;
         double width = layout.Width;
         double height = iconSize + pad;
         // Anchor outside the outermost halo so the box never sits on a white NPC ring,
@@ -286,9 +281,8 @@ public sealed partial class MapControl
         {
             context.DrawText(labels[i], new Point(x, top + (height - labels[i].Height) / 2));
             x += labels[i].Width + textGap;
-            if (nvSlots[i] is { } nv) context.DrawText(nv, new Point(x, top + (height - nv.Height) / 2));
-            else DrawIntelIcon(context, classes[i].Icon, new Point(x, top + (height - iconSize) / 2), iconSize);
-            x += SlotWidth(i) + (i < classes.Length - 1 ? classGap : 0);
+            DrawIntelIcon(context, classes[i].Icon, new Point(x, top + (height - iconSize) / 2), iconSize);
+            x += iconSize + (i < classes.Length - 1 ? classGap : 0);
         }
         _reportMarkerHits.Add((box, id, false));
     }
@@ -316,28 +310,15 @@ public sealed partial class MapControl
             .OrderByDescending(x => x.Count)
             .Take(5)
             .ToArray();
-        if (classes.Length == 0)
-        {
-            // An intel line often carries only pilot names. Distinct names, not mentions, so three
-            // reports of the same pilot still read 1x; the reporter is already excluded upstream.
-            int pilots = intel.SelectMany(r => r.Hostiles).Select(h => h.Name)
-                .Distinct(StringComparer.OrdinalIgnoreCase).Count();
-            classes = pilots > 0 ? [("nv", pilots)] : [];          // no hull was named: say NV (no vision) instead of an icon
-        }
-
         const double iconSize = 18;
         const double pad = 4;
         const double classGap = 7;
         const double textGap = 2;
         var labels = classes.Select(c => MapTypography.Create($"{c.Count}×", MapTypography.LabelSize, OverlayTextBrush)).ToArray();
-        // The NV slot is text, so it is measured; hull slots keep the fixed icon box.
-        var nvSlots = classes.Select(c => c.Icon == "nv"
-            ? MapTypography.Create("NV", MapTypography.LabelSize, OverlayTextBrush, FontWeight.SemiBold)
-            : null).ToArray();
         double width = pad * 2;
         for (int i = 0; i < classes.Length; i++)
         {
-            width += labels[i].Width + textGap + (nvSlots[i]?.Width ?? iconSize);
+            width += labels[i].Width + textGap + iconSize;
             if (i < classes.Length - 1) width += classGap;
         }
 
@@ -346,7 +327,6 @@ public sealed partial class MapControl
             Intel = intel,
             Classes = classes,
             Labels = labels,
-            NvSlots = nvSlots,
             Width = width,
             LastFrame = _shipChipFrame
         };

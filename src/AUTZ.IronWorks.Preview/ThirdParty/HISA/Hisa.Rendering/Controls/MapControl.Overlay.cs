@@ -230,8 +230,7 @@ public sealed partial class MapControl
         }
 
         // Two lean columns: pilots on the left, ships on the right - ships are never paired to pilots.
-        // No ships at all collapses the right column to one muted "NV" (no vision); no pilots promotes
-        // the ships into the left column instead of leaving an empty column of NVs.
+        // Leave missing hulls blank. Only the parsed report can say no visual.
         void AddPersonShipColumns(IReadOnlyList<(string Text, string? Url)> people,
             IReadOnlyList<(string Text, string? Url)> ships, bool loss = false)
         {
@@ -241,10 +240,6 @@ public sealed partial class MapControl
             {
                 left = right;
                 right = [];
-            }
-            else if (right.Count == 0 && left.Count > 0)
-            {
-                right = [("NV", null)];
             }
             if (left.Count == 0) return;
             var rowCount = Math.Max(left.Count, right.Count);
@@ -259,7 +254,6 @@ public sealed partial class MapControl
                 {
                     var row = new MapOverlayRow();
                     var rightText = rightItem is { } ship ? Text(ship.Text, width,
-                        muted: string.Equals(ship.Text, "NV", StringComparison.Ordinal),
                         weight: FontWeight.Medium, lines: 1) : null;
                     var inset = loss ? 5 : 0;
                     var leftBudget = Math.Max(40, width - inset - (rightText?.Width ?? 0)

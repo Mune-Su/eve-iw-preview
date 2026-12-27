@@ -255,7 +255,6 @@ internal sealed class MapReportFeed
             if (!active.TryGetValue(nodeId, out var reports) || reports.All(r => r.Syntax.IsClear))
                 active[nodeId] = reports = new();
             reports.Add(row);
-            if (reports.Count > 8) reports.RemoveAt(0);
         }
         bool lookupFailed = !await IntelPilotLookup.PrepareAsync(active.Values.SelectMany(r => r)
             .OrderByDescending(r => r.Time).Select(r => r.Syntax), ct);
@@ -277,6 +276,7 @@ internal sealed class MapReportFeed
                     {
                         Name = syntax.Body[s.Start..s.End], CharacterId = s.Id
                     }).ToList();
+                if (!syntax.HasMapContent(pilots.Count, ships.Count)) continue;
                 items.Add(new()
                 {
                     ReportId = $"intel:{row.Serial}", TimestampUtc = row.Time.ToUniversalTime(),
@@ -284,8 +284,9 @@ internal sealed class MapReportFeed
                     IsClear = syntax.IsClear, HiddenHostileCount = syntax.ExtraCount, StatusText = syntax.StatusText,
                     Ships = ships, Hostiles = pilots, HostileCount = pilots.Count
                 });
+                if (items.Count == 8) break;
             }
-            result[system] = items;
+            if (items.Count > 0) result[system] = items;
         }
 
         // Only the newest mention of a reported pilot survives: pilot X seen in system A and then in system B

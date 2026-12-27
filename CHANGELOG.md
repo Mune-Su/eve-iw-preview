@@ -1,5 +1,9 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
+## v0.20.39
+- Intel Scanner preserves the full message; the map shows verified pilots, ships, resolved gates and supported report details only.
+- Pilot links require exact capitalisation, and gate-only chatter does not create a sighting.
+- Removed inferred NV from map hover cards and ship badges.
 ## v0.20.38
 - Fixed: Intel Scanner shows the feed again instead of opening to a black screen.
 ## v0.20.37

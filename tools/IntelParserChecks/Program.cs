@@ -2,12 +2,14 @@ using AUTZ.IronWorks.Preview.Services;
 
 // From the repo root: dotnet run --project tools/IntelParserChecks
 // The checks use the production parser with deterministic universe, hull and pilot fixtures.
-var ids = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+var ids = new Dictionary<string, int>(StringComparer.Ordinal)
 {
     ["Connorrr"] = 1, ["DANGERUS4U DEAD"] = 2, ["DANGERUS4U"] = 3,
     ["Blackshadow007"] = 4, ["Eli Chameleo"] = 5, ["Alexsale"] = 6,
     ["Mike 187"] = 7, ["F-E-L-I-C-I-A"] = 8, ["3100"] = 9, ["follow"] = 10,
-    ["bubble"] = 11, ["Kill"] = 12, ["Alexsale Connorrr"] = 13, ["88A"] = 14
+    ["bubble"] = 11, ["Kill"] = 12, ["Alexsale Connorrr"] = 13, ["88A"] = 14, ["Drauger"] = 15, ["Raiden Rattlehead"] = 16, ["vaga"] = 17, ["male"] = 18, ["msh"] = 19,
+    ["gang"] = 20, ["just filamented out"] = 21, ["low sec"] = 22, ["outrider"] = 23, ["think"] = 24,
+    ["Millen Oriki"] = 25
 };
 static void Check(bool ok, string message)
 {
@@ -77,4 +79,29 @@ Check(Text(Parse("Kill: Alexsale (Stabber)"), IntelKind.Pilot).SequenceEqual(new
       Text(Parse("Kill: Alexsale (Stabber)"), IntelKind.Ship).Length == 0, "Plain kill text did not link only the pilot");
 Check(Text(Parse($"Kill: Alexsale (Stabber) {killUrl}"), IntelKind.Url).SequenceEqual(new[] { killUrl }), "Explicit killmail URL lost");
 Check(Text(Parse("Q-3HS5 Kill"), IntelKind.Pilot).SequenceEqual(new[] { "Kill" }), "Pilot named Kill was treated as kill text");
+var lowercase = Parse("88A-RA Raiden Rattlehead drauger");
+Check(Text(lowercase, IntelKind.Pilot).SequenceEqual(new[] { "Raiden Rattlehead" }),
+    "Lowercase drauger was incorrectly linked to Drauger");
+Check(Text(Parse("88A-RA Drauger"), IntelKind.Pilot).SequenceEqual(new[] { "Drauger" }),
+    "The exact-case Drauger pilot name did not link");
+Check(Text(Parse("88A-RA raiden Rattlehead"), IntelKind.Pilot).Length == 0,
+    "A partial case mismatch in a multi-word pilot name was accepted");
+var gateProse = Parse("78-0R6 vaga male on msh gate");
+Check(gateProse.Syntax.System?.Name == "78-0R6" && !gateProse.Syntax.HasMapContent(0, 0),
+    "Gate-only prose became a map sighting");
+Check(gateProse.Spans.Any(s => s.Kind == IntelKind.Gate && s.Name == "MSHD-4") &&
+    Text(gateProse, IntelKind.Pilot).Length == 0, "Gate mention misclassified or prose linked as pilots");
+Check(Text(Parse("78-0R6 gang just filamented out low sec outrider i think"), IntelKind.Pilot).Length == 0,
+    "Ordinary lowercase words became pilot links despite exact lookup fixtures");
+var confirmed = Parse("Millen Oriki 78-0R6");
+Check(Text(confirmed, IntelKind.Pilot).SequenceEqual(new[] { "Millen Oriki" }) &&
+    confirmed.Syntax.HasMapContent(1, 0), "Confirmed pilot-only reports must remain on the map");
+Check(gate.Syntax.HasMapContent(0, 0), "An explicitly reported gate bubble must remain on the map");
+Check(Text(Parse("88A-RA Alexsale  Connorrr"), IntelKind.Pilot).SequenceEqual(new[] { "Alexsale", "Connorrr" }),
+    "Separate dragged pilot names were combined across a whitespace boundary");
+var chatterWithPilot = Parse("78-0R6 Millen Oriki nv 3100 m/s");
+Check(chatterWithPilot.Syntax.StatusText.Length == 0 && chatterWithPilot.Syntax.HasMapContent(1, 0),
+    "Feed-only commentary entered the map or removed a confirmed sighting");
+Check(!Parse("78-0R6 no visual").Syntax.HasMapContent(0, 0), "An NV-only line created a map entry");
+Check(Parse("78-0R6 clr").Syntax.IsClear, "Clear stopped updating map state");
 Console.WriteLine("Intel parser regression checks passed.");

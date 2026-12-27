@@ -14,8 +14,14 @@ internal sealed record IntelSyntax(string Body, string Sender, UniverseSystem? S
     IReadOnlyList<IntelSpan> Spans, IReadOnlyList<IntelSpan> PilotCandidates,
     bool IsClear, bool IsQuestion, int ExtraCount, string StatusText)
 {
-    public bool HasSighting => PilotCandidates.Count > 0 || ExtraCount > 0 || StatusText.Length > 0 ||
+    public bool HasMapCondition => Spans.Any(s => s.Kind == IntelKind.Bubble);
+
+    public bool HasSighting => PilotCandidates.Count > 0 || ExtraCount > 0 || HasMapCondition ||
         Spans.Any(s => s.Kind == IntelKind.Ship);
+
+    // A system or gate reference locates a report but isn't evidence of a sighting by itself.
+    public bool HasMapContent(int pilotCount, int shipCount) => IsClear || pilotCount > 0 ||
+        shipCount > 0 || ExtraCount > 0 || HasMapCondition;
 }
 
 internal static class IntelParser
@@ -33,7 +39,9 @@ internal static class IntelParser
     private static readonly Regex FullCode = new(@"^[a-z0-9]+-[a-z0-9-]+$", IgnoreCase);
     private static readonly Lazy<ILookup<string, UniverseSystem>> CodePrefixes = new(() =>
         UniverseData.SystemsByName.Values.Where(s => FullCode.IsMatch(s.Name))
-            .ToLookup(s => s.Name.Split('-')[0], StringComparer.OrdinalIgnoreCase));
+            .SelectMany(s => Enumerable.Range(3, Math.Max(0, s.Name.Length - 3))
+                .Select(length => (Prefix: s.Name[..length], System: s)))
+            .ToLookup(pair => pair.Prefix, pair => pair.System, StringComparer.OrdinalIgnoreCase));
     private static readonly HashSet<string> StopWords = new(StringComparer.OrdinalIgnoreCase)
     {
         "a", "an", "i", "the", "and", "or", "is", "in", "at", "it", "on", "to", "of", "off", "as", "per", "up",
@@ -61,7 +69,6 @@ internal static class IntelParser
     {
         var spans = new List<IntelSpan>();
         bool Free(int start, int end) => spans.All(s => s.Start >= end || s.End <= start);
-        string Slice(IntelSpan s) => body.Substring(s.Start, s.Length);
         void Add(Match m, IntelKind kind, int count = 0, string? name = null)
         {
             if (Free(m.Index, m.Index + m.Length)) spans.Add(new(m.Index, m.Length, kind, Name: name, Count: count));
@@ -105,7 +112,7 @@ internal static class IntelParser
             else if (CodePrefix.IsMatch(word.Value) || (gate.Success && word.Length >= 3 && word.Value.All(char.IsLetterOrDigit)))
             {
                 var matches = CodePrefixes.Value[word.Value].ToArray();
-                if (matches.Length > 0) shortNames.Add((word, matches, gate));
+                if (matches.Length > 0 || gate.Success) shortNames.Add((word, matches, gate));
             }
         }
         var primary = mentions.FirstOrDefault(m => !m.Gate.Success).System;
@@ -119,8 +126,11 @@ internal static class IntelParser
             var viable = gate.Success && primary is not null
                 ? matches.Where(s => primary.Gates.Any(g => UniverseData.Gates.TryGetValue(g, out int to) && to == s.Id)).ToArray()
                 : matches;
+            // A unique named destination can be a reference to a remote gate. Do not infer
+            // adjacency or a second reported location from the fact it was mentioned.
+            if (gate.Success && viable.Length == 0 && matches.Length == 1) viable = matches;
             if (viable.Length == 1) mentions.Add((word, viable[0], gate));
-            else spans.Add(new(word.Index, word.Length, IntelKind.Status)); // ambiguous system shorthand is never a pilot
+            else spans.Add(new(word.Index, word.Length, IntelKind.Status)); // unresolved gate shorthand is never a pilot
         }
         foreach (var (word, system, gate) in mentions)
         {
@@ -164,6 +174,11 @@ internal static class IntelParser
                 var parts = span.Name!.Split(' ');
                 if (span.Name.Length is < 3 or > 37 || parts.Any(w => StopWords.Contains(w) || w.Contains('.')) ||
                     !span.Name.Any(char.IsLetter)) continue;
+                // Exact ESI casing alone does not distinguish ordinary lowercase words from pilots.
+                // For unstructured text require name-like casing before doing a pilot lookup.
+                // Explicit kill text has its own anchored pilot field above.
+                if (parts.Any(word => word.FirstOrDefault(char.IsLetter) is var letter &&
+                    letter != '\0' && char.IsLower(letter))) continue;
                 // "2x" is report syntax even if that exact character name exists.
                 if (parts.Any(w => Regex.IsMatch(w, @"^\d+[xX]$"))) continue;
                 candidatesForLookup.Add(span);
@@ -174,8 +189,7 @@ internal static class IntelParser
         var statusText = string.Join(" \u00b7 ", ordered.Select(s => s.Kind switch
         {
             IntelKind.Gate => s.Name + " Gate",
-            IntelKind.Bubble => Slice(s),
-            IntelKind.Status => s.Name,
+            IntelKind.Bubble => "bubble",
             _ => null
         }).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase));
         var withoutSystems = body.ToCharArray();
@@ -193,8 +207,12 @@ internal static class IntelParser
     {
         for (int end = start; end < words.Length && end < start + 4; end++)
         {
-            if (end > start && !body[(words[end - 1].Index + words[end - 1].Length)..words[end].Index].All(char.IsWhiteSpace))
-                yield break;
+            if (end > start)
+            {
+                int gapStart = words[end - 1].Index + words[end - 1].Length;
+                // Extra spaces around dragged entities are a boundary, not proof of identity.
+                if (words[end].Index - gapStart != 1 || body[gapStart] != ' ') yield break;
+            }
             int first = words[start].Index;
             int length = words[end].Index + words[end].Length - first;
             yield return new(first, length, IntelKind.Pilot, Name: NormalizeName(body.Substring(first, length)));
