@@ -26,6 +26,17 @@ internal sealed class MapReportFeed
     /// <summary>Kills seen in the last hour, kept apart from the fifteen-minute ring window so the hover
     /// card's heading can show a "1hr zkill" count. Keyed by killmail id so a mail counts once.</summary>
     private readonly Dictionary<long, (long System, DateTimeOffset Time)> _hourKills = new();
+    private long _killsRevision;
+    private long _hourKillsRevision;
+    private IReadOnlyDictionary<long, IReadOnlyList<IntelMapHoverKillmail>>? _cachedKills;
+    private long _cachedKillsRevision = -1;
+    private IReadOnlyDictionary<long, int>? _cachedHourKills;
+    private long _cachedHourKillsRevision = -1;
+    private IReadOnlyDictionary<long, IReadOnlyList<IntelMapHoverReport>>? _intelCache;
+    private int _intelCacheRowCount;
+    private long _intelCacheFirstSerial;
+    private long _intelCacheLastSerial;
+    private DateTime _intelCacheValidUntil;
     private long _sequence;
     private DateTimeOffset _nextKillRequest;
     private static readonly Regex Token = new(@"[\p{L}\p{N}][\p{L}\p{N}'._-]*", RegexOptions.Compiled);
@@ -220,11 +231,27 @@ internal sealed class MapReportFeed
     public async Task<IReadOnlyDictionary<long, IReadOnlyList<IntelMapHoverReport>>> IntelAsync(IntelLogRow[] rows, CancellationToken ct)
     {
         // Intel rings last ten minutes in total: red for the first five, white for the next five (see MapControl).
-        var cutoff = DateTime.UtcNow.AddMinutes(-10);
+        var utcNow = DateTime.UtcNow;
+        var cutoff = utcNow.AddMinutes(-10);
+        int rowCount = rows.Length;
+        long firstSerial = rowCount > 0 ? rows[0].Serial : 0;
+        long lastSerial = rowCount > 0 ? rows[rowCount - 1].Serial : 0;
+        if (_intelCache is not null &&
+            _intelCacheRowCount == rowCount &&
+            _intelCacheFirstSerial == firstSerial &&
+            _intelCacheLastSerial == lastSerial &&
+            utcNow < _intelCacheValidUntil)
+        {
+            return _intelCache;
+        }
+
         var active = new Dictionary<long, List<(IntelLogRow Row, string Body, bool Clear)>>();
         long? lastSystem = null;
+        DateTime nextExpiry = DateTime.MaxValue;
         foreach (var row in rows.Where(r => r.Time.ToUniversalTime() >= cutoff).OrderBy(r => r.Time).ThenBy(r => r.Serial))
         {
+            var rowExpiry = row.Time.ToUniversalTime().AddMinutes(10);
+            if (rowExpiry < nextExpiry) nextExpiry = rowExpiry;
             var body = Regex.Replace(IntelWindow.Body(row.Line), @"https?://\S+", " ", RegexOptions.IgnoreCase);
             var tokens = Token.Matches(body).Cast<Match>().ToArray();
             var system = tokens.FirstOrDefault(t => UniverseData.SystemsByName.ContainsKey(t.Value));
@@ -260,6 +287,7 @@ internal sealed class MapReportFeed
         var candidates = active.Values.SelectMany(x => x).OrderByDescending(x => x.Row.Time)
             .SelectMany(x => IntelWindow.Candidates(x.Body).Concat(Token.Matches(x.Body).Cast<Match>().Select(t => t.Value)))
             .Distinct(StringComparer.OrdinalIgnoreCase).Where(x => !_lookedUp.Contains(x)).Take(100).ToArray();
+        bool lookupFailed = false;
         if (candidates.Length > 0)
         {
             try
@@ -274,7 +302,7 @@ internal sealed class MapReportFeed
                                 map[name] = Int(v, "id");
                 foreach (var name in candidates) _lookedUp.Add(name);
             }
-            catch (HttpRequestException) { }
+            catch (HttpRequestException) { lookupFailed = true; }
         }
         var result = new Dictionary<long, IReadOnlyList<IntelMapHoverReport>>();
         foreach (var (system, reports) in active)
@@ -399,15 +427,33 @@ internal sealed class MapReportFeed
             }
             else result[system] = kept;
         }
+        if (!lookupFailed)
+        {
+            _intelCache = result;
+            _intelCacheRowCount = rowCount;
+            _intelCacheFirstSerial = firstSerial;
+            _intelCacheLastSerial = lastSerial;
+            _intelCacheValidUntil = nextExpiry;
+        }
         return result;
     }
     public async Task<IReadOnlyDictionary<long, IReadOnlyList<IntelMapHoverKillmail>>> KillsAsync(CancellationToken ct)
     {
         await RefreshStandingsAsync(ct);
         var cutoff = DateTime.UtcNow.AddMinutes(-15);
-        foreach (var id in _kills.Where(x => x.Value.Report.TimestampUtc < cutoff).Select(x => x.Key).ToArray()) _kills.Remove(id);
+        var expiredKills = _kills.Where(x => x.Value.Report.TimestampUtc < cutoff).Select(x => x.Key).ToArray();
+        if (expiredKills.Length > 0)
+        {
+            foreach (var id in expiredKills) _kills.Remove(id);
+            _killsRevision++;
+        }
         var hourCutoff = DateTime.UtcNow.AddMinutes(-60);
-        foreach (var id in _hourKills.Where(x => x.Value.Time.UtcDateTime < hourCutoff).Select(x => x.Key).ToArray()) _hourKills.Remove(id);
+        var expiredHourKills = _hourKills.Where(x => x.Value.Time.UtcDateTime < hourCutoff).Select(x => x.Key).ToArray();
+        if (expiredHourKills.Length > 0)
+        {
+            foreach (var id in expiredHourKills) _hourKills.Remove(id);
+            _hourKillsRevision++;
+        }
         if (DateTimeOffset.UtcNow >= _nextKillRequest)
         {
             _nextKillRequest = DateTimeOffset.UtcNow.AddSeconds(6);
@@ -442,14 +488,28 @@ internal sealed class MapReportFeed
             }
             catch (HttpRequestException) { _nextKillRequest = DateTimeOffset.UtcNow.AddSeconds(30); }
         }
-        return _kills.Values.GroupBy(x => x.System).ToDictionary(g => g.Key,
+        if (_cachedKills is not null && _cachedKillsRevision == _killsRevision)
+        {
+            return _cachedKills;
+        }
+        _cachedKills = _kills.Values.GroupBy(x => x.System).ToDictionary(g => g.Key,
             g => (IReadOnlyList<IntelMapHoverKillmail>)g.Select(x => x.Report).OrderByDescending(x => x.TimestampUtc).Take(8).ToArray());
+        _cachedKillsRevision = _killsRevision;
+        return _cachedKills;
     }
 
     /// <summary>Killmails per system over the last hour, for the hover card's "1hr zkill" heading. Counts
     /// accumulate from feed start, so the first hour after opening the map can read lower than a full one.</summary>
-    internal IReadOnlyDictionary<long, int> HourKillCounts() =>
-        _hourKills.Values.GroupBy(x => x.System).ToDictionary(g => g.Key, g => g.Count());
+    internal IReadOnlyDictionary<long, int> HourKillCounts()
+    {
+        if (_cachedHourKills is not null && _cachedHourKillsRevision == _hourKillsRevision)
+        {
+            return _cachedHourKills;
+        }
+        _cachedHourKills = _hourKills.Values.GroupBy(x => x.System).ToDictionary(g => g.Key, g => g.Count());
+        _cachedHourKillsRevision = _hourKillsRevision;
+        return _cachedHourKills;
+    }
     private async Task AddKill(JsonElement root, DateTime cutoff, CancellationToken ct)
     {
         var mail = Get(root, "killmail");
@@ -460,7 +520,11 @@ internal sealed class MapReportFeed
         if (id <= 0 || system <= 0 || !DateTimeOffset.TryParse(Text(mail, "killmail_time"), out var time)) return;
         // The hour window feeds the heading's "1hr zkill" count, so it is recorded before the fifteen-minute
         // ring cutoff below rejects the mail; anything older than an hour belongs to neither window.
-        if (time.UtcDateTime >= DateTime.UtcNow.AddMinutes(-60)) _hourKills[id] = (system, time);
+        if (time.UtcDateTime >= DateTime.UtcNow.AddMinutes(-60) && !_hourKills.ContainsKey(id))
+        {
+            _hourKills[id] = (system, time);
+            _hourKillsRevision++;
+        }
         if (_kills.ContainsKey(id) || time.UtcDateTime < cutoff) return;
         var victim = Get(mail, "victim");
         var attackers = Get(mail, "attackers") is { ValueKind: JsonValueKind.Array } a ? a.EnumerateArray().ToArray() : [];
@@ -503,5 +567,6 @@ internal sealed class MapReportFeed
             IsPlayerFinalBlow = attackers.Any(x => Flag(x, "final_blow") && Int(x, "character_id") > 0),
             IsBlueKill = blue,
             Attackers = identities, AttackerCount = attackers.Length, HiddenAttackerCount = attackers.Length - identities.Count, IskLostLabel = "" });
+        _killsRevision++;
     }
 }

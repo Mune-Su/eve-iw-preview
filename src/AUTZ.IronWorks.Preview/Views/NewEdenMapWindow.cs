@@ -89,7 +89,11 @@ internal sealed class NewEdenMapWindow : Window
             var settings = _manager?.Settings ?? (_fallbackReportSettings ??= ProfileStore.LoadActive().Settings);
             var rows = IntelLogFeed.For(settings).Read().ToArray();
             var reports = await _intelFeed.IntelAsync(rows, ct);
-            if (!ct.IsCancellationRequested && _showIntel.IsChecked == true) _map.IntelRecentReportsByNodeId = reports;
+            if (!ct.IsCancellationRequested && _showIntel.IsChecked == true &&
+                !ReferenceEquals(_map.IntelRecentReportsByNodeId, reports))
+            {
+                _map.IntelRecentReportsByNodeId = reports;
+            }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex) { Log.Debug("MAP", "Intel reports: " + ex.Message); }
@@ -106,9 +110,14 @@ internal sealed class NewEdenMapWindow : Window
             var reports = await _killFeed.KillsAsync(ct);
             if (!ct.IsCancellationRequested && _showKills.IsChecked == true)
             {
-                _map.ZkillRecentReportsByNodeId = reports;
+                // KillsAsync and HourKillCounts return the same dictionary instance until the feed
+                // content actually changes, so idle ticks no longer re-render the map.
+                if (!ReferenceEquals(_map.ZkillRecentReportsByNodeId, reports))
+                    _map.ZkillRecentReportsByNodeId = reports;
                 // Feeds the heading's "1hr zkill = N" count alongside the fifteen-minute rings.
-                _map.ZkillHourCountsByNodeId = _killFeed.HourKillCounts();
+                var hourCounts = _killFeed.HourKillCounts();
+                if (!ReferenceEquals(_map.ZkillHourCountsByNodeId, hourCounts))
+                    _map.ZkillHourCountsByNodeId = hourCounts;
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
@@ -740,7 +749,9 @@ internal sealed class NewEdenMapWindow : Window
         if (current <= 0) return;
         double factor = target / current;
         if (Math.Abs(factor - 1.0) > 1e-6) _map.ZoomBy(factor);
-        _zoomText.Text = FormatZoom(_map.GetIntelZoomPercent());
+        double value = _map.GetIntelZoomPercent();
+        _lastZoomBarValue = value;
+        _zoomText.Text = FormatZoom(value);
     }
 
     /// <summary>Reads the real zoom back into the slider, unless the user is dragging it right now.</summary>
@@ -748,11 +759,15 @@ internal sealed class NewEdenMapWindow : Window
     {
         if (_zoomDragging) return;
         double value = _map.GetIntelZoomPercent();
+        if (value.Equals(_lastZoomBarValue)) return;
+        _lastZoomBarValue = value;
         _syncingZoom = true;
         _zoomSlider.Value = value;
         _syncingZoom = false;
         _zoomText.Text = FormatZoom(value);
     }
+
+    private double _lastZoomBarValue = double.NaN;
 
     private static string FormatZoom(double zoom) => $"{zoom:0}%";
 }

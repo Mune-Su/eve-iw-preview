@@ -32,6 +32,10 @@ public sealed partial class MapControl
     private sealed record OverlayScrollBar(long NodeId, string? ReportId, Rect Track, Rect Thumb, double Maximum);
     private sealed record OverlayDrag(OverlayScrollBar Bar, Point Start, double StartOffset);
     private sealed record MessageHit(long NodeId, string ReportId, Rect Bounds, double Maximum);
+    private static readonly IPen OverlayConnectorPen = new Pen(OverlayMutedBrush, 0.8);
+    private static readonly IBrush OverlayMarqueeTrackBrush = new SolidColorBrush(Color.Parse("#39465A"));
+    private static readonly IPen OverlayCloseMutedPen = new Pen(OverlayMutedBrush, 1.2);
+    private static readonly IPen OverlayCloseHotPen = new Pen(OverlayTextBrush, 1.2);
     private readonly MapReportPopupController _reportPopups = new();
     private readonly DispatcherTimer _reportOverlayTimer = new() { Interval = TimeSpan.FromMilliseconds(40) };
     private readonly DispatcherTimer _reportAgeTimer = new() { Interval = TimeSpan.FromSeconds(1) };
@@ -89,10 +93,11 @@ public sealed partial class MapControl
 
     private void UpdateReportOverlayTimer()
     {
-        if (_isAttachedToVisualTree && _nodeOverlayViews.Any(v => v.Layout.Reports.Count > 0))
+        var visible = IsAnimationSurfaceVisible();
+        if (visible && _nodeOverlayViews.Any(v => v.Layout.Reports.Count > 0))
             _reportAgeTimer.Start();
         else _reportAgeTimer.Stop();
-        if (_isAttachedToVisualTree && !SuspendAnimations && (_reportPopups.Active.Count > 0 || _hasVisibleMarquee))
+        if (visible && !SuspendAnimations && (_reportPopups.Active.Count > 0 || _hasVisibleMarquee))
             _reportOverlayTimer.Start();
         else _reportOverlayTimer.Stop();
     }
@@ -192,6 +197,27 @@ public sealed partial class MapControl
         _hasVisibleMarquee = false;
         _overlayScrollBars.Clear();
         _messageHits.Clear();
+        if (SelectedNodeId is null && _hoveredNodeId is null && _reportPopups.Active.Count == 0)
+        {
+            // Common idle frame: nothing to lay out. Drop any card state left from a dismissed card
+            // without building the per-frame lists and LINQ pipelines below.
+            if (_nodeOverlayScroll.Count > 0 || _openOverlayWidths.Count > 0 || _automaticOverlayWidths.Count > 0 || _lastOverlayLayouts.Count > 0 || _overlayAnchors.Count > 0)
+            {
+                _nodeOverlayScroll.Clear();
+                _openOverlayWidths.Clear();
+                _automaticOverlayWidths.Clear();
+                _lastOverlayLayouts.Clear();
+                _overlayAnchors.Clear();
+            }
+            if (_messageScroll.Count > 0 || _messageLastFrame.Count > 0)
+            {
+                _messageScroll.Clear();
+                _messageLastFrame.Clear();
+            }
+            _reportPopups.SetHovered(null);
+            UpdateReportOverlayTimer();
+            return;
+        }
         var manualSpecs = new List<(MapNode Node, Point Anchor, MapOverlayLayout Layout)>();
         foreach (var id in new[] { SelectedNodeId, _hoveredNodeId }.Where(id => id is not null).Distinct())
         {
@@ -242,7 +268,7 @@ public sealed partial class MapControl
         }
         // Connectors sit below every card; drawing and hit regions share the paint order.
         foreach (var entry in placed.Where(p => !manual.Any(m => m.Node.Id == p.Node.Id)))
-            context.DrawLine(new Pen(OverlayMutedBrush, 0.8), entry.Anchor,
+            context.DrawLine(OverlayConnectorPen, entry.Anchor,
                 new Point(Math.Clamp(entry.Anchor.X, entry.Bounds.Left, entry.Bounds.Right),
                     Math.Clamp(entry.Anchor.Y, entry.Bounds.Top, entry.Bounds.Bottom)));
         foreach (var entry in placed.Where(p => !manual.Any(m => m.Node.Id == p.Node.Id)).OrderBy(p => p.Node.Name == _raisedPopupSystem)
@@ -362,7 +388,7 @@ public sealed partial class MapControl
                             var track = new Rect(bounds.X, bounds.Bottom - 3, bounds.Width, 3).Intersect(clip);
                             var thumbWidth = Math.Max(16, bounds.Width * bounds.Width / text.Width);
                             var thumb = new Rect(track.X + (track.Width - thumbWidth) * state.Offset / maxOffset, track.Y, thumbWidth, 3);
-                            context.FillRectangle(new SolidColorBrush(Color.Parse("#39465A")), track, 1);
+                            context.FillRectangle(OverlayMarqueeTrackBrush, track, 1);
                             context.FillRectangle(OverlayMutedBrush, thumb, 1);
                             _overlayScrollBars.Add(new(node.Id, id, track, thumb, maxOffset));
                         }
@@ -386,8 +412,7 @@ public sealed partial class MapControl
         {
             var close = PopupCloseBounds(rect);
             context.FillRectangle(HoverOverlayBackgroundBrush, close, 2);
-            var color = close.Contains(_lastPointerPosition) ? OverlayTextBrush : OverlayMutedBrush;
-            var pen = new Pen(color, 1.2);
+            var pen = close.Contains(_lastPointerPosition) ? OverlayCloseHotPen : OverlayCloseMutedPen;
             context.DrawLine(pen, close.TopLeft + new Vector(6, 6), close.BottomRight - new Vector(6, 6));
             context.DrawLine(pen, close.TopRight + new Vector(-6, 6), close.BottomLeft + new Vector(6, -6));
         }

@@ -492,9 +492,12 @@ public sealed partial class MapControl : Control
     private readonly DispatcherTimer _linkAnimationTimer;
     private readonly DispatcherTimer _universeIdleBakeTimer;
     private bool _isAttachedToVisualTree;
+    private TopLevel? _animationTopLevel;
     private double _linkAnimationPhase;
     private bool _staticLayerDirty = true;
     private RenderTargetBitmap? _staticLayer;
+    private bool _universeOverlayDirty = true;
+    private RenderTargetBitmap? _universeOverlayLayer;
     private bool _universeOverlayOnly;
     private double _bakedZoom = double.NaN;
     private Size _bakedViewport;
@@ -1301,7 +1304,7 @@ public sealed partial class MapControl : Control
         ClipToBounds = true;
         _linkAnimationTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(40), DispatcherPriority.Render, (_, _) =>
         {
-            if (SuspendAnimations || (!ShouldAnimateAnyLink() && !HasAnimatedIntelRings() && !HasAnimatedReportMarkers()))
+            if (!NeedsAnimationFrame())
             {
                 _linkAnimationTimer?.Stop();
                 return;
@@ -1321,6 +1324,7 @@ public sealed partial class MapControl : Control
     {
         base.OnAttachedToVisualTree(e);
         _isAttachedToVisualTree = true;
+        HookAnimationVisibility();
         UpdateAnimationTimerState();
         UpdateReportOverlayTimer();
     }
@@ -1328,6 +1332,7 @@ public sealed partial class MapControl : Control
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         _isAttachedToVisualTree = false;
+        UnhookAnimationVisibility();
         _linkAnimationTimer.Stop();
         _reportOverlayTimer.Stop();
         _reportAgeTimer.Stop();
@@ -1337,8 +1342,49 @@ public sealed partial class MapControl : Control
         _lastPointerPosition = new Point(-1, -1);
         _universeIdleBakeTimer.Stop();
         DisposeStaticLayer();
+        DisposeUniverseOverlayLayer();
         base.OnDetachedFromVisualTree(e);
     }
+
+    private void HookAnimationVisibility()
+    {
+        var top = TopLevel.GetTopLevel(this);
+        if (ReferenceEquals(top, _animationTopLevel)) return;
+        if (_animationTopLevel is not null) _animationTopLevel.PropertyChanged -= OnAnimationTopLevelPropertyChanged;
+        _animationTopLevel = top;
+        if (top is not null) top.PropertyChanged += OnAnimationTopLevelPropertyChanged;
+    }
+
+    private void UnhookAnimationVisibility()
+    {
+        if (_animationTopLevel is not null) _animationTopLevel.PropertyChanged -= OnAnimationTopLevelPropertyChanged;
+        _animationTopLevel = null;
+    }
+
+    private void OnAnimationTopLevelPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property != Visual.IsVisibleProperty && e.Property != Window.WindowStateProperty) return;
+        UpdateAnimationTimerState();
+        UpdateReportOverlayTimer();
+        if (IsAnimationSurfaceVisible()) InvalidateVisual();
+        else if (_universeOverlayLayer is not null) DisposeUniverseOverlayLayer();
+    }
+
+    private bool IsAnimationSurfaceVisible()
+    {
+        if (!_isAttachedToVisualTree || !IsVisible) return false;
+        var top = _animationTopLevel ?? TopLevel.GetTopLevel(this);
+        if (top is null || !top.IsVisible) return false;
+        if (top is Window { WindowState: WindowState.Minimized }) return false;
+        return true;
+    }
+
+    // The reduced-detail map does not draw link pulses, so at that zoom only report rings/markers
+    // justify the 25 fps timer; otherwise a selected system would repaint the whole reduced map for nothing.
+    private bool NeedsAnimationFrame() =>
+        IsAnimationSurfaceVisible() &&
+        !SuspendAnimations &&
+        ((!HasReducedIntelDetail && ShouldAnimateAnyLink()) || HasAnimatedIntelRings() || HasAnimatedReportMarkers());
 
     protected override void OnSizeChanged(SizeChangedEventArgs e)
     {
@@ -1353,11 +1399,25 @@ public sealed partial class MapControl : Control
     {
         base.OnPropertyChanged(change);
         OnReportOverlayPropertyChanged(change.Property);
-        if (change.Property == SelectedNodeIdProperty) InvalidateInteractive();
+        if (change.Property == SuspendAnimationsProperty)
+        {
+            UpdateReportOverlayTimer();
+        }
+        if (change.Property == IsVisibleProperty)
+        {
+            UpdateAnimationTimerState();
+            UpdateReportOverlayTimer();
+        }
+        if (change.Property == SelectedNodeIdProperty)
+        {
+            _universeOverlayDirty = true;
+            InvalidateInteractive();
+        }
         if (change.Property != SuspendAnimationsProperty &&
             change.Property != SelectedNodeIdProperty)
         {
             _staticLayerDirty = true;
+            if (AffectsUniverseOverlayScene(change.Property)) _universeOverlayDirty = true;
             var baseChanged = AffectsUniverseBase(change.Property);
             if (baseChanged)
             {
@@ -1373,6 +1433,7 @@ public sealed partial class MapControl : Control
         if (change.Property == ViewModeProperty && ViewMode != MapViewMode.Universe)
         {
             DisposeStaticLayer();
+            DisposeUniverseOverlayLayer();
         }
 
         if (change.Property == GraphProperty ||
@@ -1393,9 +1454,7 @@ public sealed partial class MapControl : Control
 
     private void UpdateAnimationTimerState()
     {
-        if (!_isAttachedToVisualTree ||
-            SuspendAnimations ||
-            (!ShouldAnimateAnyLink() && !HasAnimatedIntelRings() && !HasAnimatedReportMarkers()))
+        if (!NeedsAnimationFrame())
         {
             _linkAnimationTimer?.Stop();
             return;
@@ -1407,6 +1466,7 @@ public sealed partial class MapControl : Control
     private void InvalidateMap()
     {
         _staticLayerDirty = true;
+        _universeOverlayDirty = true;
         if (UseUniverseFastPath())
         {
             if (NeedsUniverseRebake())
@@ -1426,6 +1486,8 @@ public sealed partial class MapControl : Control
 
     private void InvalidateCamera(bool zoomChanged = false)
     {
+        _universeOverlayDirty = true;
+        UpdateAnimationTimerState();
         if (UseUniverseFastPath())
         {
             if (zoomChanged || _universeTiles.Count == 0)
@@ -1475,6 +1537,23 @@ public sealed partial class MapControl : Control
         (property == AnsiblexZonesByNodeIdProperty &&
          (NodeColorMode == MapNodeColorMode.AnsiblexZone || NodeBackgroundColorMode == MapNodeColorMode.AnsiblexZone)) ||
         property == AnsiblexLinkOpacityPercentProperty;
+
+    /// <summary>The cached universe overlay scene only holds world-space map art (labels, rings, marks,
+    /// highlights). Report dictionaries and hover-card settings are drawn live on top, so assigning a new
+    /// report dictionary must not force the overlay bitmap to be rebuilt.</summary>
+    private static bool AffectsUniverseOverlayScene(AvaloniaProperty property) =>
+        property != IntelRecentReportsByNodeIdProperty &&
+        property != ZkillRecentReportsByNodeIdProperty &&
+        property != ZkillHourCountsByNodeIdProperty &&
+        property != SovOwnersByNodeIdProperty &&
+        property != SectionedIntelRingsProperty &&
+        property != ReportPopupRequestsProperty &&
+        property != ReportPopupsEnabledProperty &&
+        property != ReportPopupSecondsProperty &&
+        property != ReportPopupsShowKillmailsProperty &&
+        property != ReportPopupsShowInUniverseProperty &&
+        property != ShowInfoBoxCharacterPresenceProperty &&
+        property != CharacterPresenceHoverMaxNamesProperty;
 
     private void DisposeStaticLayer()
     {
@@ -2089,6 +2168,7 @@ public sealed partial class MapControl : Control
         _highlightBuiltSelected = null;
         _highlightBuiltGraph = null;
         _staticLayerDirty = true;
+        _universeOverlayDirty = true;
         DisposeUniverseTiles();
     }
 
@@ -2421,6 +2501,21 @@ public sealed partial class MapControl : Control
                 }
             }
 
+            DrawUniverseOverlayLayer(context, bounds);
+            DrawAnimatedOverlays(context, bounds);
+            DrawReportOverlays(context);
+        }
+
+        if (NeedsUniverseRebake() && !_universeIdleBakeTimer.IsEnabled)
+        {
+            ScheduleUniverseIdleBake(resetDeadline: false);
+        }
+    }
+
+    private void DrawUniverseOverlayLayer(DrawingContext context, Rect bounds)
+    {
+        if (!EnsureUniverseOverlayLayer(bounds) || _universeOverlayLayer is null)
+        {
             _universeOverlayOnly = true;
             try
             {
@@ -2430,14 +2525,66 @@ public sealed partial class MapControl : Control
             {
                 _universeOverlayOnly = false;
             }
-            DrawAnimatedOverlays(context, bounds);
-            DrawReportOverlays(context);
+            return;
         }
 
-        if (NeedsUniverseRebake() && !_universeIdleBakeTimer.IsEnabled)
+        DrawRenderTarget(context, _universeOverlayLayer, new Rect(bounds.Size));
+    }
+
+    private bool EnsureUniverseOverlayLayer(Rect bounds)
+    {
+        if (bounds.Width < 2 || bounds.Height < 2)
         {
-            ScheduleUniverseIdleBake(resetDeadline: false);
+            return false;
         }
+
+        var scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1.0;
+        var pixelSize = new PixelSize(
+            Math.Max(1, (int)Math.Ceiling(bounds.Width * scaling)),
+            Math.Max(1, (int)Math.Ceiling(bounds.Height * scaling)));
+        if (!_universeOverlayDirty &&
+            _universeOverlayLayer is not null &&
+            _universeOverlayLayer.PixelSize == pixelSize)
+        {
+            return true;
+        }
+
+        try
+        {
+            if (_universeOverlayLayer is null || _universeOverlayLayer.PixelSize != pixelSize)
+            {
+                _universeOverlayLayer?.Dispose();
+                _universeOverlayLayer = new RenderTargetBitmap(pixelSize, new Vector(96 * scaling, 96 * scaling));
+            }
+
+            using (var ctx = _universeOverlayLayer.CreateDrawingContext(true))
+            {
+                _universeOverlayOnly = true;
+                try
+                {
+                    DrawStaticScene(ctx, bounds);
+                }
+                finally
+                {
+                    _universeOverlayOnly = false;
+                }
+            }
+
+            _universeOverlayDirty = false;
+            return true;
+        }
+        catch
+        {
+            DisposeUniverseOverlayLayer();
+            return false;
+        }
+    }
+
+    private void DisposeUniverseOverlayLayer()
+    {
+        _universeOverlayLayer?.Dispose();
+        _universeOverlayLayer = null;
+        _universeOverlayDirty = true;
     }
 
     private void DrawUniverseBaseFallback(DrawingContext context, Rect screenRect)
@@ -4074,6 +4221,7 @@ public sealed partial class MapControl : Control
             {
                 SelectedNodeId = null;
                 ClearSearchHighlight();
+                _universeOverlayDirty = true;
                 InvalidateInteractive();
                 e.Handled = true;
                 return;
@@ -4083,6 +4231,7 @@ public sealed partial class MapControl : Control
             {
                 _selectedRegionId = null;
                 ClearSearchHighlight();
+                _universeOverlayDirty = true;
                 InvalidateInteractive();
                 return;
             }
@@ -4149,6 +4298,7 @@ public sealed partial class MapControl : Control
             SelectedNodeId = null;
             _selectedRegionId = null;
             ClearSearchHighlight();
+            _universeOverlayDirty = true;
             InvalidateInteractive();
         }
 
@@ -4308,6 +4458,7 @@ public sealed partial class MapControl : Control
         if (changed)
         {
             UpdateAnimationTimerState();
+            _universeOverlayDirty = true;
             InvalidateInteractive();
         }
     }
@@ -5438,8 +5589,42 @@ public sealed partial class MapControl : Control
             return false;
         }
 
-        return (IntelRecentReportsByNodeId is { Count: > 0 }) ||
-               (ZkillRecentReportsByNodeId is { Count: > 0 });
+        bool hasIntel = IntelRecentReportsByNodeId is { Count: > 0 };
+        bool hasKills = ZkillRecentReportsByNodeId is { Count: > 0 };
+        if (!hasIntel && !hasKills)
+        {
+            return false;
+        }
+
+        if (!ScreenCameraMatches())
+        {
+            var plot = GetPlotMetrics();
+            UpdateScreenPositions(plot, Bounds.Width / 2.0, Bounds.Height / 2.0);
+        }
+
+        var viewport = new Rect(Bounds.Size);
+        if (hasIntel && AnyReportOnScreen(IntelRecentReportsByNodeId!, viewport))
+        {
+            return true;
+        }
+
+        return hasKills && AnyReportOnScreen(ZkillRecentReportsByNodeId!, viewport);
+    }
+
+    private bool AnyReportOnScreen<T>(IReadOnlyDictionary<long, T> reports, Rect viewport)
+    {
+        foreach (var nodeId in reports.Keys)
+        {
+            if (_nodeIndexById.TryGetValue(nodeId, out var index) &&
+                index >= 0 &&
+                index < _screenPositions.Length &&
+                viewport.Contains(_screenPositions[index]))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private double GetIndicatorLabelFontSize() => ShowEditorGrid
