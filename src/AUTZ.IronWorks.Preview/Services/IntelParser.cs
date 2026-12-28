@@ -196,7 +196,10 @@ internal static class IntelParser
                 if (span.Name.Length is < 3 or > 37 || parts.Any(w => StopWords.Contains(w) || w.Contains('.')) ||
                     !span.Name.Any(char.IsLetter)) continue;
                 bool structuredName = hasSingleSystem && span.Start == fieldStart && span.End == fieldEnd;
-                if (!hasSingleSystem && !structuredName) continue;
+                // A structured sighting accepts exact-case ESI names; unstructured text still needs
+                // name-like casing so ordinary lowercase words are not looked up as pilots.
+                if (!structuredName && parts.Any(word => word.FirstOrDefault(char.IsLetter) is var letter &&
+                    letter != '\0' && char.IsLower(letter))) continue;
                 // "2x" is report syntax even if that exact character name exists.
                 if (parts.Any(w => Regex.IsMatch(w, @"^\d+[xX]$"))) continue;
                 candidatesForLookup.Add(span);

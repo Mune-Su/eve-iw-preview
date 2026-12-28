@@ -1,6 +1,5 @@
 using Avalonia;
 using Avalonia.Media;
-using Avalonia.Media.Immutable;
 using Avalonia.Media.Imaging;
 using Hisa.Core.Models;
 
@@ -9,30 +8,9 @@ namespace Hisa.Rendering.Controls;
 public sealed partial class MapControl
 {
     private readonly List<(Rect Bounds, long System, bool IsKillmail)> _reportMarkerHits = new();
-    // Ring pass first, chips second: drawing a chip inside the per-system loop let the next
-    // system's rings paint over it. Reused across frames so the animation tick allocates nothing.
-    private readonly List<(Point Point, IReadOnlyList<IntelMapHoverReport> Intel, double OuterRadius, long Id)> _markerChips = new();
     private readonly HashSet<long> _markerSystemsSeen = new();
-    private readonly Dictionary<long, ShipChipLayout> _shipChipLayouts = new();
-    private int _shipChipFrame;
-    private static readonly IBrush IntelBracketRed = new SolidColorBrush(Color.Parse("#FF5B63"));
-    private static readonly IBrush KillmailBlue = new SolidColorBrush(Color.Parse("#85C8FF"));
-    private static readonly Color ReportRingRed = Color.Parse("#FF344D");
-    private static readonly Color ReportRingBlue = Color.Parse("#368CFF");
-    private static readonly Color ReportRingWhite = Color.Parse("#FFFFFF");
-    private static readonly IBrush ShipChipBackground = new ImmutableSolidColorBrush(Color.FromArgb(220, 12, 18, 28));
-    private static readonly Pen ShipChipBorderPen = new(new ImmutableSolidColorBrush(Color.Parse("#36506A")), 1);
     /// <summary>Intel and kill rings expire five minutes after the sighting or kill. An explicit clear uses the remaining time.</summary>
     private static readonly TimeSpan IntelFreshAge = TimeSpan.FromMinutes(5);
-
-    private sealed class ShipChipLayout
-    {
-        public IReadOnlyList<IntelMapHoverReport> Intel = null!;
-        public (string Icon, int Count)[] Classes = null!;
-        public FormattedText[] Labels = null!;
-        public double Width;
-        public int LastFrame;
-    }
 
     private static Bitmap? LoadBracket(string key) =>
         ShipClassIconCache.GetOrAdd(key, static k => LoadIcon($"Brackets/{k[8..]}.png"));
@@ -52,7 +30,6 @@ public sealed partial class MapControl
 
     private void DrawReportMarkers(DrawingContext context)
     {
-        _markerChips.Clear();
         var intelDictionary = IntelRecentReportsByNodeId;
         var killDictionary = ZkillRecentReportsByNodeId;
         if ((intelDictionary is null || intelDictionary.Count == 0) &&
@@ -80,8 +57,6 @@ public sealed partial class MapControl
             }
         }
 
-        // Chips go on top of every ring, including a neighbouring system's.
-        foreach (var chip in _markerChips) DrawShipChip(context, viewport, chip);
         return;
 
         void DrawMarker(long id)
@@ -109,35 +84,20 @@ public sealed partial class MapControl
             bool clearedOnly = hasIntel && !hostileIntel;
             bool agedIntel = hostileIntel && !freshIntel;
             bool hasKills = kills is { Length: > 0 };
-            bool blueKill = false;
-            bool redKill = false;
-            if (hasKills)
-            {
-                foreach (var kill in kills!)
-                {
-                    if (kill.IsBlueKill) blueKill = true;
-                    else redKill = true;
-                }
-            }
-            // Ring meaning (classic): red = hostile (a fresh intel report, a neut kill or an NPC kill), blue = a kill
-            // struck by someone blue to you (nested outside the red), white = explicit clear. The
-            // sectioned style replaces the halos with one tight band - see DrawSectionedRing.
+            // One tight band around the dot: red for intel and for kills struck against you (neut
+            // and NPC alike), a blue section for kills struck by your own side, grey when cleared.
             double outerRadius;
             if (!DrawSectionedRing(context, point, id, intel, kills, hostileIntel, clearedOnly, agedIntel, breath, out outerRadius)) return;
             double hit = outerRadius + 12;
             _reportMarkerHits.Add((new Rect(point.X - hit, point.Y - hit, hit * 2, hit * 2), id, hasKills));
-            // No ship/NV badge on a white, ageing ring: the badge would read as "still hot". The age on the
-            // hover card explains the ring instead. The sectioned style never shows badges - hovering the
-            // band opens the card, which lists the pilots and ships.
         }
     }
 
-    /// <summary>The second ring style: one band tight against the system dot - red for intel and for kills
-    /// struck against you (neut and NPC alike), a blue section for kills struck by your own side, split like
-    /// a pie by weight and turning slowly with the shared animation phase. The band widens with the number of
-    /// ships and kills reported (three to ten pixels) and pulses like the classic halos. A cleared system
-    /// draws a grey band instead, which is the only grey: ageing intel dims its red but never turns grey.
-    /// Returns false when there is nothing to draw.</summary>
+    /// <summary>One tight band against the system dot - red for intel and for kills struck against you
+    /// (neut and NPC alike), a blue section for kills struck by your own side, split like a pie by weight
+    /// and turning slowly with the shared animation phase. The band widens with the number of ships and
+    /// kills reported (three to ten pixels). A cleared system draws a grey band instead, which is the only
+    /// grey: ageing intel dims its red but never turns grey. Returns false when there is nothing to draw.</summary>
     private bool DrawSectionedRing(DrawingContext context, Point point, long id,
         IReadOnlyList<IntelMapHoverReport>? intel, IReadOnlyList<IntelMapHoverKillmail>? kills,
         bool hostileIntel, bool clearedOnly, bool agedIntel, double breath, out double outerRadius)
@@ -188,11 +148,10 @@ public sealed partial class MapControl
         }
         return true;
 
-        // The classic halos' three-layer glow, scaled to the band: a wide soft bloom, a mid halo, then the
-        // crisp band itself, all breathing together (soft 22-67, mid 47-95, core 160-255 alpha) so the
-        // sectioned ring glows and pulses as visibly as the old rings. The bloom reaches six pixels inboard
-        // of the band's inner edge - a low-alpha wash over the dot's rim, like the classic halo's overlap.
-        // A full sweep is one ellipse; the blue pie section is a polyline arc (butt caps cut it radially).
+        // Three-layer glow scaled to the band: a wide soft bloom, a mid halo, then the crisp band,
+        // all breathing together (soft 22-67, mid 47-95, core 160-255 alpha). The bloom reaches six
+        // pixels inboard of the band's inner edge - a low-alpha wash over the dot's rim. A full sweep
+        // is one ellipse; the blue pie section is a polyline arc (butt caps cut it radially).
         void Band(double r, double width, byte cr, byte cg, byte cb, double dim, double start, double sweep)
         {
             Layer(width + 12, (byte)((22 + 45 * breath) * dim));
@@ -219,88 +178,4 @@ public sealed partial class MapControl
         Point On(double r, double angle) => new(point.X + Math.Cos(angle) * r, point.Y + Math.Sin(angle) * r);
     }
 
-    /// <summary>One chip per intel system with counts and bracket icons for named hull classes.</summary>
-    private void DrawShipChip(DrawingContext context, Rect viewport, (Point Point, IReadOnlyList<IntelMapHoverReport> Intel, double OuterRadius, long Id) chip)
-    {
-        var (point, intel, outerRadius, id) = chip;
-        var layout = GetShipChipLayout(id, intel);
-        if (layout.Classes.Length == 0) return;
-
-        const double iconSize = 18;
-        const double pad = 4;
-        const double classGap = 7;
-        const double textGap = 2;
-        var classes = layout.Classes;
-        var labels = layout.Labels;
-        double width = layout.Width;
-        double height = iconSize + pad;
-        // Anchor outside the outermost halo so the box never sits on a white NPC ring,
-        // and flip to the other side rather than run off the right edge of the map.
-        double extent = outerRadius + 8;
-        double left = point.X + extent + 6;
-        if (left + width > viewport.Width - 4) left = point.X - extent - 6 - width;
-        left = Math.Clamp(left, 4, Math.Max(4, viewport.Width - width - 4));
-        double top = point.Y - height / 2;
-        var box = new Rect(left, top, width, height);
-        context.FillRectangle(ShipChipBackground, box);
-        context.DrawRectangle(null, ShipChipBorderPen, box);
-        double x = left + pad;
-        for (int i = 0; i < classes.Length; i++)
-        {
-            context.DrawText(labels[i], new Point(x, top + (height - labels[i].Height) / 2));
-            x += labels[i].Width + textGap;
-            DrawIntelIcon(context, classes[i].Icon, new Point(x, top + (height - iconSize) / 2), iconSize);
-            x += iconSize + (i < classes.Length - 1 ? classGap : 0);
-        }
-        _reportMarkerHits.Add((box, id, false));
-    }
-
-    /// <summary>Hull grouping and text layout are stable while the report list is unchanged, so they
-    /// are cached per system for the animation frame loop to reuse.</summary>
-    private ShipChipLayout GetShipChipLayout(long id, IReadOnlyList<IntelMapHoverReport> intel)
-    {
-        _shipChipFrame++;
-        if ((_shipChipFrame & 255) == 0 && _shipChipLayouts.Count > 256)
-        {
-            foreach (var stale in _shipChipLayouts.Where(pair => pair.Value.LastFrame < _shipChipFrame - 1024).Select(pair => pair.Key).ToArray())
-                _shipChipLayouts.Remove(stale);
-        }
-        if (_shipChipLayouts.TryGetValue(id, out var existing) && ReferenceEquals(existing.Intel, intel))
-        {
-            existing.LastFrame = _shipChipFrame;
-            return existing;
-        }
-
-        var classes = intel.SelectMany(r => r.Ships)
-            .Where(ship => ship.ShipIconKey.StartsWith("bracket:", StringComparison.Ordinal))
-            .GroupBy(ship => ship.ShipIconKey, StringComparer.OrdinalIgnoreCase)
-            .Select(g => (Icon: g.Key, Count: Math.Max(1, g.Sum(s => s.Count > 0 ? s.Count : 1))))
-            .OrderByDescending(x => x.Count)
-            .Take(5)
-            .ToArray();
-        const double iconSize = 18;
-        const double pad = 4;
-        const double classGap = 7;
-        const double textGap = 2;
-        var labels = classes.Select(c => MapTypography.Create($"{c.Count}×", MapTypography.LabelSize, OverlayTextBrush)).ToArray();
-        double width = pad * 2;
-        for (int i = 0; i < classes.Length; i++)
-        {
-            width += labels[i].Width + textGap + iconSize;
-            if (i < classes.Length - 1) width += classGap;
-        }
-
-        var layout = new ShipChipLayout
-        {
-            Intel = intel,
-            Classes = classes,
-            Labels = labels,
-            Width = width,
-            LastFrame = _shipChipFrame
-        };
-        _shipChipLayouts[id] = layout;
-        return layout;
-    }
 }
-
-

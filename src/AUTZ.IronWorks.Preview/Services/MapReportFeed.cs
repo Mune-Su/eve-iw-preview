@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Hisa.Core.Models;
 
 namespace AUTZ.IronWorks.Preview.Services;
@@ -59,6 +60,8 @@ internal sealed class MapReportFeed
     private long _intelCacheLastSerial;
     private DateTime _intelCacheValidUntil;
     private const int MapIntelLifetimeMinutes = 5;
+    private const int HullMemoryMinutes = 30;
+    private static readonly Regex NoVisualText = new(@"(?<![\p{L}\p{N}])(?:nv|no\s+visual)(?![\p{L}\p{N}])", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private long _intelStatsRevision = -1;
     private const int StartupKillLookbackMinutes = 15;
     private const int StartupKillSequenceLimit = 500;
@@ -301,7 +304,11 @@ internal sealed class MapReportFeed
                 active[nodeId] = reports = new();
             reports.Add(row);
         }
-        bool lookupFailed = !await IntelPilotLookup.PrepareAsync(rows.OrderByDescending(r => r.Time).Select(r => r.Syntax), ct);
+        // Only the recent window is needed for live reports and pilot hull memory. Resolving every
+        // candidate in the retained two-day log flooded zKill with dozens of background stats lookups.
+        var historyCutoff = utcNow.AddMinutes(-HullMemoryMinutes);
+        bool lookupFailed = !await IntelPilotLookup.PrepareAsync(
+            rows.Where(r => r.Time.ToUniversalTime() >= historyCutoff).OrderByDescending(r => r.Time).Select(r => r.Syntax), ct);
         static bool WithinTen(int from, int to)
         {
             var seen = new HashSet<int> { from };
@@ -318,10 +325,10 @@ internal sealed class MapReportFeed
             }
             return false;
         }
-        // Rebuild pilot hull associations chronologically from the retained intel log.
+        // Rebuild pilot hull associations chronologically from recent intel, never from stale history.
         var remembered = new Dictionary<int, (int System, IntelMapHoverShip Ship)>();
         var inferred = new Dictionary<long, List<IntelMapHoverShip>>();
-        foreach (var row in rows.OrderBy(r => r.Time).ThenBy(r => r.Serial))
+        foreach (var row in rows.Where(r => r.Time.ToUniversalTime() >= historyCutoff).OrderBy(r => r.Time).ThenBy(r => r.Serial))
         {
             var syntax = row.Syntax;
             if (syntax.System is not { } location || syntax.IsClear || syntax.IsQuestion) continue;
@@ -330,6 +337,9 @@ internal sealed class MapReportFeed
             var hulls = entities.Where(e => e.Kind == IntelKind.Ship).ToArray();
             if (pilots.Length != 1) continue;
             int pilot = pilots[0].Id;
+            // NV stays ordinary text (no badge, no structured status), but it is an explicit
+            // "no visual" report: do not attach the old hull to it or carry it forward.
+            if (NoVisualText.IsMatch(syntax.Body)) { remembered.Remove(pilot); continue; }
             if (hulls.Length == 1 && hulls[0].Count == 1)
             {
                 var h = hulls[0];
@@ -424,8 +434,8 @@ internal sealed class MapReportFeed
                     continue;
                 }
                 // Every pilot of this system has been reported elsewhere, so it is exactly as clear as a
-                // "clr". A clear marker takes the system's place (the sectioned style greys it out, the
-                // classic halos ignore it), aged from the newest sighting that just moved on.
+                // "clr". A grey clear band takes the system's place, aged from the newest sighting
+                // that just moved on.
                 result[system] = [new()
                 {
                     ReportId = $"intel:clear:{system}", TimestampUtc = last.Count > 0 ? last[0].TimestampUtc : DateTime.UtcNow,

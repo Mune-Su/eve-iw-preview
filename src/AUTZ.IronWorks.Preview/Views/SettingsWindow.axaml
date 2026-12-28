@@ -169,6 +169,7 @@
 <Expander x:Name="CardEveSort" Header="CHARACTER SORTER" Classes="card" IsExpanded="True"><StackPanel>
 <WrapPanel Margin="0,4,0,6">
 <Button x:Name="EveCopyBtn" Content="Copy From" Classes="primary" Padding="12,5" Margin="0,0,6,0" IsEnabled="False" Click="EveCopy_Click"/>
+<Button x:Name="EveSelectAllBtn" Content="Select All" Padding="12,5" Margin="0,0,6,0" IsVisible="False" IsEnabled="False" Click="EveSelectAll_Click"/>
 <Button x:Name="EveCancelBtn" Content="Cancel" Padding="12,5" Margin="0,0,6,0" IsEnabled="False" Click="EveCancel_Click"/>
 <Button x:Name="EveRemoveCharsBtn" Content="Remove characters" Classes="danger" Padding="12,5" Margin="0,0,6,0" IsEnabled="False" Click="EveRemoveChars_Click"/>
 <Button x:Name="EveRemoveAccountBtn" Content="Remove account" Classes="danger" Padding="12,5" Margin="0,0,6,0" IsEnabled="False" Click="EveRemoveAccount_Click"/>

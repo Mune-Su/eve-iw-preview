@@ -3,15 +3,27 @@
 
 $ErrorActionPreference = 'Stop'
 
-function Get-VersionFromText([string]$Text) {
+function Get-VersionValue([string]$Text) {
     if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
+    $candidate = $null
     try {
         [xml]$project = $Text
         $node = $project.SelectSingleNode('//Project/PropertyGroup/Version')
-        if ($node) { return $node.InnerText.Trim() }
+        if ($node) { $candidate = $node.InnerText.Trim() }
     } catch { }
-    $match = [regex]::Match($Text, '<Version>\s*([^<]+?)\s*</Version>')
-    if ($match.Success) { return $match.Groups[1].Value.Trim() }
+    if (-not $candidate) {
+        $match = [regex]::Match($Text, '<Version>\s*([^<]+?)\s*</Version>')
+        if ($match.Success) { $candidate = $match.Groups[1].Value.Trim() }
+    }
+    if ($candidate -and $candidate -match '^\d+\.\d+\.\d+$') {
+        return [version]$candidate
+    }
+    return $null
+}
+
+function Get-TextVersion([string]$Text) {
+    $value = Get-VersionValue $Text
+    if ($value) { return "$($value.Major).$($value.Minor).$($value.Build)" }
     return $null
 }
 
@@ -19,6 +31,19 @@ function Get-StagedText([string]$Path) {
     $exists = git cat-file -e ":$Path" 2>$null
     if ($LASTEXITCODE -ne 0) { return $null }
     return ((git show ":$Path") -join "`n")
+}
+
+function Get-LatestTagVersion([string]$Ref) {
+    $best = $null
+    foreach ($tag in (git tag --merged $Ref --list 'v*' 2>$null)) {
+        if ($tag -match '^v(\d+\.\d+\.\d+)$') {
+            $parsed = $null
+            if ([version]::TryParse($Matches[1], [ref]$parsed) -and (-not $best -or $parsed -gt $best)) {
+                $best = $parsed
+            }
+        }
+    }
+    return $best
 }
 
 $repo = git rev-parse --show-toplevel 2>$null
@@ -29,13 +54,30 @@ if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($repo)) {
 Set-Location -LiteralPath $repo
 
 $projectRel = 'src/AUTZ.IronWorks.Preview/AUTZ.IronWorks.Preview.csproj'
-$stagedVersion = Get-VersionFromText (Get-StagedText $projectRel)
-$workingVersion = Get-VersionFromText (Get-Content -LiteralPath $projectRel -Raw)
+$stagedVersion = Get-TextVersion (Get-StagedText $projectRel)
+$workingVersion = Get-TextVersion (Get-Content -LiteralPath $projectRel -Raw)
 if (-not $workingVersion) { $workingVersion = $stagedVersion }
 if (-not $stagedVersion) { $stagedVersion = $workingVersion }
 
-$latestTag = (git describe --tags --abbrev=0 2>$null)
-if ($LASTEXITCODE -ne 0) { $latestTag = '(none)' }
+git rev-parse --verify --quiet origin/release 2>$null | Out-Null
+$releaseRef = if ($LASTEXITCODE -eq 0) { 'origin/release' } else { $null }
+$tagVersion = $null
+if ($releaseRef) { $tagVersion = Get-LatestTagVersion $releaseRef } else { $tagVersion = Get-LatestTagVersion 'HEAD' }
+$latestTag = '(none)'
+if ($tagVersion) { $latestTag = "v$($tagVersion.Major).$($tagVersion.Minor).$($tagVersion.Build)" }
+
+$expectedNext = $null
+if ($releaseRef) {
+    $refText = (git show "${releaseRef}:$projectRel" 2>$null) -join "`n"
+    if ($LASTEXITCODE -eq 0) { $expectedNext = Get-TextVersion $refText }
+}
+$tagText = $null
+if ($tagVersion) { $tagText = "$($tagVersion.Major).$($tagVersion.Minor).$($tagVersion.Build)" }
+if ($tagText -and (-not $expectedNext -or [version]$tagText -gt [version]$expectedNext)) { $expectedNext = $tagText }
+if ($expectedNext -and $expectedNext -match '^(\d+)\.(\d+)\.(\d+)$') {
+    $nextPatch = [int]$Matches[3] + 1
+    $expectedNext = "$($Matches[1]).$($Matches[2]).$nextPatch"
+}
 
 $stagedChangelog = Get-StagedText 'CHANGELOG.md'
 $title = ''
@@ -52,6 +94,12 @@ if ($stagedVersion -and $workingVersion -and $stagedVersion -ne $workingVersion)
     Write-Host 'WARNING: staged and working versions differ - stage the csproj before committing.' -ForegroundColor Yellow
 }
 Write-Host "Latest tag      : $latestTag"
+if ($expectedNext) {
+    Write-Host "Expected next   : $expectedNext"
+    if ($workingVersion -and $workingVersion -ne $expectedNext) {
+        Write-Host "WARNING: working version $workingVersion is not the next version after $latestTag ($expectedNext)." -ForegroundColor Yellow
+    }
+}
 Write-Host "Tag to push     : v$displayVersion"
 Write-Host "Changelog       : $title"
 if ($stagedVersion -and $title) {

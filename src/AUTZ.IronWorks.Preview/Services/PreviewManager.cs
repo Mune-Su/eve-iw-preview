@@ -149,7 +149,6 @@ public sealed class PreviewManager : IDisposable
     /// <summary>Saves the map window's sov-upgrade filter (Filter dropdown) on the active profile. Same flag the
     /// Settings > Intel "Show icons on map" checkbox writes, so the two stay one source of truth.</summary>
     public void SaveShowSovIconsOnMap(bool on) => Persist(s => s.ShowSovIconsOnMap = on);
-    public void SaveSectionedIntelRings(bool on) => Persist(s => s.SectionedIntelRings = on);
 
     /// <summary>Saves the user's ansiblex bridge list on the active profile (one "A - B" pair per entry).</summary>
     public void SaveAnsiblexBridges(IEnumerable<string> bridges) =>

@@ -2783,6 +2783,8 @@ public partial class SettingsWindow : Window
         EveCopyBtn.IsEnabled = _eveTargetMode
             ? _eveHighlights.Count > 0
             : _eveRings.Count > 0 && _eveSourceId != 0;
+        EveSelectAllBtn.IsVisible = _eveTargetMode;
+        EveSelectAllBtn.IsEnabled = _eveTargetMode && _eveFiles.Any(f => f.CharacterId != _eveSourceId);
         EveCancelBtn.IsEnabled = _eveTargetMode;
         EveRemoveCharsBtn.IsEnabled = !_eveTargetMode && _eveRings.Count > 0;
         EveRemoveAccountBtn.IsEnabled = !_eveTargetMode && _eveSelectedAccount != 0;
@@ -2813,6 +2815,20 @@ public partial class SettingsWindow : Window
             EveSortStatus.Text = _eveRings.Count == 0 ? ""
                 : $"{_eveRings.Count} character(s) selected" + (_eveSourceId != 0 ? $" - copy from {EveWho(_eveSourceId)}." : ".");
         }
+        ApplyEveSelectionVisuals();
+        UpdateEveToolbar();
+    }
+
+    /// <summary>Selects every character in this settings folder as a copy target, except the Copy From source.</summary>
+    private void EveSelectAll_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_eveTargetMode) return;
+        _eveHighlights.Clear();
+        foreach (var file in _eveFiles)
+            if (file.CharacterId != _eveSourceId) _eveHighlights.Add(file.CharacterId);
+        EveSortStatus.Text = _eveHighlights.Count == 0
+            ? $"Copying from {EveWho(_eveSourceId)} - there are no other characters in this folder."
+            : $"Copying from {EveWho(_eveSourceId)} to all {_eveHighlights.Count} other character(s).";
         ApplyEveSelectionVisuals();
         UpdateEveToolbar();
     }
@@ -2941,7 +2957,7 @@ public partial class SettingsWindow : Window
             _eveHighlights.Clear();
             ApplyEveSelectionVisuals();
             UpdateEveToolbar();
-            EveSortStatus.Text = $"Copying from {EveWho(_eveSourceId)} - click the characters to copy to, then Copy To.";
+            EveSortStatus.Text = $"Copying from {EveWho(_eveSourceId)} - click the characters to copy to or press Select All, then Copy To.";
             return;
         }
 
@@ -2990,14 +3006,32 @@ public partial class SettingsWindow : Window
         if (choice is null) return;                         // closed without ticking anything: nothing copied, picks kept
         var (copyCharacter, copyAccount) = choice.Value;
 
+        if (copyCharacter)
+        {
+            var missingNames = targets.Where(id => string.IsNullOrWhiteSpace(EveNameOf(id))).Distinct().ToList();
+            if (missingNames.Count > 0)
+            {
+                var found = await EveSettingsService.ResolveNamesAsync(missingNames, CancellationToken.None);
+                if (found.Count > 0)
+                {
+                    LearnEveNames(found);
+                    BuildEveBoard();
+                }
+            }
+        }
+
         string question = $"Copy the settings of {EveWho(source.CharacterId)} to {targets.Count} character(s)?" +
                           (copyCharacter ? "\n\n- Character settings (core_char): every chosen character's file." : "") +
                           (copyAccount ? $"\n- Account settings (core_user): {accountFiles.Count} account(s)." : "") +
-                          "\n\nEverything in the settings file is copied: window layout, overview, chat channels, keys. " +
-                          "Each file that is overwritten is backed up first (only the newest backup of each character is kept) and every copy is verified.";
+                          (copyCharacter
+                              ? "\n\nThe copied character settings include window layout, overview, chat channels and keys. " +
+                                "Each character keeps its own destination and Regional Market search, and its My Contracts owner filter is set to that character's name."
+                              : "") +
+                          "\n\nEach file that is overwritten is backed up first (only the newest backup of each character is kept) and every copy is verified.";
         if (await Dialogs.AskAsync(this, "Copy settings", question, "Copy", "Cancel") != 0) return;
 
         EveCopyBtn.IsEnabled = false;
+        EveSelectAllBtn.IsEnabled = false;
         EveCancelBtn.IsEnabled = false;
         try
         {
@@ -3005,7 +3039,8 @@ public partial class SettingsWindow : Window
             var parts = new List<string>();
             if (copyCharacter)
             {
-                var results = await Task.Run(() => EveSettingsService.CopyToTargets(source, targets));
+                var targetNames = new Dictionary<long, string>(_eveNames);
+                var results = await Task.Run(() => EveSettingsService.CopyToTargets(source, targets, targetNames));
                 int ok = results.Count(r => r.Ok);
                 allOk &= ok == results.Count;
                 parts.Add(ok == results.Count

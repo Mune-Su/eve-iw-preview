@@ -110,8 +110,8 @@ public sealed class IntelMapHoverReport
     public required DateTime TimestampUtc { get; init; }
     public required string ReporterName { get; init; }
     public required string MessageText { get; init; }
-    /// <summary>A "clr" line, or a system whose pilots have all been reported elsewhere. Only the sectioned
-    /// ring style draws it (as the grey "cleared" band); the classic halos and the hover card ignore it.</summary>
+    /// <summary>A "clr" line, or a system whose pilots have all been reported elsewhere. The map draws
+    /// it as the grey cleared band; the hover card ignores it.</summary>
     public bool IsClear { get; init; }
     public string StatusText { get; init; } = string.Empty;
     public required IReadOnlyList<IntelMapHoverShip> Ships { get; init; }

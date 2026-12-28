@@ -5,7 +5,9 @@
 #   pbump -Major "description"    0.19.83 -> 1.0.0
 #   pbump -NoCommit "description" update files only; leaves them staged
 #
-# The version is read from AUTZ.IronWorks.Preview.csproj; no version argument is needed.
+# The base version is the newest version already on origin/release (its csproj version
+# and the newest published vX.Y.Z tag), never the working csproj. Running pbump again
+# before committing and pushing the prepared version stops instead of skipping versions.
 # AGENTS.md is local-only and is never staged.
 
 param(
@@ -22,6 +24,29 @@ function Write-Text([string]$Path, [string]$Text) {
     [System.IO.File]::WriteAllText((Join-Path $repo $Path), $Text, (New-Object System.Text.UTF8Encoding($false)))
 }
 function Get-Newline([string]$Text) { if ($Text.Contains("`r`n")) { return "`r`n" }; return "`n" }
+function Get-VersionFromXmlText([string]$Text) {
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $null }
+    try {
+        [xml]$project = $Text
+        $node = $project.SelectSingleNode('//Project/PropertyGroup/Version')
+        if ($node -and $node.InnerText.Trim() -match '^\d+\.\d+\.\d+$') {
+            return [version]$node.InnerText.Trim()
+        }
+    } catch { }
+    return $null
+}
+function Get-LatestTagVersion([string]$Ref) {
+    $best = $null
+    foreach ($tag in (git tag --merged $Ref --list 'v*' 2>$null)) {
+        if ($tag -match '^v(\d+\.\d+\.\d+)$') {
+            $parsed = $null
+            if ([version]::TryParse($Matches[1], [ref]$parsed) -and (-not $best -or $parsed -gt $best)) {
+                $best = $parsed
+            }
+        }
+    }
+    return $best
+}
 
 $repo = git rev-parse --show-toplevel 2>$null
 if (-not $repo) { Stop-Bump 'STOP: run pbump from inside a git repo.' }
@@ -43,34 +68,60 @@ if (-not (Test-Path -LiteralPath $projectPath)) { Stop-Bump 'STOP: Preview cspro
 $versionNode = $projectXml.SelectSingleNode('//Project/PropertyGroup/Version')
 if (-not $versionNode) { Stop-Bump 'STOP: <Version> not found in the Preview csproj.' }
 $version = $versionNode.InnerText.Trim()
+$workingVersion = $null
+if (-not [version]::TryParse($version, [ref]$workingVersion) -or $version -notmatch '^\d+\.\d+\.\d+$') {
+    Stop-Bump "STOP: version '$version' is not X.Y.Z."
+}
 
-if ($version -match '^(\d+)\.(\d+)\.(\d+)$') {
-    $major = [int]$Matches[1]
-    $minor = [int]$Matches[2]
-    $patch = [int]$Matches[3]
-} else { Stop-Bump "STOP: version '$version' is not X.Y.Z." }
+# What is already pushed? The release branch csproj and the newest published tag.
+$releaseRef = $null
+git rev-parse --verify --quiet origin/release 2>$null | Out-Null
+if ($LASTEXITCODE -eq 0) { $releaseRef = 'origin/release' }
+$baseVersion = $null
+if ($releaseRef) {
+    $refText = (git show "${releaseRef}:$($projectRel -replace '\\', '/')" 2>$null) -join "`n"
+    if ($LASTEXITCODE -eq 0) {
+        $refVersion = Get-VersionFromXmlText $refText
+        if ($refVersion -and (-not $baseVersion -or $refVersion -gt $baseVersion)) { $baseVersion = $refVersion }
+    }
+    $tagVersion = Get-LatestTagVersion $releaseRef
+    if ($tagVersion -and (-not $baseVersion -or $tagVersion -gt $baseVersion)) { $baseVersion = $tagVersion }
+}
+if (-not $baseVersion) {
+    $baseVersion = $workingVersion
+    Write-Host "Note: origin/release has no readable version yet; using the working csproj $version." -ForegroundColor Yellow
+}
 
-if ($Major) { $major++; $minor = 0; $patch = 0 }
-elseif ($Minor) { $minor++; $patch = 0 }
-else { $patch++ }
-$newVersion = "$major.$minor.$patch"
+$nextMajor = $baseVersion.Major
+$nextMinor = $baseVersion.Minor
+$nextPatch = $baseVersion.Build
+if ($Major) { $nextMajor++; $nextMinor = 0; $nextPatch = 0 }
+elseif ($Minor) { $nextMinor++; $nextPatch = 0 }
+else { $nextPatch++ }
+$newVersion = "$nextMajor.$nextMinor.$nextPatch"
 $tag = "v$newVersion"
-if (git tag --list $tag) { Stop-Bump "STOP: tag $tag already exists. Increase the version." }
 
-$currentTag = (git describe --tags --abbrev=0 2>$null).Trim()
-if ($currentTag -and $currentTag -ne "v$version") {
-    Write-Host "Note: nearest tag is $currentTag, but csproj version is $version." -ForegroundColor Yellow
+if (git tag --list $tag) { Stop-Bump "STOP: tag $tag already exists. Increase the version." }
+$baseText = "$($baseVersion.Major).$($baseVersion.Minor).$($baseVersion.Build)"
+$workingText = "$($workingVersion.Major).$($workingVersion.Minor).$($workingVersion.Build)"
+if ($workingVersion -gt $baseVersion) {
+    if ($workingText -eq $newVersion) {
+        Stop-Bump "STOP: already prepared v$newVersion (next after origin/release $baseText). Commit and push this version before bumping again."
+    }
+    Stop-Bump "STOP: working version $workingText skipped ahead of the next version v$newVersion (last pushed/published $baseText). Correct the version files first."
+}
+if ($workingVersion -lt $baseVersion) {
+    Stop-Bump "STOP: working version $workingText is behind origin/release $baseText. Pull or merge the release branch first."
 }
 
 $escaped = $description.Replace('\', '\\').Replace('"', '\"')
 
-# csproj: single source of truth for ppush -Production.
+# Read and validate every file before writing any of them.
 $csproj = Read-Text $projectRel
 $oldVersionTag = "<Version>$version</Version>"
 if (-not $csproj.Contains($oldVersionTag)) { Stop-Bump "STOP: could not find $oldVersionTag in the csproj." }
-Write-Text $projectRel $csproj.Replace($oldVersionTag, "<Version>$newVersion</Version>")
+$nextCsproj = $csproj.Replace($oldVersionTag, "<Version>$newVersion</Version>")
 
-# CHANGELOG.md: newest entry first, immediately under the heading blurb.
 $mdRel = 'CHANGELOG.md'
 $md = Read-Text $mdRel
 if ($md -match "(?m)^## v$([regex]::Escape($newVersion))\s") { Stop-Bump "STOP: CHANGELOG.md already has $tag." }
@@ -79,10 +130,8 @@ $anchor = 'Every version of EVE-IW-Preview, newest first.'
 $mdIndex = $md.IndexOf($anchor)
 if ($mdIndex -lt 0) { Stop-Bump 'STOP: CHANGELOG.md heading was not recognised.' }
 $mdBlock = $mdNl + "## v$newVersion - $description" + $mdNl + "- $description."
-$md = $md.Insert($mdIndex + $anchor.Length, $mdBlock)
-Write-Text $mdRel $md
+$nextMd = $md.Insert($mdIndex + $anchor.Length, $mdBlock)
 
-# In-app What's New list.
 $changelogRel = 'src\AUTZ.IronWorks.Preview\Services\Changelog.cs'
 $changelog = Read-Text $changelogRel
 if ($changelog.Contains("new(`"$newVersion`"")) { Stop-Bump "STOP: Changelog.cs already has $newVersion." }
@@ -91,8 +140,12 @@ $openBrace = '      {' + $csNl
 $csIndex = $changelog.IndexOf($openBrace)
 if ($csIndex -lt 0) { Stop-Bump 'STOP: Changelog.Entries opening brace was not recognised.' }
 $entry = '        new("' + $newVersion + '", "' + $escaped + '", new[] { "' + $escaped + '." }),'
-$changelog = $changelog.Insert($csIndex + $openBrace.Length, $entry + $csNl)
-Write-Text $changelogRel $changelog
+$nextChangelog = $changelog.Insert($csIndex + $openBrace.Length, $entry + $csNl)
+
+# csproj: single source of truth for ppush -Production.
+Write-Text $projectRel $nextCsproj
+Write-Text $mdRel $nextMd
+Write-Text $changelogRel $nextChangelog
 
 # Stage everything except the local-only agent instructions file.
 git add --all -- . ':(exclude)AGENTS.md'

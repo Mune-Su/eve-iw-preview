@@ -1,7 +1,8 @@
 # Changelog
 Every version of EVE-IW-Preview, newest first.
-## v0.20.53
-- Sectioned intel rings only; retain pilot hulls within ten stargate jumps; remove NV status handling.
+## v0.20.52 - Intel rings and pilot hulls
+- Sectioned intel rings only; retain pilot hulls within ten stargate jumps; NV is ordinary text.
+- Pilot hover cards show Danger as loading, No zKill data, or retrying instead of Unavailable, and refresh as soon as the answer arrives.
 
 ## v0.20.51
 - Group follow-up pod losses with their ship loss; count standalone pods normally.

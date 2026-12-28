@@ -254,8 +254,6 @@ public sealed partial class MapControl : Control
         AvaloniaProperty.Register<MapControl, bool>(nameof(EnableLinkAnimations), true);
     public static readonly StyledProperty<bool> EnableIntelRingAnimationsProperty =
         AvaloniaProperty.Register<MapControl, bool>(nameof(EnableIntelRingAnimations), true);
-    public static readonly StyledProperty<bool> SectionedIntelRingsProperty =
-        AvaloniaProperty.Register<MapControl, bool>(nameof(SectionedIntelRings));
     public static readonly StyledProperty<bool> SuspendAnimationsProperty =
         AvaloniaProperty.Register<MapControl, bool>(nameof(SuspendAnimations));
     public static readonly StyledProperty<bool> ShowAnsiblexNetworkProperty =
@@ -722,14 +720,6 @@ public sealed partial class MapControl : Control
     {
         get => GetValue(EnableIntelRingAnimationsProperty);
         set => SetValue(EnableIntelRingAnimationsProperty, value);
-    }
-
-    /// <summary>Draw intel/kill rings as one tight sectioned band around the dot (the second ring style)
-    /// instead of the classic halos. Off by default: the classic halos stay the shipped look.</summary>
-    public bool SectionedIntelRings
-    {
-        get => GetValue(SectionedIntelRingsProperty);
-        set => SetValue(SectionedIntelRingsProperty, value);
     }
 
     public bool SuspendAnimations
@@ -1300,7 +1290,6 @@ public sealed partial class MapControl : Control
             HostileColorSettingsProperty,
             ShowInfoBoxCharacterPresenceProperty,
             CharacterPresenceHoverMaxNamesProperty,
-            SectionedIntelRingsProperty,
             EnableIntelRingAnimationsProperty);
         ClipToBounds = true;
         _linkAnimationTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(40), DispatcherPriority.Render, (_, _) =>
@@ -1325,6 +1314,7 @@ public sealed partial class MapControl : Control
     {
         base.OnAttachedToVisualTree(e);
         _isAttachedToVisualTree = true;
+        HookHoverDataEvents();
         HookAnimationVisibility();
         UpdateAnimationTimerState();
         UpdateReportOverlayTimer();
@@ -1333,6 +1323,7 @@ public sealed partial class MapControl : Control
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         _isAttachedToVisualTree = false;
+        UnhookHoverDataEvents();
         UnhookAnimationVisibility();
         _linkAnimationTimer.Stop();
         _reportOverlayTimer.Stop();
@@ -1547,7 +1538,6 @@ public sealed partial class MapControl : Control
         property != ZkillRecentReportsByNodeIdProperty &&
         property != ZkillHourCountsByNodeIdProperty &&
         property != SovOwnersByNodeIdProperty &&
-        property != SectionedIntelRingsProperty &&
         property != ReportPopupRequestsProperty &&
         property != ReportPopupsEnabledProperty &&
         property != ReportPopupSecondsProperty &&

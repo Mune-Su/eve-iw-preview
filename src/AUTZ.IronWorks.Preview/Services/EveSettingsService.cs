@@ -14,7 +14,8 @@ namespace AUTZ.IronWorks.Preview.Services;
 
 /// <summary>
 /// Finds EVE's own settings files (core_char_*.dat / core_user_*.dat under %LOCALAPPDATA%\CCP\EVE) and copies one
-/// character's complete UI profile to others - the community "rename the core_char file" method, with backups.
+/// character's UI profile to others, with backups. Character copies are selective: each target keeps its own
+/// destination and Regional Market search, and its My Contracts owner filter is rewritten to its own name.
 /// EVE rewrites these files when a client logs out, so every write here only happens while no client is running.
 /// </summary>
 internal static class EveSettingsService
@@ -178,13 +179,29 @@ internal static class EveSettingsService
     /// <summary>What happened to one target (the id is a character id or an account id, depending on the call).</summary>
     public sealed record CopyResult(long Id, bool Ok, string Message);
 
-    /// <summary>Copies the source character's file over each target's own file. Every target is backed up first and
-    /// the copy is hash-verified. The caller must have checked that no EVE client is running.</summary>
-    public static IReadOnlyList<CopyResult> CopyToTargets(CharFile source, IEnumerable<long> targetIds)
+    /// <summary>Copies the source character's settings onto each target's own file, keeping the target's
+    /// destination and Regional Market search/selection and replacing the My Contracts owner with the target's
+    /// name. Every target is backed up first and the rebuilt file is written via a temp file and hash-verified.
+    /// A target whose name is unknown or whose file cannot be decoded/rebuilt is skipped without being touched.
+    /// The caller must have checked that no EVE client is running.</summary>
+    public static IReadOnlyList<CopyResult> CopyToTargets(CharFile source, IEnumerable<long> targetIds,
+        IReadOnlyDictionary<long, string> targetNames)
     {
         var results = new List<CopyResult>();
-        string sourceHash = Hash(source.Path);
         Directory.CreateDirectory(BackupFolder);
+
+        byte[] sourceBytes;
+        try
+        {
+            sourceBytes = File.ReadAllBytes(source.Path);
+        }
+        catch (Exception ex)
+        {
+            Log.Write("EVE character settings source read failed: " + ex.Message);
+            foreach (long id in targetIds.Distinct())
+                results.Add(new CopyResult(id, false, "the source settings file could not be read"));
+            return results;
+        }
 
         foreach (long id in targetIds.Distinct())
         {
@@ -195,7 +212,24 @@ internal static class EveSettingsService
                 results.Add(new CopyResult(id, false, "no settings file yet - log this character in once first"));
                 continue;
             }
-            results.Add(CopyOne(source.Path, sourceHash, targetPath, id, "character"));
+            if (!targetNames.TryGetValue(id, out string? targetName) || string.IsNullOrWhiteSpace(targetName))
+            {
+                results.Add(new CopyResult(id, false, "its character name is not known yet - Refresh while online and try again"));
+                continue;
+            }
+
+            byte[] rebuilt;
+            try
+            {
+                rebuilt = EveSettingsSelective.BuildCopy(sourceBytes, File.ReadAllBytes(targetPath), targetName);
+            }
+            catch (Exception ex)
+            {
+                Log.Write($"EVE character settings rebuild for {id} failed: {ex.Message}");
+                results.Add(new CopyResult(id, false, "could not update its settings file: " + ex.Message));
+                continue;
+            }
+            results.Add(WriteVerified(rebuilt, targetPath, id, "character"));
         }
         return results;
     }
@@ -240,6 +274,38 @@ internal static class EveSettingsService
         {
             Log.Write($"EVE {what} settings copy to {id} failed: {ex.Message}");
             return new CopyResult(id, false, ex.Message);
+        }
+    }
+
+    /// <summary>Backs the target up, writes the rebuilt bytes to a temp file, swaps it over the target and
+    /// hash-verifies the final file. The temp file is always removed.</summary>
+    private static CopyResult WriteVerified(byte[] bytes, string targetPath, long id, string what)
+    {
+        string? tempPath = null;
+        try
+        {
+            BackupFile(targetPath, id);                     // back the target up before it is overwritten
+            string folder = Path.GetDirectoryName(targetPath) ?? "";
+            tempPath = Path.Combine(folder, $".eve-iw-copy-{id}-{Guid.NewGuid():N}.tmp");
+            File.WriteAllBytes(tempPath, bytes);
+            string expectedHash = Convert.ToHexString(SHA256.HashData(bytes));
+            if (Hash(tempPath) != expectedHash)
+                throw new IOException("the rebuilt settings file did not write correctly");
+            File.Move(tempPath, targetPath, overwrite: true);
+            tempPath = null;
+            if (Hash(targetPath) != expectedHash)
+                throw new IOException("the written file does not match the rebuilt settings");
+            Log.Debug("EVEUI", $"{what} settings copied: {id}");
+            return new CopyResult(id, true, "copied");
+        }
+        catch (Exception ex)
+        {
+            Log.Write($"EVE {what} settings copy to {id} failed: {ex.Message}");
+            return new CopyResult(id, false, ex.Message);
+        }
+        finally
+        {
+            if (tempPath is not null) TryDelete(tempPath);
         }
     }
 

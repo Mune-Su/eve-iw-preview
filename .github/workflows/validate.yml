@@ -19,6 +19,38 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Validate version against last published release
+        shell: pwsh
+        run: |
+          $projectPath = ".\src\AUTZ.IronWorks.Preview\AUTZ.IronWorks.Preview.csproj"
+          [xml]$project = Get-Content $projectPath
+          $version = [string]($project.Project.PropertyGroup.Version | Select-Object -First 1)
+          if ($version -notmatch '^\d+\.\d+\.\d+$') {
+            throw "Project version '$version' is not X.Y.Z."
+          }
+          $bestTag = $null
+          $best = $null
+          foreach ($tag in (git tag --merged HEAD --list 'v*')) {
+            if ($tag -match '^v(\d+\.\d+\.\d+)$') {
+              $parsed = $null
+              if ([version]::TryParse($Matches[1], [ref]$parsed) -and (-not $best -or $parsed -gt $best)) {
+                $best = $parsed
+                $bestTag = $tag
+              }
+            }
+          }
+          if (-not $best) {
+            Write-Host 'No published vX.Y.Z tag yet; skipping version check.'
+            exit 0
+          }
+          $expected = "$($best.Major).$($best.Minor).$($best.Build + 1)"
+          Write-Host "Project version: $version; expected v$expected after last published $bestTag"
+          if ($version -ne $expected) {
+            throw "Project version '$version' must be $expected (one patch above the last published tag $bestTag)."
+          }
 
       - name: Set up .NET 8
         uses: actions/setup-dotnet@v5

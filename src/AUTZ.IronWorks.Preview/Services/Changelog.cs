@@ -13,7 +13,7 @@ internal static class Changelog
 {
     public static readonly ChangelogEntry[] Entries =  
       {
-        new("0.20.53", "Intel rings and pilot hulls", new[] { "Sectioned rings only; retain pilot hulls within ten stargate jumps; NV is ordinary text." }),
+        new("0.20.52", "Intel rings and pilot hulls", new[] { "Sectioned rings only; retain pilot hulls within ten stargate jumps; NV is ordinary text.", "Pilot hover cards show Danger as loading, No zKill data, or retrying instead of Unavailable, and refresh as soon as the answer arrives." }),
         new("0.20.51", "Intel cyno and pod tracking", new[] { "Group follow-up pod losses with their ship loss; count standalone pods normally.", "Pink tactical colour for selected cyno-capable hulls." }),
         new("0.20.50", "Intel pilot validation", new[] { "Validate Intel pilots against zKill and preserve original report expiry. Correct zero danger display." }),
         new("0.20.49", "Intel map details", new[] { "Pilot details, tactical ship colours and class tooltips; grouped zKill reports." }),

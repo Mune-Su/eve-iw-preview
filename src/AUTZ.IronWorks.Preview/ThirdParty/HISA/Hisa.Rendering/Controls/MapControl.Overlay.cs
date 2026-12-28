@@ -5,6 +5,7 @@ using System.Globalization;
 using Avalonia;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
+using Avalonia.Threading;
 using Hisa.Core;
 using Hisa.Core.Models;
 
@@ -490,6 +491,29 @@ public sealed partial class MapControl
         (DateTime Expires, Lazy<Task<string?>> Value)> KillTooltipCache = new();
     private static readonly System.Threading.SemaphoreSlim KillTooltipGate = new(3);
     private static readonly System.Threading.SemaphoreSlim KillStatsGate = new(1);
+    private static event Action? HoverDataUpdated;
+    private bool _hoverDataEventsHooked;
+
+    private void HookHoverDataEvents()
+    {
+        if (_hoverDataEventsHooked) return;
+        _hoverDataEventsHooked = true;
+        PilotZkillStats.Updated += OnHoverDataUpdated;
+        HoverDataUpdated += OnHoverDataUpdated;
+    }
+
+    private void UnhookHoverDataEvents()
+    {
+        if (!_hoverDataEventsHooked) return;
+        _hoverDataEventsHooked = false;
+        PilotZkillStats.Updated -= OnHoverDataUpdated;
+        HoverDataUpdated -= OnHoverDataUpdated;
+    }
+
+    private void OnHoverDataUpdated() => Dispatcher.UIThread.Post(() =>
+    {
+        if (_isAttachedToVisualTree) InvalidateInteractive();
+    });
 
     private string? KillTooltipData(string url, Func<JsonElement, string?> read)
     {
@@ -529,6 +553,7 @@ public sealed partial class MapControl
         {
             if (stats) await Task.Delay(1100).ConfigureAwait(false);
             gate.Release();
+            HoverDataUpdated?.Invoke();
         }
     }
 
@@ -582,9 +607,15 @@ public sealed partial class MapControl
     {
         var sec = KillTooltipData($"https://esi.evetech.net/characters/{id}/", j =>
             KillStat(j, "security_status")?.ToString("0.00", CultureInfo.InvariantCulture));
-        PilotZkillStats.Request(id);
-        var danger = PilotZkillStats.Danger(id);
-        return $"Sec status: {sec ?? "Unavailable"}\nDanger: {danger ?? "Unavailable"}";
+        PilotZkillStats.Request(id, priority: true);
+        var danger = PilotZkillStats.State(id) switch
+        {
+            PilotZkillStats.DangerState.Ready => PilotZkillStats.Danger(id) ?? "No zKill data",
+            PilotZkillStats.DangerState.NoData => "No zKill data",
+            PilotZkillStats.DangerState.Failed => "retrying...",
+            _ => "loading..."
+        };
+        return $"Sec status: {sec ?? "Unavailable"}\nDanger: {danger}";
     }
 
     private void InvolvedShipsTooltip(DrawingContext context, Point anchor, IntelMapHoverKillmail kill)

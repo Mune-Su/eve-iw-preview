@@ -102,7 +102,16 @@ Check(Text(Parse("88A-RA Alexsale  Connorrr"), IntelKind.Pilot).SequenceEqual(ne
 var chatterWithPilot = Parse("78-0R6 Millen Oriki nv 3100 m/s");
 Check(chatterWithPilot.Syntax.StatusText.Length == 0 && chatterWithPilot.Syntax.HasMapContent(1, 0),
     "Feed-only commentary entered the map or removed a confirmed sighting");
+Check(Text(chatterWithPilot, IntelKind.Pilot).SequenceEqual(new[] { "Millen Oriki" }),
+    "NV text disturbed a confirmed pilot report");
+var nvPilot = Parse("78-0R6 Millen Oriki nv");
+Check(nvPilot.Syntax.StatusText.Length == 0 && Text(nvPilot, IntelKind.Pilot).SequenceEqual(new[] { "Millen Oriki" }),
+    "NV was treated as structured status or hid the pilot");
+var noVisualPilot = Parse("78-0R6 Millen Oriki no visual");
+Check(noVisualPilot.Syntax.StatusText.Length == 0 && Text(noVisualPilot, IntelKind.Pilot).SequenceEqual(new[] { "Millen Oriki" }),
+    "No visual text was treated as structured status or hid the pilot");
 Check(!Parse("78-0R6 no visual").Syntax.HasMapContent(0, 0), "An NV-only line created a map entry");
+Check(Parse("78-0R6 nv").Syntax.StatusText.Length == 0, "Bare NV became structured status text");
 Check(Parse("78-0R6 clr").Syntax.IsClear, "Clear stopped updating map state");
 foreach (string body in new[] { "Q-3HS5 walleater", "walleater Q-3HS5",
     "walleater (Stabber Fleet Issue) Q-3HS5" })
